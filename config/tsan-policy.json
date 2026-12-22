@@ -10,7 +10,7 @@
     "VocelloCoreTests"
   ],
   "excluded": {
-    "Qwen3RuntimeTests": "MLX and Metal stay under their single-owner deterministic suite; the TSan lane targets the stable CPU core subset (the injectable XPC transport bundle was retired with the XPC service on 2026-09-15)."
+    "Qwen3RuntimeTests": "Qwen3RuntimeTests exercises the compatibility package without an MLX runtime. It runs in the deterministic suite. The TSan lane covers the selected CPU core tests. Native Metal package tests run separately."
   },
   "skippedUnderSanitizer": {
     "VocelloCoreTests.CLIExecutionTests/testRealSignalsReachNativeSupervisorAndAwaitCleanup": "Spawns a helper xctest child; any child of the instrumented parent aborts in VerifyInterceptorsWorking on Xcode 26.6 (inherited, re-injected and runtime-propagated insertion all tried 2026-09-11). Skips under the sanitizer via NativeHelperProcess; runs in every non-sanitized test lane.",

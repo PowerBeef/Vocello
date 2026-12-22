@@ -131,6 +131,7 @@ MACOS_LANE_SCRIPTS = ("scripts/project_generation.py", "scripts/macos_test.sh", 
                       "scripts/build_output_policy.py", "scripts/cli_version_contract.py",
                       "scripts/ci/restore_mtimes.py", "scripts/lib/xctest_summary.py",
                       "scripts/lib/metal_test_evidence.py", "config/metal4-synthetic-receipt.json",
+                      "config/metal4-synthetic-tests.json",
                       "scripts/lib/storage_preflight.py", "scripts/build_ui_test_bundles.sh")
 # Inputs of the iOS generic compile (and its UI-test bundle) besides the sources themselves.
 IOS_BUILD_SCRIPTS = ("scripts/project_generation.py", "scripts/build_foundation_targets.sh", "scripts/regenerate_project.sh",
@@ -160,7 +161,7 @@ def _is_workflow_input(path: str) -> bool:
 
 
 def _imported_script_modules(path: Path) -> set[Path]:
-    """The scripts/ and scripts/lib/ files one Python file imports.
+    """Local scripts, QC modules and sibling test helpers one Python file imports.
 
     Scripts reach their helpers as `from lib import jsonio`, `lib.jsonio` or,
     after putting scripts/lib on sys.path, a bare `import jsonio`; imports
@@ -175,17 +176,25 @@ def _imported_script_modules(path: Path) -> set[Path]:
         if isinstance(node, ast.Import):
             names.extend(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-            if node.module == "lib":
-                names.extend(f"lib.{alias.name}" for alias in node.names)
+            if node.module in ("lib", "qc", "qc.runners"):
+                names.extend(f"{node.module}.{alias.name}" for alias in node.names)
             else:
                 names.append(node.module)
     found: set[Path] = set()
     for name in names:
         parts = name.split(".")
-        if parts[0] == "lib" and len(parts) > 1:
+        if parts[0] == "qc" and len(parts) > 1:
+            package = scripts / "qc"
+            candidates = [package / "__init__.py"]
+            for part in parts[1:]:
+                package = package / part
+                candidates.extend((package.with_suffix(".py"), package / "__init__.py"))
+        elif parts[0] == "lib" and len(parts) > 1:
             candidates = [scripts / "lib" / f"{parts[1]}.py"]
         else:
             candidates = [scripts / f"{parts[0]}.py", scripts / "lib" / f"{parts[0]}.py"]
+        if path.parent == scripts / "tests":
+            candidates.append(scripts / "tests" / f"{parts[0]}.py")
         found.update(candidate for candidate in candidates if candidate.is_file())
     return found
 
@@ -279,6 +288,13 @@ def _is_python(path: str) -> bool:
             or path in ("project.yml", "pytest.ini"))
 
 
+@functools.lru_cache(maxsize=None)
+def research_dependencies(root: Path) -> frozenset[str]:
+    tests = tuple(sorted(p.relative_to(root).as_posix() for p in (root / "scripts/tests").glob("test_*.py")
+                         if p.stem.removeprefix("test_").startswith(RESEARCH_PREFIXES)))
+    return python_import_closure(tests)
+
+
 def _is_research(path: str) -> bool:
     name = os.path.basename(path)
     if path.startswith("scripts/tests/"):
@@ -288,6 +304,11 @@ def _is_research(path: str) -> bool:
     # Shared libraries (jsonio, language_metrics, audio_qc, ...) are imported by
     # research tooling under names the prefixes cannot see; the local check
     # already selects their research consumers, so CI runs them too.
+    if path.startswith("scripts/qc/") and path.endswith(".py"):
+        # Same module graph as the local selector. Deleted inputs and dynamic
+        # runner imports cannot be resolved from the post-change AST.
+        return (not (REPO_ROOT / path).is_file() or path.startswith("scripts/qc/runners/")
+                or path in research_dependencies(REPO_ROOT))
     if path.startswith("scripts/lib/") and path.endswith(".py"):
         return True
     return path.startswith("config/") and any(name.startswith(p) for p in RESEARCH_CONFIG)

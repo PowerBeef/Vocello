@@ -138,7 +138,14 @@ class GenerateReadmeChartsTests(unittest.TestCase):
 
     def test_v4_preview_comparison_cards_cite_shipped_mlx_and_preview_records(self) -> None:
         preview = self.v4_preview_fixture()
-        # Baseline must select true 3.2.1 MLX runs (> 2 GB peak), never pre-bump Metal 4 branch runs.
+        self.assertEqual(preview.ios.baseline_record, "c3414917")
+        self.assertEqual(preview.ios.preview_record, "cfe68b41")
+        self.assertEqual(preview.ios.memory_label("design", preview=True), "330–341")
+        self.assertEqual(preview.mac.preview_sampled_mb, {})
+        self.assertIn("330–341", MODULE.v4_readme_block(preview))
+        for narrow in (False, True):
+            svg = MODULE.art.v4_memory_comparison(preview, narrow=narrow)
+            self.assertIn("330–341 MiB", svg.split("</desc>")[-1])
         for platform in (preview.mac, preview.ios):
             self.assertGreater(min(platform.baseline_peak_mb.values()), 2000.0)
             self.assertLess(max(platform.preview_peak_mb.values()), 550.0)

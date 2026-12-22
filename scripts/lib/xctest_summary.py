@@ -170,11 +170,27 @@ def check_expected(tests: list[dict], expected: list[str], lane: str) -> dict:
 
 def write_summary(log_path: pathlib.Path, out_path: pathlib.Path, *, quiet: bool = False,
                   require_complete: bool = False, expect_lane: str | None = None,
-                  expect_config: pathlib.Path = DEFAULT_EXPECT_CONFIG) -> int:
+                  expect_config: pathlib.Path = DEFAULT_EXPECT_CONFIG, selection: str = "") -> int:
     # Read the expectation first: a bad config must not leave a summary that reads as checked.
     expected = expected_tests(expect_config, expect_lane) if expect_lane else None
     text = log_path.read_text(encoding="utf-8", errors="replace")
     payload = summarize(text, source=str(log_path), require_complete=require_complete)
+    if selection:
+        if expected is not None:
+            raise ExpectationError("use either a full lane or focused selection")
+        expect_lane = "focused"
+        expected = []
+        for requested in selection.split(","):
+            suite, _, method = requested.partition("/")
+            suite = suite.rsplit(".", 1)[-1]
+            if method:
+                expected.append(f"{suite}/{method}")
+            else:
+                # Classes can include fixture-only skips. At least one method must execute.
+                name = next((t["test"] for t in payload["tests"]
+                             if t["suite"] == suite and t["verdict"] != "skipped"), "<no-execution>")
+                expected.append(f"{suite}/{name}")
+        expected = list(dict.fromkeys(expected))
     if expected is not None and expect_lane:
         payload["expected"] = check_expected(payload["tests"], expected, expect_lane)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -203,6 +219,7 @@ def main(argv=None) -> int:
     parser.add_argument("--quiet", action="store_true")
     parser.add_argument("--require-complete", action="store_true",
                         help="require a nonempty, complete All/Selected tests run")
+    parser.add_argument("--selection", default="", help="comma-separated requested suites or Suite/method names")
     parser.add_argument("--expect-lane", metavar="LANE",
                         help="a lane of the expected-test config whose tests must all have run, none "
                              "skipped (exit 4 otherwise); for a lane's full run, never a focused one")
@@ -214,7 +231,7 @@ def main(argv=None) -> int:
         return 2
     try:
         return write_summary(args.log, args.out, quiet=args.quiet, require_complete=args.require_complete,
-                             expect_lane=args.expect_lane, expect_config=args.expect_config)
+                             expect_lane=args.expect_lane, expect_config=args.expect_config, selection=args.selection)
     except ExpectationError as error:
         print(f"xctest_summary: {error}", file=sys.stderr)
         return 2

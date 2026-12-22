@@ -12,7 +12,7 @@ import unittest
 import wave
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from prosody_quality_gate import evaluate, evaluate_metrics
+from prosody_quality_gate import evaluate, evaluate_metrics, sidecar_metrics
 from prosody_profile import builtin_profile, save_profile
 
 
@@ -51,7 +51,9 @@ class ProsodyGateCalibrationTests(unittest.TestCase):
 
     def test_the_builtin_profile_is_uncalibrated(self):
         report = evaluate_metrics(self.VALID)
-        self.assertTrue(report["passed"])
+        self.assertIsNone(report["passed"])
+        self.assertEqual(report["decision"], "uncalibrated")
+        self.assertTrue(sidecar_metrics(self.VALID, builtin_profile())["passed"])
         self.assertEqual(report["flags"], [])
         self.assertEqual(report["calibrationStatus"], "uncalibrated")
         self.assertIsNone(report["fixtureTruePositiveRates"])
@@ -70,6 +72,8 @@ class ProsodyGateCalibrationTests(unittest.TestCase):
         }
         validate_profile(profile)
         report = evaluate_metrics(self.VALID, profile)
+        self.assertTrue(report["passed"])
+        self.assertEqual(report["decision"], "pass")
         self.assertEqual(report["calibrationStatus"], "calibrated")
         self.assertEqual(report["fixtureTruePositiveRates"]["monotone"], 0.9)
         self.assertEqual(report["reason"], "prosody gate passed")
@@ -91,7 +95,7 @@ class ProsodyQualityGateTests(unittest.TestCase):
             "energy_envelope_roughness": 0.3, "rate_local_rate_cv": 0.3,
             "pauses_max_pause_seconds": 0.4,
         }
-        self.assertTrue(evaluate_metrics(valid)["passed"])
+        self.assertIsNone(evaluate_metrics(valid)["passed"])
         for key in valid:
             for invalid in (float("nan"), float("inf"), -float("inf"), True, None, "3"):
                 with self.subTest(key=key, invalid=invalid):

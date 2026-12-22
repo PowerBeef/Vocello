@@ -7,8 +7,9 @@ description: Isolate Metal 4 inference and speech regressions or triage a Vocell
 
 ## Inference regressions
 
-Use `docs/reference/metal4-mlx-audio-comparison.md` and `docs/development-progress.md`.
-Resume the current decision. Do not restart completed experiments or add QC detectors.
+Read R400-10 in `docs/development-progress.md`. Use
+`docs/reference/metal4-mlx-audio-comparison.md` for historical evidence.
+Compare independent final outputs against shipped 3.2.1. Do not restart completed experiments or add QC detectors.
 Use vocello-audio-qc to interpret audio.
 
 1. Identify the earliest wrong output. Missing generated groups point upstream
@@ -24,8 +25,8 @@ Use vocello-audio-qc to interpret audio.
    and feedback from the 15 residual audio codes are distinct operations. A separate
    embedding sum with host text addition cannot prove the live GPU handoff.
 4. Change one operation. Name the first affected query and predicted benefit
-   before a speech trial. Stop at the roadmap budget, a failed control or no
-   reproducible effect. Correct invalid bindings independently of speech claims.
+   before a speech trial. Stop at the agreed scope limit, a failed control or
+   no reproducible effect. Correct invalid bindings independently of speech claims.
    Follow RF-57 before sample changes. A forced replay or numerical match alone
    cannot establish free-running speech recovery.
 

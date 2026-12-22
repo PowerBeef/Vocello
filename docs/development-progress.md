@@ -23,7 +23,13 @@ and energy advantages, especially on iPhone. The reference includes readings
 where 3.2.1 makes mistakes. A different reading with the same transcript still
 falls short of exact reproduction.
 
-Implementation is paused pending maintainer direction. The earlier recovery
+The validation tooling now checks [independent Mac CLI outputs](reference/telemetry-and-benchmarking.md#compare-shipped-321-with-current-metal),
+the complete synthetic Metal test roster and calibration provenance. The local
+Mac run passed all 91 synthetic tests directly and 2,129 host tests. Eight
+fixture-only host tests were skipped. The generic iOS builds passed. No new
+speech or performance results accompany these changes. The short Mac comparison
+cannot cover every path, language or iPhone. Reuse compatible device baselines.
+Energy efficiency remains unverified. The earlier recovery
 sequence and backlog are retired. Keep 3.2.1 public and 4.0 on hold.
 The old roadmap is available in Git at `8737ec4b`.
 

@@ -49,7 +49,10 @@ Unpublished candidate runs are excluded from both stable selections. The perform
 converts the kernel peak from MiB to GiB. The generator writes the README descriptions from
 the same measures as the images.
 
-The 4.0 preview shows individual, optimized memory-qualification records side by side.
+The 4.0 preview shows four optimized memory-qualification records pinned by run and commit.
+A kernel lifetime maximum inherited from an earlier take gives only an upper bound
+for that window. Report the sampled observation separately. Short peaks between
+samples can be missed. The chart shows this range for iPhone Voice Design.
 The stable and preview records have different comparison keys, so the preview reports
 absolute results only. Each mode needs one cold take followed by warm takes. The cold take
 supplies the load window, all takes contribute to the peak physical footprint, and the warm
@@ -1365,6 +1368,33 @@ from a consented memory run on the platform's canonical host (`derive_memory_cal
 each platform's status, bounds and run ID. An uncalibrated platform's record reports the growth with
 no bound and no verdict, and v1 alone decides publication.
 
+#### Compare shipped 3.2.1 with current Metal
+
+For R400-10 first inspect retained evidence. When new generation is warranted,
+use a clean committed Mac checkpoint, its optimized CLI and shader bundle,
+the retained signed 3.2.1 CLI package and receipt, and the installed catalog
+models and challenge fixtures. Complete the quiet-host and worker checks first.
+This command synthesizes private local audio and requires a fresh session ID.
+
+```sh
+QVOICE_LEAD_ONLY=1 "$(python3 scripts/select_python.py)" scripts/pcm_identity.py compare-release --session NEW_ID
+```
+
+The existing eight-case challenge uses two seed sets and one repeat set,
+24 attempts per engine. Inspect `output-comparison.json` for delivered pairs,
+refusals and repeatability. Compare final PCM, including the completed Korean
+join, ignoring container metadata. Exit 0 covers the observed pairs only, 1
+means a difference and 2 means invalid evidence, an error or an unstable control.
+A refusal supplies no PCM. Keep failures and their original seeds. This Mac CLI
+check cannot establish parity across every language, mode or platform.
+
+For performance use compatible optimized Metal runs. Keep wall time, audio duration
+and delivery beside wall/audio RTF. A longer reading can improve RTF while increasing
+wait time. Distinguish first engine chunk, audible playback and file completion.
+CPU time, thermal state and memory cannot establish energy savings. The controlled
+Mac gate uses `benchmarks/baselines/mac-gate-bench.json`. The legacy full matrix
+lacks modern provenance. Local GPU receipt exceptions do not relax timing pins.
+
 #### Recheck saved Mac audio
 
 Use two different retained run IDs from the same Mac. No build, installed models,
@@ -1380,7 +1410,11 @@ memory runs or two canonical 29-take engine runs. Keep the original
 `cli-receipt.json` alongside the source snapshot, manifest, telemetry,
 sample files and WAVs. The local Mac memory command above saves this
 receipt before timing. Do not reconstruct missing receipts from a later
-build. The legacy `pcm_identity.py compare` takes separate capture manifests.
+build. This retained Metal comparison cannot establish 3.2.1 parity.
+The quick `pcm_identity.py compare` uses distinct schema 2 capture manifests.
+It reports wall time and measured WAV duration beside diagnostic RTF, which includes CLI dispatch time. It omits warm comparisons on
+unequal output. The `capture --stock` option uses historical 3.0 research
+packages. It cannot supply the signed 3.2.1 reference.
 
 Both runs require clean, optimized builds, the same host profile, OS build,
 toolchain, models and matrix, verbose telemetry, requested seeds, streaming,

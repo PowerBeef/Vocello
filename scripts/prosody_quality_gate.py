@@ -50,7 +50,7 @@ def evaluate(path, profile=None):
             "analyzerAlgorithmVersion": pros.get(
                 "analyzerAlgorithmVersion", ANALYZER_ALGORITHM_VERSION
             ),
-            "passed": False,
+            "passed": False, "decision": "unavailable",
             "flags": ["analysis_failed"],
             "reason": pros["error"],
             "metrics": {},
@@ -91,7 +91,7 @@ def evaluate_metrics(pros, prof=None):
             "analyzerAlgorithmVersion": pros.get(
                 "analyzerAlgorithmVersion", ANALYZER_ALGORITHM_VERSION
             ),
-            "passed": False,
+            "passed": False, "decision": "unavailable",
             "flags": ["metrics_incomplete"],
             "reason": "gate inputs missing, non-numeric or non-finite",
             "metrics": {},
@@ -151,12 +151,19 @@ def evaluate_metrics(pros, prof=None):
         "analyzerAlgorithmVersion": pros.get(
             "analyzerAlgorithmVersion", ANALYZER_ALGORITHM_VERSION
         ),
-        "passed": len(flags) == 0,
+        "passed": False if flags else True if calibration["calibrationStatus"] == "calibrated" else None,
+        "decision": "warning" if flags else "pass" if calibration["calibrationStatus"] == "calibrated" else "uncalibrated",
         "flags": flags,
         "reason": reason,
         "metrics": summary_metrics,
         **calibration,
     }
+
+
+def sidecar_metrics(pros, prof):
+    """Swift reads the historical boolean as no flags and qualifies it with calibrationStatus."""
+    report = evaluate_metrics(pros, prof)
+    return dict(report, passed=not report["flags"])
 
 
 def main():
@@ -176,7 +183,9 @@ def main():
 
     out = [evaluate(p, profile) for p in args.clips]
     print(json.dumps(out, indent=2))
+    decisions = {row["decision"] for row in out}
+    return 2 if "unavailable" in decisions else 4 if "uncalibrated" in decisions else 3 if "warning" in decisions else 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

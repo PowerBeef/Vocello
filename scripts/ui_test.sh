@@ -792,9 +792,20 @@ write_test_summary() {
   # `--expect-lane-tests` (the passing run's last summary) also requires the lane's
   # expected tests; the collectors of a failed or interrupted run never pass it.
   [[ -f "$out/xcodebuild.log" ]] || { warn "missing XCUITest log"; return 2; }
-  local expected_lane=""
-  [[ "${1:-}" != "--expect-lane-tests" ]] || expected_lane="$(expected_test_lane)"
-  python3 "$ROOT_DIR/scripts/lib/xctest_summary.py" "$out/xcodebuild.log" "$out/test-results.json" --require-complete \
+  local expected_lane="" requested="" spec
+  if [[ "${1:-}" == "--expect-lane-tests" ]]; then
+    expected_lane="$(expected_test_lane)"
+    if [[ -z "$expected_lane" && -z "${candidate_evidence:-}" && "${only_test:-}" == */*/* ]]; then
+      requested="${only_test#*/}"
+      if [[ "$platform" == ios ]]; then
+        requested=""
+        for spec in "${test_selection_args[@]}"; do
+          requested+="${requested:+,}${spec#*/}"
+        done
+      fi
+    fi
+  fi
+  python3 "$ROOT_DIR/scripts/lib/xctest_summary.py" "$out/xcodebuild.log" "$out/test-results.json" --require-complete --selection "$requested" \
     ${expected_lane:+--expect-lane "$expected_lane" --expect-config "$ROOT_DIR/config/ui-lane-tests.json"}
 }
 

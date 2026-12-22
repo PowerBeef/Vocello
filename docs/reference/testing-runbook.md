@@ -6,6 +6,8 @@ summary: Choose local, CI and release checks, read retained results in Codex and
 sourceOfTruth:
   - scripts/check_project_inputs.sh
   - scripts/macos_test.sh
+  - config/metal4-synthetic-tests.json
+  - scripts/lib/metal_test_evidence.py
   - scripts/qwen3_reference.py
   - scripts/qwen3_dense.py
   - scripts/qwen3_codec.py
@@ -96,7 +98,13 @@ imports a previous run's parity status. Keep the Metal run directory name when
 copying evidence. Offline triage verifies that the verdict, receipt and summary
 belong to that run. Older receipts lack this extra binding.
 
-The full local synthetic lane requires every test to pass. On Apple10+ use
+The full local synthetic lane requires every test to pass. The independent
+`config/metal4-synthetic-tests.json` roster currently lists 15 CPU and 76
+hardware-dependent cases. Review it whenever tests move, change names or gain a
+hardware requirement. Full results and replacement receipts must match the entire
+roster. No CPU skip qualifies for hardware fallback. Focused methods must appear
+in the result and pass. A filtered success covers only its selection.
+On Apple10+ use
 `scripts/dev.sh check --record-metal-receipt` for a package
 change. It runs `scripts/macos_test.sh metal-test --record-receipt` once before lint,
 contracts and the other selected lanes. This option requires a path that selects the

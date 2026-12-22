@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 TEST_HELPERS = ROOT / "scripts" / "tests"
 if str(TEST_HELPERS) not in sys.path:
     sys.path.insert(0, str(TEST_HELPERS))
+from test_ui_bench_contract import RegistryCases
 from test_benchmark_memory import ENGINE_BOUNDARIES, row as memory_row, samples as memory_samples
 from shell_stubs import ui_function
 CHECK = ROOT / "scripts" / "check_ios_ui_benchmark.py"
@@ -163,7 +164,7 @@ def upgrade_rows_to_v8(
         )
 
 
-class CheckIOSUIBenchmarkTests(unittest.TestCase):
+class CheckIOSUIBenchmarkTests(RegistryCases, unittest.TestCase):
     expected_order = [
         ("custom", "medium", "cold"),
         ("custom", "short", "warm"),
@@ -267,39 +268,6 @@ class CheckIOSUIBenchmarkTests(unittest.TestCase):
             if manifest_path.is_file():
                 self.last_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             return result
-
-    def test_quality_identity_stamps_schema_v3(self) -> None:
-        result = self.run_checker(self.expected_order, evidence=True)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        record = self.last_manifest["historyRecord"]
-        self.assertEqual(record["schemaVersion"], 3)
-        for take in record["takes"]:
-            self.assertEqual(take["qualityRegistryOutcome"], "pass")
-            self.assertEqual(
-                take["qualityRegistryRequiredGates"],
-                ["codec_behavior", "persisted_wav", "streaming_continuity", "terminal", "token_cap"],
-            )
-
-    def test_rows_without_registry_notes_publish_schema_v2(self) -> None:
-        def strip(rows: list[dict]) -> None:
-            for row in rows:
-                row["notes"].pop("quality_registry_outcome")
-                row["notes"].pop("quality_registry_required_gates")
-
-        result = self.run_checker(self.expected_order, strip, evidence=True)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        record = self.last_manifest["historyRecord"]
-        self.assertEqual(record["schemaVersion"], 2)
-        self.assertTrue(all("qualityRegistryOutcome" not in take for take in record["takes"]))
-
-    def test_mixed_registry_identity_refuses_partial_v3(self) -> None:
-        def strip_first(rows: list[dict]) -> None:
-            rows[0]["notes"].pop("quality_registry_outcome")
-            rows[0]["notes"].pop("quality_registry_required_gates")
-
-        result = self.run_checker(self.expected_order, strip_first, evidence=True)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("refusing a partial schema-v3 record", result.stdout + result.stderr)
 
     def test_exact_order_passes(self) -> None:
         result = self.run_checker(self.expected_order)

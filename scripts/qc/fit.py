@@ -311,6 +311,37 @@ def latest_thresholds(layout: Layout) -> Path | None:
     return max(candidates)[1] if candidates else None
 
 
+def calibration_identity(layout: Layout) -> dict:
+    """Calibration bytes are independent of the feature computation fingerprint."""
+    path = latest_thresholds(layout)
+    if path is None:
+        return {}
+    version = store.read_json(path)["version"]
+    if type(version) is not int:
+        raise ValueError("invalid calibration version")
+    evaluation = layout.root / "benchmarks/qc" / f"eval-v{version}.json"
+    return {"thresholds": path.name, "thresholdsSHA256": store.sha256_file(path),
+            "evaluationSHA256": store.sha256_file(evaluation) if evaluation.is_file() else None}
+
+
+def calibration_status(layout: Layout, directory: Path) -> str:
+    flags = directory / "flags.json"
+    document = store.read_json(flags)
+    if not document.get("levelsFromEval"):
+        if any(item.get("qualification") == "qualified"
+               for take in document.get("takes", []) for item in take.get("assessment", {}).values()):
+            return "unverified"
+        return "not-applied"
+    path = directory / "calibration.json"
+    if not path.is_file():
+        return "unverified"
+    identity = calibration_identity(layout)
+    if (not identity.get("evaluationSHA256") or identity.get("thresholds") != document.get("thresholds")
+            or store.read_json(path) != dict(identity, flagsSHA256=store.sha256_file(flags))):
+        return "stale"
+    return "current"
+
+
 def fold_training(rows: list[dict[str, Any]], fold: int, k: int) -> list[dict[str, Any]]:
     """The labelled rows a fold's models train on: every row whose script family is in another fold."""
 

@@ -461,15 +461,23 @@ class PythonSelectionTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assert_selects(path, at_most=at_most, includes=includes)
 
+    def test_shared_benchmark_registry_cases_select_both_platforms(self) -> None:
+        self.assert_selects("scripts/tests/test_ui_bench_contract.py", at_most=4,
+                            includes=("test_check_macos_ui_bench.py", "test_check_ios_ui_benchmark.py",
+                                      "test_benchmark_round_trip.py"))
+
     def test_a_qc_module_selects_the_qc_tests_that_import_it(self) -> None:
-        importing = {path.relative_to(ROOT).as_posix() for path in ROOT.glob("scripts/tests/test_*.py")
-                     if re.search(r"^\s*from qc[ .]", path.read_text(encoding="utf-8"), re.MULTILINE)}
-        self.assertIn("scripts/tests/test_qc_evidence.py", importing)
-        # Bound unrelated routing overhead independently of the growing set of direct QC consumers.
-        tests = self.assert_selects("scripts/qc/evidence.py", at_most=len(importing) + 8,
-                                    includes=("test_qc_evidence.py",))
-        self.assertLessEqual(importing, set(tests))
+        tests = self.assert_selects("scripts/qc/mandarin_phase.py", at_most=30,
+                                    includes=("test_qc_mandarin_phase.py",))
+        self.assertNotIn("scripts/tests/test_qc_evidence.py", tests)
         self.assertNotIn("scripts/tests/test_roadmap.py", tests)
+        self.assertEqual(MODULE.python_test_selection(["scripts/qc/runners/fcpe.py"])["mode"], "full")
+        for module, consumer in (("corpora", "test_audio_qc_calibration_takes"),
+                                 ("runtime", "test_clone_fidelity_lane"),
+                                 ("fidelity", "test_voice_identity_language_reliability"),
+                                 ("store", "test_voice_identity_language_reliability")):
+            selection = MODULE.python_test_selection([f"scripts/qc/{module}.py"])
+            self.assertIn(f"scripts/tests/{consumer}.py", selection["tests"])
 
     def test_routing_changes_run_both_routing_suites_and_the_selector_consumers(self) -> None:
         for path in MODULE.ROUTING_SOURCES:

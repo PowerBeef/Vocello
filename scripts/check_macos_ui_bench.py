@@ -4,19 +4,25 @@
 from __future__ import annotations
 
 import argparse
-import base64
-import binascii
 import datetime as dt
 import hashlib
 import json
 from pathlib import Path
-import re
 from typing import TypeGuard
 import sys
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
+from lib.ui_bench_evidence import (  # noqa: E402
+    REFUSED_MARKER as REFUSED_MARKER,
+    read_refused_markers as read_refused_markers,
+    audio_qc_refusal as audio_qc_refusal,
+    validate_take_identity as validate_take_identity,
+    read_jsonl_strict as read_jsonl_strict,
+    memory_trim_metrics as memory_trim_metrics,
+    tracked_metrics as tracked_metrics,
+)
 from lib import rtf as rtf_semantics  # noqa: E402
 from lib import playback_capture
 from lib.build_provenance import ProvenanceError, load_build_provenance  # noqa: E402
@@ -72,12 +78,6 @@ ROWS_NOT_YET_PRESENT_EXIT = 75
 # "takeIndex"}>`. The runner cannot tell a refusal from any other failed
 # generation, so the marker alone proves nothing: the take's engine row must
 # show the audio check's refusal (`audio_qc_refusal`).
-REFUSED_MARKER = "VOCELLO_BENCH_TAKE_REFUSED="
-REFUSED_MARKER_RE = re.compile(r"VOCELLO_BENCH_TAKE_REFUSED=([A-Za-z0-9+/=]+)")
-REFUSED_MARKER_SCHEMA_VERSION = 1
-# NativeRuntimeFailureCode.audioQualityRejected, which a failure row stamps in
-# `notes.nativeRuntimeFailureCode` (with the flags in `notes.audioQCFlags`).
-AUDIO_QC_REFUSAL_CODE = "audio.quality_rejected"
 # Refused takes a run may record before the lane fails as a product failure.
 DEFAULT_MAX_REFUSED_TAKES = 1
 # The run-level code a record with refused takes carries: `(<refused>/<matrix takes>)`.
@@ -86,7 +86,6 @@ REFUSED_TAKES_WARNING = "takes.refused"
 # keeps the takes that completed, is exploratory and is never canonical.
 REFUSED_TAKE_RULE = "recorded-exploratory-v1"
 THERMAL_RANK = {"unknown": -1, "nominal": 0, "fair": 1, "serious": 2, "critical": 3}
-TRIM_SEVERITY = {"softTrim": 1, "hardTrim": 2, "fullUnload": 3}
 # NativeDeviceMemoryClass Mac tiers. Engine rows stamp `notes.deviceClass` with
 # the raw value (`floor_8gb_mac`); older fixtures and docs use the case name.
 MAC_DEVICE_CLASSES = {
@@ -169,85 +168,6 @@ def run_runtime_policy(rows: list[dict]) -> dict | None:
         return publisher.runtime_policy_provenance(rows)
     except publisher.PublicationError as error:
         raise ValueError(str(error)) from error
-
-
-def read_refused_markers(log_path: Path | None, cells: list[str]) -> tuple[dict[int, str], list[str]]:
-    """The takes the runner marked refused, {1-based take index: cell}, and failures.
-
-    A marker that is not base64 JSON of the declared shape, or that names a take
-    or a cell the selected matrix does not hold, is a failure: the run's own
-    account of itself cannot be trusted. A repeated identical marker is one marker.
-    """
-    if log_path is None:
-        return {}, []
-    try:
-        text = Path(log_path).read_text(encoding="utf-8", errors="replace")
-    except OSError as error:
-        return {}, [f"unreadable xcodebuild log {log_path}: {type(error).__name__}"]
-    markers: dict[int, str] = {}
-    failures: list[str] = []
-    for line in text.splitlines():
-        if REFUSED_MARKER not in line:
-            continue
-        matches = REFUSED_MARKER_RE.findall(line)
-        if not matches:
-            failures.append("a refused-take marker carries no base64 payload")
-        for encoded in matches:
-            try:
-                marker = json.loads(base64.b64decode(encoded, validate=True).decode("utf-8"))
-            except (binascii.Error, UnicodeDecodeError, ValueError) as error:
-                failures.append(f"a refused-take marker is not base64 JSON: {type(error).__name__}")
-                continue
-            index = marker.get("takeIndex") if isinstance(marker, dict) else None
-            cell = marker.get("cell") if isinstance(marker, dict) else None
-            if (
-                not isinstance(marker, dict)
-                or marker.get("schemaVersion") != REFUSED_MARKER_SCHEMA_VERSION
-                or isinstance(index, bool) or not isinstance(index, int)
-                or not isinstance(cell, str)
-            ):
-                failures.append(
-                    'a refused-take marker is not {"cell", "schemaVersion": '
-                    f'{REFUSED_MARKER_SCHEMA_VERSION}, "takeIndex"}}'
-                )
-                continue
-            if not 1 <= index <= len(cells):
-                failures.append(
-                    f"a refused-take marker names take {index} ({cell!r}), outside the matrix's 1..{len(cells)}"
-                )
-                continue
-            if cell != cells[index - 1]:
-                failures.append(
-                    f"a refused-take marker names take {index} as {cell!r}; the matrix runs "
-                    f"{cells[index - 1]!r} there"
-                )
-                continue
-            markers[index] = cell
-    return markers, failures
-
-
-def audio_qc_refusal(row: dict) -> list[str] | None:
-    """The flags of the mandatory audio check's refusal, or None when the engine
-    row shows none.
-
-    A refused take ends `failed` and names the refusal one of two ways: the
-    engine's failure code `audio.quality_rejected` in its notes (a take stopped
-    mid-stream for runaway trailing silence carries only this, with the flags
-    in `notes.audioQCFlags`), or an `audioQC` report whose verdict is `fail`
-    (the final check). Any other failed generation returns None."""
-    if str(row.get("finishReason")).lower() != "failed":
-        return None
-    notes = row.get("notes")
-    if not isinstance(notes, dict):
-        notes = {}
-    qc = raw_audio_qc(row)
-    flags = [flag for flag in qc.get("flags") or [] if isinstance(flag, str)]
-    if qc.get("verdict") == "fail":
-        return flags
-    if notes.get("nativeRuntimeFailureCode") == AUDIO_QC_REFUSAL_CODE:
-        noted = notes.get("audioQCFlags")
-        return flags or ([noted] if isinstance(noted, str) and noted else [])
-    return None
 
 
 def classify_refused_takes(
@@ -521,26 +441,6 @@ def expected_cells(
     return ui_bench_matrix.expected_cells(modes, lengths, warm, allocation)
 
 
-def read_jsonl_strict(path: Path) -> tuple[list[dict], list[str]]:
-    if not path.is_file():
-        return [], [f"missing {path}"]
-    rows: list[dict] = []
-    failures: list[str] = []
-    for line_number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
-        if not raw.strip():
-            continue
-        try:
-            row = json.loads(raw)
-        except json.JSONDecodeError as error:
-            failures.append(f"{path}:{line_number}: malformed JSON: {error.msg}")
-            continue
-        if not isinstance(row, dict):
-            failures.append(f"{path}:{line_number}: row is not a JSON object")
-            continue
-        rows.append(row)
-    return rows, failures
-
-
 def filter_since(rows: list[dict], since_iso: str) -> list[dict]:
     if not since_iso:
         return rows
@@ -689,35 +589,6 @@ def validate_layer(
     return failures
 
 
-# The take identity both layers stamp from the benchmark's current-take file.
-TAKE_IDENTITY_NOTES = ("benchTakeIndex", "benchCell")
-
-
-def validate_take_identity(engine_rows: list[dict], app_rows: list[dict]) -> list[str]:
-    """An app row names the same take as its engine row (audit #74).
-
-    The runner moves the shared current-take file to the next take once a take
-    completes; a layer that read it late would stamp the next take. The app
-    layer snapshots it at submit, and this check refuses a run where either
-    layer's identity still disagrees. A row without a take identity is left to
-    the other checks (engine rows must carry one)."""
-    failures: list[str] = []
-    engine_by_id = {row.get("generationID"): row for row in engine_rows}
-    for app_row in app_rows:
-        engine_row = engine_by_id.get(app_row.get("generationID"))
-        if engine_row is None:
-            continue
-        app_notes = app_row.get("notes") or {}
-        engine_notes = engine_row.get("notes") or {}
-        for key in TAKE_IDENTITY_NOTES:
-            if key in app_notes and str(app_notes[key]) != str(engine_notes.get(key)):
-                failures.append(
-                    f"app generation {app_row.get('generationID', '?')} names {key}="
-                    f"{app_notes[key]!r}, its engine row {engine_notes.get(key)!r}"
-                )
-    return failures
-
-
 def validate_merged(
     rows: list[dict], expected_ids: list[str], expected_count: int
 ) -> list[str]:
@@ -823,124 +694,6 @@ def matrix_scope(
 ) -> str:
     """Canonical only for the declared canonical matrix of config/ui-bench-matrix.json."""
     return "canonical" if ui_bench_matrix.is_canonical(modes, lengths, warm, allocation) else "focused"
-
-
-def memory_trim_metrics(engine: dict) -> tuple[int, int]:
-    summary = engine.get("summary") or {}
-    backend = engine.get("backendMetrics") or {}
-    marks = backend.get("stages") or engine.get("stageMarks") or summary.get("stageMarks") or []
-    trim_levels = [
-        (mark.get("metadata") or {}).get("level")
-        for mark in marks
-        if isinstance(mark, dict) and mark.get("stage") == "memory_trim"
-    ]
-    return len(trim_levels), max(
-        (TRIM_SEVERITY.get(level, 0) for level in trim_levels if isinstance(level, str)),
-        default=0,
-    )
-
-
-def tracked_metrics(engine: dict, app: dict) -> dict[str, float | int]:
-    metrics: dict[str, float | int] = {}
-
-    def add(name: str, value, scale: float = 1.0) -> None:
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            metrics[name] = value * scale
-
-    derived = engine.get("derivedMetrics") or {}
-    # Standard real-time factor (engine request wall ÷ audio, lower is faster).
-    # The decode-loop speedup legacy records called "rtf" keeps its own key, and
-    # the app-layer span (adds transport and UI dispatch) is published beside it.
-    add("rtf", rtf_semantics.engine_rtf(engine))
-    add("requestWallSeconds", rtf_semantics.request_wall_seconds(engine))
-    add("decodeSpeedupX", rtf_semantics.decode_speedup(engine))
-    add("rtfAppEndToEnd", rtf_semantics.app_end_to_end_rtf(app, rtf_semantics.audio_seconds(engine)))
-    # The startup windows the standard RTF leaves out of the request wall.
-    for name, value in (rtf_semantics.startup_windows_ms(engine) or {}).items():
-        add(name, value)
-    for source, destination in (
-        ("tokensPerSecond", "tokensPerSecond"),
-        ("audioSeconds", "audioSeconds"),
-        ("decodeWallSeconds", "decodeWallSeconds"),
-    ):
-        add(destination, derived.get(source))
-    add("generatedTokens", derived.get("generatedTokenCount", derived.get("generatedTokens")))
-    trim_count, maximum_trim_level = memory_trim_metrics(engine)
-    add("memoryTrimCount", trim_count)
-    add("maximumTrimLevel", maximum_trim_level)
-
-    summary = engine.get("summary") or {}
-    for source, destination in (
-        ("physFootprintPeakMB", "peakPhysicalFootprintMB"),
-        ("residentPeakMB", "peakResidentMB"),
-        ("compressedPeakMB", "peakCompressedMB"),
-        ("gpuAllocatedPeakMB", "peakGPUAllocatedMB"),
-        ("headroomMinMB", "minimumHeadroomMB"),
-        ("boundarySampleCount", "samplerBoundarySampleCount"),
-        ("captureFailureCount", "samplerCaptureFailureCount"),
-    ):
-        add(destination, summary.get(source))
-    add("samplerTargetIntervalMS", summary.get("targetIntervalNS"), 1 / 1_000_000)
-    add("samplerEffectiveMedianIntervalMS", summary.get("effectiveIntervalNS"), 1 / 1_000_000)
-    add("samplerMaximumLatenessMS", summary.get("maximumLatenessNS"), 1 / 1_000_000)
-    add("samplerMaximumDriftMS", summary.get("maximumDriftNS"), 1 / 1_000_000)
-    # The take's own one-minute load average (audit #28); the run's hardware
-    # block keeps only the busiest take's.
-    add("loadAverage1M", (summary.get("runEnvironment") or {}).get("loadAverage1Minute"))
-    resources = summary.get("processResourceUsage") or {}
-    add("cpuUserSeconds", resources.get("userCPUTimeMS"), 1 / 1_000)
-    add("cpuSystemSeconds", resources.get("systemCPUTimeMS"), 1 / 1_000)
-    add(
-        "pageFaults",
-        sum(value for value in (resources.get("minorPageFaults"), resources.get("majorPageFaults")) if isinstance(value, int)),
-    )
-    add(
-        "contextSwitches",
-        sum(value for value in (resources.get("voluntaryContextSwitches"), resources.get("involuntaryContextSwitches")) if isinstance(value, int)),
-    )
-    add(
-        "blockIOOperations",
-        sum(value for value in (resources.get("blockInputOperations"), resources.get("blockOutputOperations")) if isinstance(value, int)),
-    )
-
-    backend_timings = {
-        item.get("key"): item.get("milliseconds")
-        for item in (engine.get("backendMetrics") or {}).get("timings") or []
-        if isinstance(item, dict)
-    }
-    for source, destination in (
-        ("modelLoad", "modelLoadMS"),
-        ("explicitPrewarm", "prewarmMS"),
-        ("finalWAVFinish", "finalizationMS"),
-    ):
-        add(destination, backend_timings.get(source))
-
-    frontend = app.get("frontendMetrics") or {}
-    for source, destination in (
-        ("submitToFirstChunkMS", "submitToFirstChunkMS"),
-        ("submitToPlaybackScheduledMS", "playbackScheduledMS"),
-        ("firstChunkToPlaybackScheduledMS", "firstChunkToPlaybackScheduledMS"),
-        ("submitToCompletedMS", "submitToCompletedMS"),
-    ):
-        add(destination, frontend.get(source))
-    add(
-        "uiMaximumDelayedHeartbeatMS",
-        frontend.get("maximumDelayedHeartbeatMS", frontend.get("mainThreadMaximumStallMS")),
-    )
-    # Present only on rows whose heartbeat statistics include the censored
-    # lower bound of heartbeats still queued at session end (audit #18): its
-    # presence marks that definition in the tracked record.
-    add("censoredHeartbeatCount", frontend.get("censoredHeartbeatCount"))
-    counters = app.get("counters") or {}
-    timings = app.get("timingsMS") or {}
-    add("delayedHeartbeatCount", frontend.get("delayedHeartbeatCount50", counters.get("delayedHeartbeatCount50")))
-    add("heartbeatCoverage", frontend.get("heartbeatCoveragePPM", counters.get("heartbeatCoveragePPM")), 1 / 1_000_000)
-    add("chunksReceived", frontend.get("playbackChunksReceived", counters.get("playbackChunksReceived")))
-    add("continuityFailures", frontend.get("playbackContinuityFailures", counters.get("playbackContinuityFailures")))
-    add("underruns", frontend.get("playbackUnderruns", counters.get("playbackUnderruns")))
-    add("startBufferDepth", frontend.get("playbackStartBufferedChunks", counters.get("playbackStartBufferedChunks")))
-    add("minimumQueueDurationMS", frontend.get("playbackMinimumQueuedAudioMS", timings.get("playbackMinimumQueuedAudioMS")))
-    return metrics
 
 
 def app_bundle_from_receipt(executable_relative_path) -> str | None:

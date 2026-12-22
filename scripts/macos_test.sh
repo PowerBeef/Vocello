@@ -279,7 +279,7 @@ _run_mac_test_bundle() {
 write_mac_test_summary() {
   local log_path="$1"
   local status=0
-  python3 "$SCRIPT_DIR/lib/xctest_summary.py" "$log_path" "${log_path%.log}.test-results.json" --quiet --require-complete \
+  python3 "$SCRIPT_DIR/lib/xctest_summary.py" "$log_path" "${log_path%.log}.test-results.json" --quiet --require-complete --selection "${2:-}" \
     || status=$?
   if (( status != 0 )); then
     warn "test summary incomplete or unparsable for $log_path (status $status)"
@@ -1184,7 +1184,10 @@ cmd_core_test() {
         fi
       fi
       run_mac_test_bundle VocelloCoreTests "$test_log" 0 "$test_filter" || st=$?
-      write_mac_test_summary "$test_log" || summary_st=$?
+      write_mac_test_summary "$test_log" "$test_filter" || summary_st=$?
+      if (( repeat > 1 && summary_st == 0 )); then
+        cp "$artifacts/core.test-results.json" "$artifacts/iteration-$iteration.json" || summary_st=3
+      fi
     done
   else
     st="$build_st"
@@ -1363,10 +1366,8 @@ cmd_lang_bench() {
   # a time and cached by audio digest. Qwen3-ASR and Whisper large-v3 are the two
   # spoken-content families: each transcribes the take without its script or
   # language, and both must meet the cell's outcome per channel (the negative
-  # control is a language control). The gate exits 0 pass, 3 warn, 1 fail, 2 not
-  # computed; until an evaluated thresholds file gives a detector a level, every
-  # flag is report-only and the gate passes. A warn gate, or one that could not
-  # be computed, reports and never fails the lane; spoken content must pass.
+  # control is a language control). Coverage gaps exit 4 even when warnings
+  # are present. Keep the separate spoken-content requirement.
   local qc_takes="$artifacts/qc-takes.json" recognitions="$artifacts/qc-language-evidence.json"
   local qc_run="" takes_st=0 run_st=0 content_st=2 gates_st=2
   "$QC_PYTHON" "$SCRIPT_DIR/qc.py" language-bench takes --platform macos --run-id "$run_id" \
@@ -1636,13 +1637,22 @@ cmd_qc_takes() {
   # takes most worth hearing, which `qc.py label serve --batch <queue>` opens. The models run one at a time,
   # cached by audio digest, so a rerun scores only new takes. QC v2 reports here; a
   # failure to compute it never fails the generation verdict.
-  local qc_status="SKIPPED" qc_run="" qc_gate="none" qc_queue="none"
+  local qc_status="SKIPPED" qc_run="" qc_gate="SKIPPED" gate_exit="none" qc_queue="none"
   if (( manifest_st == 0 && validate_st == 0 )); then
     qc_status="ERROR"
     if qc_run="$("$QC_PYTHON" "$SCRIPT_DIR/qc.py" run --takes "$artifacts" --lane qc-takes \
         2> >(tee "$artifacts/logs/qc-run.log" >&2))" && [[ -n "$qc_run" ]]; then
       qc_status="COMPLETE"
-      qc_gate="$("$QC_PYTHON" "$SCRIPT_DIR/qc.py" gate --lane qc-takes --run "$qc_run" 2>&1 | tail -n 1)" || true
+      gate_exit=0
+      "$QC_PYTHON" "$SCRIPT_DIR/qc.py" gate --lane qc-takes --run "$qc_run" --json \
+        >"$artifacts/qc-gate.json" 2>"$artifacts/logs/qc-gate.log" || gate_exit=$?
+      case "$gate_exit" in
+        0) qc_gate=PASS ;;
+        1) qc_gate=FAIL ;;
+        3) qc_gate=WARN ;;
+        4) qc_gate=NOT_ASSESSED ;;
+        *) qc_gate=ERROR ;;
+      esac
       if "$QC_PYTHON" "$SCRIPT_DIR/qc.py" queue --top 50 --run "$qc_run" --batch "queue-$qc_run" \
           >"$artifacts/logs/qc-queue.log" 2>&1; then
         qc_queue="queue-$qc_run"
@@ -1662,6 +1672,7 @@ cmd_qc_takes() {
     echo "manifest_validation=$([[ $manifest_st -eq 0 && $validate_st -eq 0 ]] && echo PASS || echo FAIL)"
     echo "qc_v2=$qc_status run=${qc_run:-none}"
     echo "qc_gate=$qc_gate"
+    echo "qc_gate_exit=$gate_exit"
     echo "qc_queue=$qc_queue"
   } | tee "$artifacts/verdict.txt"
 

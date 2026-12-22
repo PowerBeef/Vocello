@@ -340,8 +340,9 @@ out. This extension cannot update a baseline. For audio changes use the
 [QC test selection guide](qc.md#choose-the-smallest-audio-check).
 
 The Python test selection follows the import graph CI builds (`scripts/ci/classify_changes.py`) in
-reverse: a changed module reaches every file that imports it, transitively, and a module inside a
-package such as `scripts/qc/` reaches every importer of the package. A test module runs when it is
+in reverse. A changed module reaches its transitive importers. Local selection and CI
+resolve concrete QC submodules and preserve research consumers. Package initializers,
+dynamic runner selection and missing sources require broader checks. A test module runs when it is
 one of those files, or names the changed file or one of them by file name or repository path. Name
 matching is one step deep and never iterated; only when no test imports or names an input do the
 scripts that name it stand in for it, one step further. A change to `development_workflow.py` or

@@ -381,9 +381,10 @@ def _preview_table(data: art.V4PreviewComparison) -> list[str]:
         "| --- | --- | --- |",
     ]
     for label, metrics in (("Mac", data.mac), ("iPhone", data.ios)):
+        stable = " / ".join(metrics.memory_label(m, preview=False) for m in MODES)
+        preview = " / ".join(metrics.memory_label(m, preview=True) for m in MODES)
         lines.extend([
-            f"| {label} peak footprint (MiB) | {modes(metrics.baseline_peak_mb, ',.0f')} "
-            f"| {modes(metrics.preview_peak_mb, ',.0f')} |",
+            f"| {label} peak footprint (MiB) | {stable} | {preview} |",
             f"| {label} warm RTF | {modes(metrics.baseline_warm_rtf, '.3f')} "
             f"| {modes(metrics.preview_warm_rtf, '.3f')} |",
             f"| {label} warm CPU time (ms) | {modes(metrics.baseline_warm_cpu_s, ',.0f', 1000)} "
@@ -398,7 +399,8 @@ def _preview_table(data: art.V4PreviewComparison) -> list[str]:
         f"| {ms(data.mac.preview_clone_warm_ttfc_ms)} |",
         "",
         "Warm values are medians after the first take in each mode. Real-time factor (RTF) is wall time "
-        "divided by audio duration. Lower is faster. Peak footprint includes all takes.",
+        "divided by audio duration. Lower is faster. The footprint range runs from the highest sampled "
+        "value to the process high-water mark inherited from an earlier mode.",
         "",
         f"Memory qualification records for **{data.mac.hardware}** "
         f"({record(data.mac.baseline_run_id)}, {record(data.mac.preview_run_id)}) and **{data.ios.hardware}** "
@@ -574,35 +576,32 @@ def _preview_hardware_label(record: dict) -> str:
     return f"{match.group(1)} {match.group(2)}" if match else name
 
 
-def _latest_memory_record(platform: str, profile: str, version: str,
-                          records_dir: Path | None = None, *,
-                          require_mlx_baseline: bool = False) -> dict | None:
-    prefix = "mac" if platform == "macos" else "ios"
-    candidates = []
-    for path in (records_dir or MEMORY_RECORDS_DIR).glob(f"{prefix}-*.json"):
-        payload = json.loads(path.read_text(encoding="utf-8"))
-        run = payload.get("run") or {}
-        app_version = str((payload.get("toolchain") or {}).get("appVersion") or "")
-        if require_mlx_baseline:
-            # Shipped 3.x MLX runs always report non-zero MLX buffer cache;
-            # Metal 4 runs (including pre-version-bump v4.0 branch runs) report 0.
-            has_mlx_cache = any(
-                float((take.get("metrics") or {}).get("mlxCachePeakMB") or 0.0) > 0.0
-                for take in payload.get("takes") or []
-            )
-            if not has_mlx_cache:
-                continue
-        if (run.get("status") == "passed"
-                and run.get("platform") == platform
-                and run.get("rtfDefinition") == "wall/audio"
-                and (payload.get("toolchain") or {}).get("optimization") == "-O"
-                and (payload.get("hardware") or {}).get("profileID") == profile
-                and (payload.get("evidence") or {}).get("memoryQualified") is True
-                and app_version == version):
-            candidates.append((str(run.get("finishedAt")), str(run.get("id")), payload))
-    if not candidates:
+# Fixed historical snapshots. Never infer a release or backend from allocator fields.
+PREVIEW_RECORDS = {
+    ("macos", "3.2.1"): ("mac-memory-qualification-20261209-172820-55a9f8a6", "1d0cd995cae3d236596630192292f0ad206e1ff6"),
+    ("macos", "4.0.0"): ("mac-memory-qualification-20261211-100306-f2a59e3d", "de9dede3d717ee3694faacb31434f3463e96b6fd"),
+    ("ios", "3.2.1"): ("ios-memory-qualification-20261209-064756-c3414917", "21f0e483290263d7f924f30c6fe68bd1a39f2511"),
+    ("ios", "4.0.0"): ("ios-memory-qualification-20261211-213016-cfe68b41", "07b1e85d93b4b0ea663c5062ad244ad705224927"),
+}
+
+
+def _preview_record(platform: str, profile: str, version: str, records_dir: Path | None = None) -> dict | None:
+    pin = PREVIEW_RECORDS.get((platform, version))
+    if not pin:
         return None
-    return max(candidates)[2]
+    name, commit = pin
+    path = (records_dir or MEMORY_RECORDS_DIR) / f"{name}.json"
+    if not path.is_file():
+        return None
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    run, tools = payload["run"], payload["toolchain"]
+    if (run["id"] != name or payload["source"]["commit"] != commit or payload["source"]["dirty"]
+            or run["status"] != "passed" or run["kind"] != "memory-qualification" or run["platform"] != platform
+            or run.get("rtfDefinition") != "wall/audio" or tools["optimization"] != "-O"
+            or payload["hardware"]["profileID"] != profile or payload["evidence"].get("memoryQualified") is not True
+            or tools.get("appVersion") != version):
+        raise ValueError("README preview source or measurement identity changed")
+    return payload
 
 
 def _extract_platform_metrics(baseline: dict, preview: dict) -> art.V4PlatformMetrics:
@@ -632,6 +631,15 @@ def _extract_platform_metrics(baseline: dict, preview: dict) -> art.V4PlatformMe
             m: max(float(t["metrics"]["kernelPhysFootprintPeakMB"]) for t in grouped[m])
             for m in MODES
         }
+
+    def bounded_peaks(grouped: dict[str, list[dict]]) -> dict[str, float]:
+        peaks = peak_mb(grouped)
+        bounds = {}
+        for mode, rows in grouped.items():
+            if not any(t["metrics"]["kernelPhysFootprintPeakMB"] == peaks[mode]
+                       and t["metrics"].get("kernelPhysFootprintPeakExact") == 1 for t in rows):
+                bounds[mode] = max(float(t["metrics"]["peakPhysicalFootprintMB"]) for t in rows)
+        return bounds
 
     def warm_rtf(grouped: dict[str, list[dict]]) -> dict[str, float]:
         return {
@@ -680,6 +688,8 @@ def _extract_platform_metrics(baseline: dict, preview: dict) -> art.V4PlatformMe
         preview_run_id=str(preview["run"]["id"]),
         baseline_peak_mb=peak_mb(base_modes),
         preview_peak_mb=peak_mb(prev_modes),
+        baseline_sampled_mb=bounded_peaks(base_modes),
+        preview_sampled_mb=bounded_peaks(prev_modes),
         baseline_warm_rtf=warm_rtf(base_modes),
         preview_warm_rtf=warm_rtf(prev_modes),
         baseline_cold_load_ms=cold_load_ms(base_modes),
@@ -709,15 +719,15 @@ def v4_preview_comparison(records_dir: Path | None = None,
     mac_profile = str(profiles.get("macos") or canonical_macos_profile_id())
     ios_profile = str(profiles.get("ios") or "iphone-17-pro")
 
-    mac_prev = _latest_memory_record("macos", mac_profile, cand_ver, records_dir)
-    ios_prev = _latest_memory_record("ios", ios_profile, cand_ver, records_dir)
+    mac_prev = _preview_record("macos", mac_profile, cand_ver, records_dir)
+    ios_prev = _preview_record("ios", ios_profile, cand_ver, records_dir)
     if not (mac_prev and ios_prev):
         return None
-    mac_base = _latest_memory_record(
-        "macos", mac_profile, stable_mac_ver, records_dir, require_mlx_baseline=True
+    mac_base = _preview_record(
+        "macos", mac_profile, stable_mac_ver, records_dir
     )
-    ios_base = _latest_memory_record(
-        "ios", ios_profile, stable_ios_ver, records_dir, require_mlx_baseline=True
+    ios_base = _preview_record(
+        "ios", ios_profile, stable_ios_ver, records_dir
     )
     if not (mac_base and ios_base):
         return None

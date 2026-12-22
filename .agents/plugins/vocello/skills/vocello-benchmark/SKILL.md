@@ -13,6 +13,13 @@ A missing or incompatible baseline gives no delta. For local UI probes use `--no
 benchmark and perf, plus `--retain-result` for multi-run work. For kernel correctness use
 `scripts/dev.sh test --metal`. Those tests cannot establish performance.
 
+For R400-10 report delivery and final PCM identity separately from performance.
+Keep absolute wall time and audio duration beside RTF. Unequal readings make
+timing exploratory. Separate engine first chunk from audible playback, sampled
+memory from lifetime bounds and CPU time from energy. Reuse compatible device
+baselines. Use mac-gate-bench.json for the governed Mac gate. The legacy
+full-matrix-speed.json lacks comparable provenance.
+
 Read `docs/reference/telemetry-and-benchmarking.md`, `docs/reference/testing-runbook.md`,
 `docs/reference/qc.md` and `docs/reference/tooling-and-evidence.md` as relevant. For normal iPhone measurement, prefer Wi-Fi after pairing. Confirm the live link with
 `scripts/ios_device.sh connection`. Use `scripts/ios_device.sh --lead-only bench --no-publish`

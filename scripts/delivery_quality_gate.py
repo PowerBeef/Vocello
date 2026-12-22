@@ -598,8 +598,18 @@ def main():
     else:
         parser.error("provide --instructed/--neutral/--delivery or --cohort")
         return
-    print(json.dumps(report, indent=2))
+    flags = set(report["flags"])
+    if flags & {"metrics_incomplete", "analysis_failed", "expectation_missing"}:
+        decision, code = "unavailable", 2
+    elif "cohort_too_small" in flags:
+        decision, code = "not-assessed", 4
+    elif not report["passed"]:
+        decision, code = "warning", 3
+    else:
+        decision, code = "pass", 0
+    print(json.dumps(dict(report, decision=decision), indent=2))
+    return code
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

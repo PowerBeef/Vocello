@@ -16,7 +16,7 @@ sourceOfTruth:
 The [roadmap](../ROADMAP.md) has one objective, `R400-10`. Reproduce shipped
 3.2.1 speech exactly while preserving native Metal 4 performance and efficiency.
 The [checkpoint](../development-progress.md#resume-now) retains the previous
-findings. Implementation is paused and release qualification is on hold.
+findings. Validation tooling is in scope. Release qualification remains on hold.
 
 | Surface | Released | Candidate on `main` |
 | --- | --- | --- |

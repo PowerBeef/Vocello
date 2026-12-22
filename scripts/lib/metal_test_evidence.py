@@ -56,6 +56,22 @@ def check_toolchain(binding: dict, *, recording: bool) -> dict:
     return observed
 
 
+def roster() -> tuple[set[str], set[str]]:
+    """Required CPU and hardware-dependent tests, independent of the runner's log."""
+    policy = jsonio.load_json(ROOT / "config/metal4-synthetic-tests.json", reject_duplicate_keys=True)
+    if not isinstance(policy, dict) or set(policy) != {"cpu", "gpu"}:
+        raise ValueError("invalid Metal test inventory")
+    for names in policy.values():
+        if (not isinstance(names, list) or not names
+                or not all(isinstance(n, str) and re.fullmatch(r"\w+/test\w+", n) for n in names)
+                or len(set(names)) != len(names)):
+            raise ValueError("invalid Metal test identifiers")
+    cpu, gpu = set(policy["cpu"]), set(policy["gpu"])
+    if cpu & gpu or not {*GPU_TESTS, NAX_TEST, SYNTHETIC_PARITY} <= gpu:
+        raise ValueError("invalid Metal test classification")
+    return cpu, gpu
+
+
 def validated_outcomes(summary: dict) -> dict[str, str]:
     if not isinstance(summary, dict) or not valid_test_summary(summary) or summary["counts"]["failed"]:
         raise ValueError("incomplete or failed Metal tests")
@@ -91,6 +107,9 @@ def validate(summary: dict, binding: dict, *, fallback: dict | None = None) -> t
         raise ValueError("missing required Metal shader, sampling or AudioSeal test")
     if any(re.search(r"/test(RealInstalled|Phase0Microbench)", name) for name in outcomes):
         raise ValueError("installed-model tests cannot supply synthetic Metal coverage")
+    cpu, gpu = roster()
+    if set(outcomes) != cpu | gpu:
+        raise ValueError("synthetic Metal test inventory mismatch")
     receipt = {
         "schemaVersion": 2,
         **binding,
@@ -103,6 +122,8 @@ def validate(summary: dict, binding: dict, *, fallback: dict | None = None) -> t
     if all(result == "passed" for result in outcomes.values()):
         return receipt, True
     skipped = {name for name, outcome in outcomes.items() if outcome == "skipped"}
+    if skipped - gpu:
+        raise ValueError("unexpected CPU test skip")
     if skipped != {NAX_TEST} and not set(GPU_TESTS).issubset(skipped):
         raise ValueError("partial GPU execution or unexpected test skip")
     # The CI runner still builds the whole suite and executes its CPU tests.
@@ -150,6 +171,12 @@ def main() -> int:
         selected = args.action == "selected"
         if selected != bool(args.installed or args.only):
             raise ValueError("installed or filtered Metal results require selected mode")
+        if selected:
+            cpu, gpu = roster()
+            required = {n for n in cpu | gpu if not args.only or n == args.only or n.startswith(args.only + "/")}
+            if (not required.issubset(outcomes) or (args.only and "skipped" in outcomes.values())
+                    or any(outcomes[n] != "passed" for n in required & cpu)):
+                raise ValueError("missing or skipped selected Metal test")
         receipt, executed = ({}, True) if selected else validate(summary, binding, fallback=fallback)
         if args.action == "ci":
             check_toolchain(binding, recording=False)

@@ -1374,7 +1374,7 @@ class PolicyGuardTests(unittest.TestCase):
 
 
 
-class CommitLintTests(unittest.TestCase):
+class CommitLintFixture(unittest.TestCase):
     def repo(self, root: Path, *, branch: str = "main") -> None:
         subprocess.run(["git", "init", "-q", "-b", branch, str(root)], check=True)
         subprocess.run(["git", "-C", str(root), "config", "user.email", "fixture@example.invalid"], check=True)
@@ -1383,6 +1383,8 @@ class CommitLintTests(unittest.TestCase):
     def lint(self, root: Path, command: str = "git com" "mit -m x"):
         return invoke("commit_lint.sh", {"command": command}, tool_name="Bash", root=root)
 
+
+class CommitLintTests(CommitLintFixture):
     def test_non_commit_commands_are_allowed_without_touching_git(self):
         with tempfile.TemporaryDirectory() as temp:
             result = self.lint(Path(temp), "git status")
@@ -1427,7 +1429,7 @@ class CommitLintTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
 
 
-class CommitContentLintTests(CommitLintTests):
+class CommitContentLintTests(CommitLintFixture):
     """A commit that records more than the index holds when the hook runs is checked on the working tree."""
 
     PRIVATE = "logs live in " + "/Users/" + "someone/Library\n"

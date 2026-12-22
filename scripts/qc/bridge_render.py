@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import platform
 from pathlib import Path
 import subprocess
 import sys
@@ -18,6 +19,28 @@ from qc.review_contract import MultimodalError
 def _check(command: list[str]) -> None:
     if subprocess.run(command, capture_output=True, timeout=60).returncode:
         raise MultimodalError("bridge package or executable verification failed")
+
+
+def _products(layout: store.Layout) -> tuple[Path, Path]:
+    products = layout.root / "build/cache/xcode/macos-optimized/Build/Products/Release"
+    return products / "vocello", products / "VocelloMetal4Shaders.bundle/Contents/Resources/default.metallib"
+
+
+def current_contract(layout: store.Layout, historical: dict, head: str) -> dict:
+    """Keep the released arm and workload immutable. Bind a separate optimized candidate."""
+    candidate, shader = _products(layout)
+    digest = screen.sha256_file(candidate)
+    if digest == historical["artifacts"]["stableCLI"] or head == historical["stableCommit"]:
+        raise MultimodalError("expected a distinct Metal candidate")
+    receipt = screen.require_screen_build(candidate, {"commit": head, "dirtyPaths": 0, "executableSHA256": digest})
+    engines = {
+        "stable": {"backend": "MLX", "xcodeVersion": None},
+        "candidate": {"backend": "Metal 4", "xcodeVersion": receipt.get("xcodeVersion"),
+                      "optimization": receipt["optimization"],
+                      "buildReceiptSHA256": screen.sha256_file(candidate.with_name(candidate.name + ".provenance.json"))},
+    }
+    return dict(historical, candidateCommit=head, engines=engines, artifacts=dict(
+        historical["artifacts"], candidateCLI=digest, candidateShaders=screen.sha256_file(shader)))
 
 
 def binaries(layout: store.Layout, contract: dict, directory: Path) -> dict[str, Path]:
@@ -54,9 +77,7 @@ def binaries(layout: store.Layout, contract: dict, directory: Path) -> dict[str,
     if screen.sha256_file(stable) != pins["stableCLI"]:
         raise MultimodalError("unexpected stable executable")
     _check(["/usr/bin/codesign", "--verify", "--strict", str(stable)])
-    products = layout.root / "build/cache/xcode/macos-optimized/Build/Products/Release"
-    candidate = products / "vocello"
-    shader = products / "VocelloMetal4Shaders.bundle/Contents/Resources/default.metallib"
+    candidate, shader = _products(layout)
     if screen.sha256_file(candidate) != pins["candidateCLI"] or screen.sha256_file(shader) != pins["candidateShaders"]:
         raise MultimodalError("the frozen optimized build is unavailable")
     screen.require_screen_build(candidate, {"commit": contract["candidateCommit"], "dirtyPaths": 0,
@@ -104,7 +125,7 @@ def _invoke(argv: list[str], environment: dict[str, str]) -> tuple[int, dict]:
 
 
 def _arm(layout: store.Layout, path: Path, binary: Path, attempts: list[dict], models: Path,
-         *, clone_probe: str | None = None, same_speaker: dict | None = None) -> list[dict]:
+         *, exact: bool = False, clone_probe: str | None = None, same_speaker: dict | None = None) -> list[dict]:
     if clone_probe is not None and (clone_probe not in ("clone_transcript_backed", "clone_audio_only")
                                     or not attempts or any("reference" not in row for row in attempts)):
         raise MultimodalError("invalid Clone conditioning experiment")
@@ -162,6 +183,8 @@ def _arm(layout: store.Layout, path: Path, binary: Path, attempts: list[dict], m
             row.update(audioSHA256=store.audio_sha256(wav), pcmSHA256=screen.pcm_digest(wav),
                        durationSeconds=result.get("durationSeconds"), finishReason=result.get("finishReason"),
                        fastQC=result.get("audioQC"), segments=screen.segment_summary(result))
+            if exact:
+                row.update(observedSeed=result.get("seed"), generationID=result.get("generationID"))
             if clone_probe:
                 row.update(generationID=result.get("generationID"), wav=str(wav.relative_to(path)))
         elif outcome != "refused" or wav.exists():
@@ -175,7 +198,70 @@ def _arm(layout: store.Layout, path: Path, binary: Path, attempts: list[dict], m
     return results
 
 
-def render(layout: store.Layout, session: str, *, japanese: bool = False) -> dict[str, Any]:
+def output_comparison(directory: Path, attempts: list[dict], arms: dict[str, list[dict]]) -> dict:
+    """Compare independently rendered final WAVs. Project evidence verifies the join separately."""
+    from telemetry_overhead import pcm_identity
+
+    ids = [f"{a['case']}-{a['seedSet']}-{a['repeat']}" for a in attempts]
+    if not ids or len(set(ids)) != len(ids) or set(arms) != {"stable", "candidate"}:
+        raise MultimodalError("invalid comparison population")
+    outcomes = review_bridge.paired_outcomes(set(ids), arms["stable"], arms["candidate"])
+    seen = set()
+    differences, unstable, refusal_details = [], [], []
+    paired = repeats = 0
+    signatures: dict[str, dict[tuple, object]] = {"stable": {}, "candidate": {}}
+    for i, attempt in enumerate(attempts, 1):
+        seed = attempt["request"]["seed"]
+        key = (attempt["case"], attempt["seedSet"])
+        values = []
+        for name, rows in arms.items():
+            row = rows[i - 1]
+            wav = directory / name / f"{i:02d}.wav"
+            proof = row["evidence"]
+            if (row["takeID"] != ids[i - 1] or row["seed"] != seed or row["outcome"] == "failed"
+                    or proof.get("valid") is not True):
+                raise MultimodalError("invalid comparison attempt")
+            project_evidence.verify(wav, row["outcome"], proof)
+            if row["outcome"] == "generated":
+                if "reference" not in attempt and attempt.get("route", "never") in (None, "always"):
+                    if proof["project"]["source"] != "assembly" or not proof.get("finishReasons"):
+                        raise MultimodalError("missing verified long-form assembly")
+                generation = row.get("generationID")
+                audio = pcm_identity(wav)
+                if (not isinstance(generation, str) or not generation or generation in seen
+                        or str(row.get("observedSeed")) != str(seed) or audio["pcmSHA256"] != row["pcmSHA256"]):
+                    raise MultimodalError("missing or inconsistent independent output")
+                seen.add(generation)
+                value = audio
+            else:
+                if proof.get("reason") in (None, "unknown"):
+                    raise MultimodalError("unverified refusal")
+                value = project_evidence.refusal_signature(proof)
+            values.append(value)
+            if attempt["repeat"]:
+                if key not in signatures[name]:
+                    raise MultimodalError("missing repeat control")
+                if value != signatures[name][key]:
+                    unstable.append({"arm": name, "attempt": i})
+            else:
+                signatures[name][key] = value
+        repeats += int(bool(attempt["repeat"]))
+        paired += int(all(isinstance(v, dict) for v in values))
+        if values[0] != values[1]:
+            if all(isinstance(v, tuple) for v in values):
+                refusal_details.append(i)
+            else:
+                differences.append(i)
+    if not repeats:
+        raise MultimodalError("missing independent repeats")
+    return {"scope": "macos-cli-bridge", "planned": len(ids), "pairedOutcomes": outcomes,
+            "deliveredPairs": paired, "refusalDetailDifferences": refusal_details,
+            "differing": differences, "repeatPairsPerArm": repeats,
+            "unstable": unstable, "repeatable": not unstable, "identical": not differences and not unstable,
+            "eligibleForPromotion": False, "performance": "NOT_ASSESSED"}
+
+
+def render(layout: store.Layout, session: str, *, japanese: bool = False, current: bool = False) -> dict[str, Any]:
     try:
         with screen.screen_host("audio-bridge"):
             head = screen.git_value("rev-parse", "HEAD")
@@ -187,12 +273,16 @@ def render(layout: store.Layout, session: str, *, japanese: bool = False) -> dic
             directory = session_dir(layout, session)
             plan = store.read_json(directory / "bridge.json")
             attempts = plan["attemptsPerArm"]
-            tools = binaries(layout, plan["contract"], directory)
+            contract = current_contract(layout, plan["contract"], head) if current else plan["contract"]
+            if current:
+                store.write_json_atomic(directory / "current-candidate.json", contract)
+            tools = binaries(layout, contract, directory)
             models = check_models(layout)
-            arms = {name: _arm(layout, directory / name, binary, attempts, models) for name, binary in tools.items()}
+            arms = {name: _arm(layout, directory / name, binary, attempts, models, exact=current)
+                    for name, binary in tools.items()}
             if screen.git_value("rev-parse", "HEAD") != head or screen.git_value("status", "--porcelain"):
                 raise MultimodalError("checkout changed during rendering")
-            pins = plan["contract"]["artifacts"]
+            pins = contract["artifacts"]
             if (screen.sha256_file(tools["candidate"]) != pins["candidateCLI"]
                     or screen.sha256_file(tools["stable"]) != pins["stableCLI"]):
                 raise MultimodalError("executable changed during rendering")
@@ -201,7 +291,14 @@ def render(layout: store.Layout, session: str, *, japanese: bool = False) -> dic
             summary = {"status": "rendered", "independentEvaluation": "NOT_ASSESSED", "neverGates": True,
                        "hostCommit": head, "pairedOutcomes": outcomes, "workloadSHA256": store.sha256_file(directory / "bridge.json"),
                        "outcomeSHA256": {k: store.sha256_file(directory / k / "outcomes.json") for k in arms}}
-            store.write_json_atomic(directory / "render.json", summary)
+            if current:
+                if current_contract(layout, plan["contract"], head) != contract:
+                    raise MultimodalError("candidate changed during comparison")
+                summary["outputComparison"] = dict(
+                    output_comparison(directory, attempts, arms), stableCommit=contract["stableCommit"],
+                    candidateCommit=head, artifacts=pins, engines=contract["engines"], macOSVersion=platform.mac_ver()[0],
+                    machine=platform.machine(), workloadSHA256=summary["workloadSHA256"])
+            store.write_json_atomic(directory / ("output-comparison.json" if current else "render.json"), summary)
             return summary
     except (screen.ScreenError, subprocess.SubprocessError) as error:
         raise MultimodalError("bridge host or build preflight failed") from error

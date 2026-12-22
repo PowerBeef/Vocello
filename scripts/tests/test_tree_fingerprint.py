@@ -18,7 +18,7 @@ MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
 
 
-class TreeFingerprintTests(unittest.TestCase):
+class TreeFingerprintFixture(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
         self.root = Path(self.temporary.name)
@@ -40,6 +40,8 @@ class TreeFingerprintTests(unittest.TestCase):
     def fingerprint(self) -> str:
         return MODULE.worktree_fingerprint(self.root)
 
+
+class TreeFingerprintTests(TreeFingerprintFixture):
     def test_identical_tree_is_stable(self) -> None:
         self.assertEqual(self.fingerprint(), self.fingerprint())
 
@@ -75,7 +77,7 @@ class TreeFingerprintTests(unittest.TestCase):
         self.assertEqual(before, self.fingerprint())
 
 
-class BuildInputsFingerprintTests(TreeFingerprintTests):
+class BuildInputsFingerprintTests(TreeFingerprintFixture):
     """audit #75: the UI build skip keys on build inputs, not the whole tree."""
 
     def commit(self, relative: str, text: str) -> None:

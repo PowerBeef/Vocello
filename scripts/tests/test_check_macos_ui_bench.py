@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 TEST_HELPERS = ROOT / "scripts" / "tests"
 if str(TEST_HELPERS) not in sys.path:
     sys.path.insert(0, str(TEST_HELPERS))
+from test_ui_bench_contract import RegistryCases
 from test_benchmark_memory import ENGINE_BOUNDARIES, row as memory_row, samples as memory_samples
 CHECK = ROOT / "scripts" / "check_macos_ui_bench.py"
 RUN_ID = "mac-ui-order-fixture"
@@ -176,7 +177,7 @@ def upgrade_layers_to_v8(layers: dict[str, list[dict]], diagnostics: Path) -> No
         )
 
 
-class CheckMacOSUIBenchmarkTests(unittest.TestCase):
+class MacBenchmarkFixture(unittest.TestCase):
     expected_order = [
         "custom/medium/cold#0",
         "custom/short/warm#0",
@@ -301,6 +302,8 @@ class CheckMacOSUIBenchmarkTests(unittest.TestCase):
                 self.last_manifest = json.loads(self.last_manifest_bytes.decode("utf-8"))
             return result
 
+
+class CheckMacOSUIBenchmarkTests(RegistryCases, MacBenchmarkFixture):
     def test_in_process_memory_is_one_series_not_the_sum_of_two_samplers(self) -> None:
         # Audit #1/#2: the app and engine samplers read the one hosting process;
         # the published peak is that process's largest reading, never a sum.
@@ -316,39 +319,6 @@ class CheckMacOSUIBenchmarkTests(unittest.TestCase):
             self.assertNotIn("alignedProcessSampleCoverage", metrics)
             self.assertIn("samplerMaximumUnobservedGapMS", metrics)
             self.assertEqual(metrics["gpuPeakCaptureMissMB"], 2200.0 - metrics["peakGPUAllocatedMB"])
-
-    def test_quality_identity_stamps_schema_v3(self) -> None:
-        result = self.run_checker(self.expected_order, evidence=True)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        record = self.last_manifest["historyRecord"]
-        self.assertEqual(record["schemaVersion"], 3)
-        for take in record["takes"]:
-            self.assertEqual(take["qualityRegistryOutcome"], "pass")
-            self.assertEqual(
-                take["qualityRegistryRequiredGates"],
-                ["codec_behavior", "persisted_wav", "streaming_continuity", "terminal", "token_cap"],
-            )
-
-    def test_rows_without_registry_notes_publish_schema_v2(self) -> None:
-        def strip(rows: list[dict]) -> None:
-            for row in rows:
-                row["notes"].pop("quality_registry_outcome")
-                row["notes"].pop("quality_registry_required_gates")
-
-        result = self.run_checker(self.expected_order, strip, evidence=True)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        record = self.last_manifest["historyRecord"]
-        self.assertEqual(record["schemaVersion"], 2)
-        self.assertTrue(all("qualityRegistryOutcome" not in take for take in record["takes"]))
-
-    def test_mixed_registry_identity_refuses_partial_v3(self) -> None:
-        def strip_first(rows: list[dict]) -> None:
-            rows[0]["notes"].pop("quality_registry_outcome")
-            rows[0]["notes"].pop("quality_registry_required_gates")
-
-        result = self.run_checker(self.expected_order, strip_first, evidence=True)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("refusing a partial schema-v3 record", result.stdout + result.stderr)
 
     def test_exact_order_and_pass_qc_pass(self) -> None:
         result = self.run_checker(self.expected_order)
@@ -1075,7 +1045,7 @@ if __name__ == "__main__":
     raise SystemExit(unittest.main())
 
 
-class PlaybackCaptureEvidenceTests(CheckMacOSUIBenchmarkTests):
+class PlaybackCaptureEvidenceTests(MacBenchmarkFixture):
     """PC-01: the runner's per-take capture joins the take and yields warn-only evidence."""
 
     def _capture_fixture(

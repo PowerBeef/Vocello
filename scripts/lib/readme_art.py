@@ -15,7 +15,7 @@ a title and description on every image.
 from __future__ import annotations
 
 import base64
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -118,6 +118,14 @@ class V4PlatformMetrics:
     preview_clone_warm_ttfc_ms: float | None = None
     baseline_budget_pct: float | None = None
     preview_budget_pct: float | None = None
+    baseline_sampled_mb: dict[str, float] = field(default_factory=dict)
+    preview_sampled_mb: dict[str, float] = field(default_factory=dict)
+
+    def memory_label(self, mode: str, *, preview: bool) -> str:
+        peaks = self.preview_peak_mb if preview else self.baseline_peak_mb
+        lower = self.preview_sampled_mb if preview else self.baseline_sampled_mb
+        prefix = f"{lower[mode]:,.0f}–" if mode in lower else ""
+        return f"{prefix}{peaks[mode]:,.0f}"
 
     @property
     def baseline_record(self) -> str:
@@ -762,27 +770,28 @@ def _memory_panel(x: float, y: float, w: float, h: float, *, glyph: str, accent:
         bw1 = max(10.0, bar_max_w * min(base_mb, scale_max_mb) / scale_max_mb)
         parts.append(text(bar_x - 7, by1 + bar_h - 2, versions[0], size=10.5, fill=MUTED, anchor="end"))
         parts.append(f'{_bar_path(bar_x, by1, bw1, bar_h, radius=3.5)} fill="{BASELINE_BAR}"/>')
-        parts.append(text(bar_x + bw1 + 7, by1 + bar_h - 1.5, f"{base_mb:,.0f} MiB", size=11.5, fill=SECONDARY))
+        parts.append(text(bar_x + bw1 + 7, by1 + bar_h - 1.5, f"{metrics.memory_label(mode, preview=False)} MiB", size=11.5, fill=SECONDARY))
 
         # Preview (4.0 Metal 4) bar
         by2 = by1 + bar_h + bar_gap
         bw2 = max(12.0, bar_max_w * min(prev_mb, scale_max_mb) / scale_max_mb)
         parts.append(text(bar_x - 7, by2 + bar_h - 2, versions[1], size=10.5, fill=TEXT, weight=600, anchor="end"))
         parts.append(f'{_bar_path(bar_x, by2, bw2, bar_h, radius=3.5)} fill="{BAR_FILLS[mode]}"/>')
-        parts.append(text(bar_x + bw2 + 7, by2 + bar_h - 1.5, f"{prev_mb:,.0f} MiB", size=12.0, fill=TEXT, weight=600))
+        parts.append(text(bar_x + bw2 + 7, by2 + bar_h - 1.5, f"{metrics.memory_label(mode, preview=True)} MiB", size=12.0, fill=TEXT, weight=600))
 
     return "".join(parts)
 
 
 def v4_memory_alt_text(data: V4PreviewComparison) -> str:
     def description(metrics: V4PlatformMetrics) -> str:
-        stable = _span(list(metrics.baseline_peak_mb.values()))
-        preview = _span(list(metrics.preview_peak_mb.values()))
+        stable = ", ".join(metrics.memory_label(m, preview=False) for m in MODES)
+        preview = ", ".join(metrics.memory_label(m, preview=True) for m in MODES)
         return f"{metrics.hardware} recorded {stable} MiB on {data.baseline_version} and {preview} MiB on the preview."
 
     return (
         f"Peak process memory by mode in separate runs of Vocello {data.baseline_version} and "
         f"the {data.preview_version} preview (build {data.preview_build}). "
+        "Values follow Built-in, Design and Clone order. Ranges indicate bounded peaks. "
         f"{description(data.mac)} {description(data.ios)}"
     )
 

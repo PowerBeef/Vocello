@@ -1,8 +1,7 @@
 """Calibration and derivation of the ui-perf ceilings (audit #34, #77, #78).
 
-A ceiling breach is a warning, except in a scenario the macOS contract names in its
-`enforce` list, where `check_macos_ui_perf.py` fails the run (RF-61, audit T1). The
-iPhone contract has no such list and its ceilings only warn.
+Both platforms fail enforced scenarios when the applicable calibrated ceiling is
+exceeded. Other scenarios can report warnings without failing the run.
 
 The ceiling contracts (`config/ui-perf-thresholds.json`, `config/ui-perf-thresholds-ios.json`)
 name the hardware profile and display refresh interval they were derived on. A run on

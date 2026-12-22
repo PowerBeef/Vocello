@@ -145,22 +145,10 @@ def _python_importers(classify_changes, root: Path) -> dict[str, set[str]]:
     return importers
 
 
-def _import_node(changed: str, root: Path) -> str:
-    """The file CI's resolver maps imports of `changed` to.
-
-    It resolves a package import (`from qc import store`, `qc.store`) by the
-    package's top-level name, to the same-named script beside it (scripts/qc.py),
-    so a module inside a package reaches every importer of that package."""
-    parts = changed.split("/")
-    if len(parts) > 2 and parts[0] == "scripts" and (root / "scripts" / parts[1] / "__init__.py").is_file():
-        return f"scripts/{parts[1]}.py"
-    return changed
-
-
-def _with_importers(files: set[str], importers, root: Path) -> set[str]:
+def _with_importers(files: set[str], importers) -> set[str]:
     """`files` and every file importing one of them, transitively (`importers` builds the graph on demand)."""
     affected = set(files)
-    pending = [node for path in files if path.endswith(".py") for node in (path, _import_node(path, root))]
+    pending = [path for path in files if path.endswith(".py")]
     graph = importers() if pending else {}
     while pending:
         for importer in graph.get(pending.pop(), ()):
@@ -204,7 +192,7 @@ def python_test_selection(paths: list[str], *, root: Path | None = None) -> dict
     inputs = [p for p in paths if p.startswith(("scripts/", "config/"))
               or p in {"project.yml", "Package.resolved"}] + contracts + agent_inputs
     scanners = swift_source_scanner_tests(paths)
-    if any(p.startswith(FULL_PYTHON_PATTERNS) for p in paths):
+    if any(p.startswith((*FULL_PYTHON_PATTERNS, "scripts/qc/runners/")) for p in paths):
         return {"mode": "full", "tests": [], "reason": "shared tooling changed"}
     if not inputs:
         if scanners:
@@ -233,11 +221,13 @@ def python_test_selection(paths: list[str], *, root: Path | None = None) -> dict
             return {"mode": "full", "tests": [], "reason": "deleted or missing tooling input"}
         # The selector loads the router at run time, so their consumers are shared.
         seeds: set[str] = set(ROUTING_SOURCES) if changed in ROUTING_SOURCES else {changed}
-        tests = _test_consumers(_with_importers(seeds, importers, root), test_texts)
+        tests = _test_consumers(_with_importers(seeds, importers), test_texts)
         if not tests:
             pattern = _mentions({Path(changed).name})
             if readers := {p for p, text in script_texts().items() if p != changed and pattern.search(text)}:
-                tests = _test_consumers(_with_importers(readers, importers, root), test_texts)
+                tests = _test_consumers(_with_importers(readers, importers), test_texts)
+        if changed == "scripts/ios_device.sh":
+            tests.add("scripts/tests/test_language_bench_evidence.py")
         if changed in ROUTING_SOURCES:
             tests.update(ROUTING_TESTS)
         if changed in contracts:
@@ -549,7 +539,7 @@ METAL_RECEIPT = "config/metal4-synthetic-receipt.json"
 
 def check_plan(paths: list[str], *, scoped: bool = False, record_metal_receipt: bool = False) -> dict:
     metal = any((p.startswith("Packages/VocelloMetal4Core/") and p.endswith((".swift", ".metal", ".h")))
-                or p in {"scripts/lib/metal_test_evidence.py", METAL_RECEIPT} for p in paths)
+                or p in {"scripts/lib/metal_test_evidence.py", "config/metal4-synthetic-tests.json", METAL_RECEIPT} for p in paths)
     if record_metal_receipt:
         if not metal:
             raise ValueError("--record-metal-receipt requires a change that selects the synthetic Metal tests")

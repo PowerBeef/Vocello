@@ -14,11 +14,9 @@ comparison was tried first and refuted by its own control experiment
 (2026-08-07): a `QWENVOICE_MARKING=off` run failed the cross-run bound worse
 than the marked run in every mode, because per-take lifecycle peaks on the
 8 GB canonical host swing hundreds of MB with system memory pressure across
-back-to-back runs. The within-take marking-interval assertion measures the
-marking pass itself (observed cost: +9 to +18 MB) and is immune to that
-drift while still failing closed on any real regression — cache stacking,
-a CPU-conv pathology, or an unreleased working set would each blow the
-bound immediately.
+back-to-back runs. The within-take check reduces the effect of
+that drift. It can miss short peaks between samples and increases within
+the configured tolerance. It cannot establish zero allocation cost.
 
 The boundaries are captured by the adapter seam only when marking actually
 executes, so a knob-disabled run fails this checker (missing boundaries)

@@ -43,7 +43,7 @@ from delivery_quality_gate import (
     evaluate_delivery_cell,
 )
 from prosody_profile import builtin_profile, load_profile, prosody_effect
-from prosody_quality_gate import evaluate_metrics
+from prosody_quality_gate import sidecar_metrics
 
 
 def analyze(path: str) -> dict[str, Any]:
@@ -632,7 +632,7 @@ def analyze_run(
                 # Per-take prosody gate verdict from the same analysis pass, so
                 # downstream typed quality reports can fold a real verdict
                 # instead of re-deriving thresholds.
-                "qualityGate": evaluate_metrics(instructed_metrics, resolved_profile),
+                "qualityGate": sidecar_metrics(instructed_metrics, resolved_profile),
                 # Per-preset adherence verdict against the same-seed neutral
                 # pair; carries the profile's delivery_expectations identity
                 # through the shared profileDigest.

@@ -92,6 +92,11 @@ def managed_output_path(variable: str) -> Path:
 
 
 def pcm_digest(path: Path) -> str:
+    return pcm_identity(path)["pcmSHA256"]
+
+
+def pcm_identity(path: Path) -> dict:
+    """Bind the decoded sample layout and payload, excluding container metadata."""
     try:
         with wave.open(str(path), "rb") as stream:
             frames = stream.getnframes()
@@ -101,12 +106,13 @@ def pcm_digest(path: Path) -> str:
             if frames <= 0 or channels <= 0 or sample_width <= 0 or sample_rate <= 0:
                 raise RuntimeError(f"measured WAV has empty or invalid PCM: {path}")
             payload = stream.readframes(frames)
-    except (OSError, wave.Error) as error:
+    except (OSError, EOFError, wave.Error) as error:
         raise RuntimeError(f"measured WAV is unreadable: {path}: {error}") from error
     expected_bytes = frames * channels * sample_width
     if not payload or len(payload) != expected_bytes:
         raise RuntimeError(f"measured WAV has incomplete PCM: {path}")
-    return hashlib.sha256(payload).hexdigest()
+    return {"pcmSHA256": hashlib.sha256(payload).hexdigest(), "frames": frames,
+            "channels": channels, "sampleWidth": sample_width, "sampleRate": sample_rate}
 
 
 def throughput_regression(candidate: float, baseline: float) -> float:

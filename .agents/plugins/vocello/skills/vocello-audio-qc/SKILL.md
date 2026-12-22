@@ -5,9 +5,13 @@ description: Diagnose Vocello speech, timing, pronunciation, voice identity and 
 
 # Audio QC
 
-Start with the smallest saved replay in `docs/reference/qc.md`. For Metal versus MLX
-use the active step in `docs/reference/metal4-mlx-audio-comparison.md` and the
-inference section of vocello-debug. For a retained QC run start with
+Start with R400-10 in `docs/development-progress.md`. Use the smallest saved
+replay in `docs/reference/qc.md`. For Metal versus shipped 3.2.1 MLX follow
+`docs/reference/telemetry-and-benchmarking.md` and vocello-debug. Require matching
+outcomes and exact final PCM for delivered pairs, including joins. A historical
+replay, score or matching transcript cannot prove independent output parity.
+
+For a retained QC run start with
 `scripts/dev.sh qc report --run RUN --summary` and `scripts/dev.sh qc gate --lane LANE --run RUN --json`.
 Report execution, coverage, scoring identity and detected defects separately. Preserve exit 4
 (NOT_ASSESSED), 3 (warn), 2 (error), 1 (fail) and 0 (assessed pass). Fast QC gates takes.
@@ -19,6 +23,7 @@ A successful report means the evidence was readable. A gate pass covers only its
 required dimensions. For incomplete coverage inspect `scripts/dev.sh qc report --run RUN --inputs`.
 Distinguish execution errors, stale identity, missing inputs and missing qualification.
 Recover only the missing evidence where possible. Preserve warnings even on exit 4.
+Check calibrationStatus. Unbound or stale calibration cannot qualify retained decisions.
 For `no-qualified-decision-boundary`, stop. Repeating the same run cannot calibrate a
 detector. Never force acceptance with `--legacy-exit`, a new seed or a reduced population.
 

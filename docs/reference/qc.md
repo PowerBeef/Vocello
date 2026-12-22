@@ -159,6 +159,16 @@ It emits JSON counts by required detector and coverage reason, with effective ex
 coverage, decision and current scoring identity. It omits take identifiers, transcripts,
 paths and per-take diagnostics. A successful report means the evidence was readable.
 Use `scripts/dev.sh qc gate --lane LANE --run RUN_ID --json` for the strict exit code.
+The QC CLI saves `calibration.json` beside new runs to bind flags to the threshold and
+evaluation inputs. Inspect `calibrationStatus` in the report. Evaluated decisions
+without that binding are unverified. If it is missing or stale, the strict gate
+returns 4 unless execution failed. Keep earlier observations and warnings.
+Do not backfill old calibration receipts from current files.
+
+The Mac `qc-takes` summary separates scoring execution from `qc_gate` and
+`qc_gate_exit`. Keep `qc-gate.json` and `logs/qc-gate.log` with the result.
+For the standalone prosody checker read the decision. An uncalibrated clean
+result has a null pass value. Older native sidecars preserve their legacy boolean.
 The summary never runs inference, changes calibration or grants acceptance.
 
 Use the repository-selected installed Python for direct QC commands when the ambient

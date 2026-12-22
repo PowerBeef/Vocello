@@ -1798,6 +1798,9 @@ def compare_arms(args: argparse.Namespace) -> int:
                                                            if group in (take["stratum"], take["variation"])])
                              for group in groups}
     left, right = arm_identity(a, plan), arm_identity(b, other_plan)
+    if args.expect == "identical" and (args.a == args.b or left["arm"] == right["arm"]
+                                       or left != dict(right, arm=args.a)):
+        raise ScreenError("a repeat needs independent arms on the same build and settings")
     same_arm = same_setting(left, right)
     if read_scores and (not summary["scored"] or a["runners"] != b["runners"]):
         raise ScreenError("both arms need scores from the same runners")
@@ -1837,8 +1840,6 @@ def compare_arms(args: argparse.Namespace) -> int:
     identical = matching_outcomes(plan["takes"], a, b)
     if exact:
         parity.require_context(screen, left, right)
-        if args.expect == "identical" and (args.a == args.b or left != dict(right, arm=args.a)):
-            raise ScreenError("a repeat needs independent arms on the same build and settings")
         differences = parity.compare(plan["takes"], a, b, noise=args.expect == "noise")
         report["firstDifferences"] = differences
         if args.expect == "noise":

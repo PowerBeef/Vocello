@@ -7,7 +7,7 @@
 **Current execution plan: Reproduce Vocello 3.2.1 speech exactly while retaining Metal 4 speed and efficiency** (`metal4-mlx-321-parity`).
 Progress counts completed milestones. Release approval is separate.
 
-**Focus lock** (decided 2026-12-22): This is the sole objective. Implementation is paused pending maintainer direction. Vocello 3.2.1 stays public and 4.0 remains on hold.
+**Focus lock** (decided 2026-12-22): This is the sole objective. The Mac CLI comparison checks final samples and delivery outcomes. Exact output and efficiency remain unverified. Vocello 3.2.1 stays public and 4.0 remains on hold.
 Only this plan may hold planned or in-flight work, at most 1 item in flight.
 
 **Frozen** at `35ddd3016a3a2eb844a02191b2949360e70d6dfb`: every later commit names an item of this plan in its subject.
@@ -22,11 +22,11 @@ Narrative authority: [`docs/development-progress.md`](development-progress.md)
 
 | Item | Status | Title | Blocked by |
 | --- | --- | --- | --- |
-| `R400-10` | planned | Match 3.2.1 output and retain Metal 4 performance on the same workload | — |
+| `R400-10` | in-flight | Match 3.2.1 output and retain Metal 4 performance on the same workload | — |
 
 ### Open items in detail
 
-- **`R400-10`** (planned) — Match 3.2.1 output and retain Metal 4 performance on the same workload.
+- **`R400-10`** (in-flight) — Match 3.2.1 output and retain Metal 4 performance on the same workload.
   gate: Compare independent generations on the same device with identical model files, text, voice or reference, settings and seed. Match the delivery or refusal outcome. For delivered speech, require identical sample rate, channel count, length and every final PCM sample, including complete joined recordings. Exclude file metadata. Similar scores, matching transcripts or replayed codes alone cannot establish parity. Preserve time to first audio, sustained generation speed, peak physical memory and energy efficiency against comparable optimized Metal 4 results. Report unverified cases and performance tradeoffs explicitly. MLX is the reference only.
 
 ## Plans
@@ -43,7 +43,7 @@ Items appear under each resource they need across all stages. Check the active g
 
 Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes that run unattended once the Mac is handed over.
 
-- `R400-10` (planned) Match 3.2.1 output and retain Metal 4 performance on the same workload (also: iPhone)
+- `R400-10` (in-flight) Match 3.2.1 output and retain Metal 4 performance on the same workload (also: iPhone)
 
 ### At the keyboard (0)
 
@@ -54,4 +54,4 @@ Needs the maintainer present: a permission prompt, a keychain or password, a rel
 
 Needs the paired iPhone, in a window the maintainer announces.
 
-- `R400-10` (planned) Match 3.2.1 output and retain Metal 4 performance on the same workload (also: Mac, remotely)
+- `R400-10` (in-flight) Match 3.2.1 output and retain Metal 4 performance on the same workload (also: Mac, remotely)

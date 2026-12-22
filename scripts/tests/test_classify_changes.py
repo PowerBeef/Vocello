@@ -295,8 +295,8 @@ class ClassificationTests(unittest.TestCase):
             "scripts/delivery_quality_gate.py": {"python", "research"},
             # QC v2 routes to the Python lane by path, never research-only.
             "scripts/qc.py": {"python"},
-            "scripts/qc/store.py": {"python"},
-            "scripts/qc/runners/fcpe.py": {"python"},
+            "scripts/qc/store.py": {"python", "research"},
+            "scripts/qc/runners/fcpe.py": {"python", "research"},
             "config/qc/models.json": {"python"},
             "config/qc/runtimes/onnx.txt": {"python"},
             "scripts/tests/test_qc_core.py": {"python"},
@@ -315,6 +315,12 @@ class ClassificationTests(unittest.TestCase):
                      "scripts/lib/rtf.py"):
             self.assertEqual(self.lanes(path) & {"swift", "ios", "macos_ui"}, set(), path)
             self.assertIn("python", self.lanes(path), path)
+
+    def test_qc_research_consumers_follow_module_dependencies(self):
+        for path in ("corpora", "runtime", "store", "fidelity"):
+            with self.subTest(path=path):
+                self.assertIn("research", self.lanes(f"scripts/qc/{path}.py"))
+        self.assertIn("research", self.lanes("scripts/qc/removed.py"))
 
     def test_native_lanes_follow_the_imports_of_their_python_drivers(self) -> None:
         # A synthetic scripts/ tree, so the test pins how imports are followed

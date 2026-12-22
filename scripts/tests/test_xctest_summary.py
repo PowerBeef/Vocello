@@ -93,6 +93,16 @@ class SummarizeTests(unittest.TestCase):
 
 
 class WriteSummaryTests(unittest.TestCase):
+    def test_focused_selection_requires_the_requested_methods_and_classes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            log, out = root / "core.log", root / "summary.json"
+            log.write_text(XCTEST_LOG)
+            for selection, code in (("VocelloCoreTests.AlphaTests/testOne", 0),
+                                    ("AlphaTests,Missing", 4), ("AlphaTests/testAbsent", 4)):
+                with self.subTest(selection=selection):
+                    self.assertEqual(summary.write_summary(log, out, quiet=True, selection=selection), code)
+
     def test_write_summary_emits_sorted_json_and_exit_codes(self):
         with tempfile.TemporaryDirectory() as temp:
             root = pathlib.Path(temp)

@@ -160,7 +160,8 @@ scripts/dev.sh regen                     # refresh generated files when inputs c
 
 See [lane prerequisites](docs/reference/testing-runbook.md). Use retained IDs, the QC lane
 and a native run directory below. [Mac audio comparisons](docs/reference/telemetry-and-benchmarking.md#recheck-saved-mac-audio)
-need two runs of the same kind (11 memory or 29 engine takes).
+need two runs of the same kind (11 memory or 29 engine takes). For new independent
+generations against the signed 3.2.1 CLI see the [bounded Mac comparison](docs/reference/telemetry-and-benchmarking.md#compare-shipped-321-with-current-metal).
 
 ```sh
 scripts/dev.sh compare RUN --json                     # optional --baseline EARLIER_RUN
@@ -226,7 +227,7 @@ Lane notes:
 
 ## Hard boundaries
 
-- **One roadmap objective.** Implementation is paused pending maintainer direction.
+- **One roadmap objective.** Follow R400-10 within the requested scope.
   Previous plans and the backlog are retired. Historical procedures do not assign work.
   Report blockers directly. Keep 4.0.0 build 37 unpublished. No target dates or further
   TestFlight beta builds.

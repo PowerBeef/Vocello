@@ -141,18 +141,27 @@ cmd_metal_test {args}
             write.assert_not_called()
 
     def test_gpu_result_requires_both_dispatches_and_an_identical_fallback(self):
+        cpu, gpu = metal.roster()
+
         def summary(*verdicts):
-            names = (*metal.GPU_TESTS, metal.NAX_TEST, "MetalTests/testCPU")
+            names = (*metal.GPU_TESTS, metal.NAX_TEST, sorted(cpu)[0])
+            selected = dict(zip(names, verdicts))
+            selected[metal.SYNTHETIC_PARITY] = verdicts[0]
+            if len(verdicts) == 4 and set(verdicts) != {"skipped"}:
+                selected = {n: selected.get(n, "passed") for n in cpu | gpu}
             return xctest_summary.summarize(
-                runtime_log(*[(name.replace("/", " "), result) for name, result in zip(names, verdicts)],
-                            (metal.SYNTHETIC_PARITY.replace("/", " "), verdicts[0])),
+                runtime_log(*[(name.replace("/", " "), result) for name, result in selected.items()]),
                 require_complete=True,
             )
 
         source = metal.inputs(metal.ROOT)
         receipt, direct = metal.validate(summary(*(["passed"] * 4)), source)
         self.assertTrue(direct)
-        self.assertEqual(receipt["passed"], 5)
+        self.assertEqual(receipt["passed"], len(cpu | gpu))
+        with self.assertRaisesRegex(ValueError, "inventory"):
+            metal.validate(summary("passed", "passed"), source)
+        with self.assertRaisesRegex(ValueError, "CPU"):
+            metal.validate(summary("skipped", "skipped", "passed", "skipped"), source, fallback=receipt)
         for unavailable in (summary("skipped", "skipped", "skipped", "passed"),
                             summary("passed", "passed", "skipped", "passed")):
             for pair in (source["gpuToolchain"], source["ciToolchain"]):
@@ -183,8 +192,8 @@ cmd_metal_test {args}
             shell, result = self.lane(args, quiet=1)
             self.assertNotEqual(result.returncode, 0)
             self.assertNotIn("swift", shell.names())
-        log = runtime_log((metal.SYNTHETIC_PARITY.replace("/", " "), "passed"),
-                          (metal.INSTALLED_PARITY.replace("/", " "), "passed"))
+        cpu, gpu = metal.roster()
+        log = runtime_log(*[(n.replace("/", " "), "passed") for n in cpu | gpu | {metal.INSTALLED_PARITY}])
         shell, result = self.lane("--installed", log)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertLess(shell.index("require_quiet_host"), shell.index("swift"))
@@ -207,6 +216,8 @@ cmd_metal_test {args}
                 self.assertEqual(result.returncode, 3, result.stderr)
                 self.assertFalse(list(shell.build.rglob("metal-execution.json")))
         shell, result = self.lane("--only AudioSealMetal4Tests", runtime_log(synthetic))
+        self.assertEqual(result.returncode, 3)
+        shell, result = self.lane("--only " + metal.SYNTHETIC_PARITY, runtime_log(synthetic))
         self.assertEqual(result.returncode, 0, result.stderr)
         [verdict] = shell.build.rglob("verdict.txt")
         self.assertIn("audioseal_parity=synthetic passed, installed not-selected", verdict.read_text())
@@ -309,16 +320,16 @@ cmd_core_test --only ExampleTests
         result = shell.run("""
 qv_stub build_mac_test_bundles
 run_mac_test_bundle() {
-  if [[ "$4" == "First" ]]; then
+  if [[ "$4" == "ExampleTests/testExample" ]]; then
     cp "$QV_SANDBOX/first.log" "$2"
     # Force the overlap deterministically, without running two native commands.
-    (cmd_core_test --only Second)
+    (cmd_core_test --only ExampleTests/testOther)
     cp "$QVOICE_ARTIFACTS_MACOS/tests/core-test.log" "$QV_SANDBOX/during.log"
   else
     cp "$QV_SANDBOX/second.log" "$2"
   fi
 }
-cmd_core_test --only First
+cmd_core_test --only ExampleTests/testExample
 """)
         self.assertEqual(result.returncode, 0, result.stderr)
         runs = list(shell.build.rglob("mac-core-*/verdict.txt"))
@@ -368,7 +379,8 @@ class BenchFailureFixtureTests(unittest.TestCase):
 
     def lane(self, args, *, lead=1, quiet=0, receipt=True, coverage=0, tsan=0, checker=0):
         shell = LaneShell(self, "macos_test.sh")
-        shell.file("fixture.log", COMPLETE)
+        selection = args.split("--only ")[1].split()[0] if "--only " in args else self.only
+        shell.file("fixture.log", COMPLETE.replace("ExampleTests testExample", selection.replace("/", " ")))
         result = shell.run(f"""
 export VOCELLO_TEST_BENCH_FIXTURE="$QV_SANDBOX/local" QVOICE_LEAD_ONLY={lead}
 export QVOICE_COVERAGE={coverage} QWENVOICE_ENABLE_TSAN={tsan} QVOICE_MAIN_THREAD_CHECKER={checker}
@@ -477,6 +489,7 @@ cmd_core_test --only ExampleTests --repeat {shlex.quote(repeat)}
         if runs:
             self.assertEqual((root / "tests/core-test.main-thread-checker.txt").read_text().strip(), str(runs))
         if runs > 1:
+            self.assertEqual(len(list((root / "tests/core-test-latest").glob("iteration-*.json"))), runs)
             prior = root / "tests/core-test-latest/previous/core.main-thread-checker.txt"
             self.assertEqual(prior.read_text().strip(), str(runs - 1))
         return result.returncode, verdict, runs, shell.calls_to("build_mac_test_bundles"), result.stderr

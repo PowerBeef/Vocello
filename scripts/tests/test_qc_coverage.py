@@ -93,6 +93,30 @@ class CoverageTests(unittest.TestCase):
             code = lanes.gate(self.layout, lane, "clone-test", **options)
         return code, output.getvalue()
 
+    def test_cli_gate_binds_qualification_and_preserves_detected_warnings(self):
+        from qc import fit
+
+        spec = importlib.util.spec_from_file_location("qc_cli", Path(__file__).parents[1] / "qc.py")
+        assert spec and spec.loader
+        cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        directory = self.write(self.qualified("warn"))
+        args = ["gate", "--lane", "clone-lane", "--run", "clone-test", "--json"]
+        for status, expected in (("unverified", 4), ("current", 3), ("stale", 4)):
+            if status == "current":
+                receipt = dict(fit.calibration_identity(self.layout),
+                               flagsSHA256=store.sha256_file(directory / "flags.json"))
+                store.write_json_atomic(directory / "calibration.json", receipt)
+            elif status == "stale":
+                store.write_json_atomic(self.layout.root / "benchmarks/qc/eval-v1.json", {})
+            with self.runners(), contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(cli.main(args, layout=self.layout), expected)
+            data = json.loads(out.getvalue())
+            self.assertEqual(data["detectedDefects"], "warn")
+            self.assertEqual(data["exitCode"], expected)
+            if expected == 4:
+                self.assertEqual(data["calibrationStatus"], status)
+
     def test_summary_uses_effective_coverage_and_drops_private_take_data(self):
         spec = importlib.util.spec_from_file_location("qc_cli", Path(__file__).parents[1] / "qc.py")
         assert spec and spec.loader

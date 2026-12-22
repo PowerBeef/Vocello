@@ -4,7 +4,7 @@
   "focusLock": {
     "plan": "metal4-mlx-321-parity",
     "decided": "2026-12-22",
-    "decision": "This is the sole objective. Implementation is paused pending maintainer direction. Vocello 3.2.1 stays public and 4.0 remains on hold.",
+    "decision": "This is the sole objective. The Mac CLI comparison checks final samples and delivery outcomes. Exact output and efficiency remain unverified. Vocello 3.2.1 stays public and 4.0 remains on hold.",
     "maxInFlight": 1,
     "freeze": {
       "commit": "35ddd3016a3a2eb844a02191b2949360e70d6dfb"
@@ -27,7 +27,7 @@
       "id": "R400-10",
       "plan": "metal4-mlx-321-parity",
       "title": "Match 3.2.1 output and retain Metal 4 performance on the same workload",
-      "status": "planned",
+      "status": "in-flight",
       "gate": "Compare independent generations on the same device with identical model files, text, voice or reference, settings and seed. Match the delivery or refusal outcome. For delivered speech, require identical sample rate, channel count, length and every final PCM sample, including complete joined recordings. Exclude file metadata. Similar scores, matching transcripts or replayed codes alone cannot establish parity. Preserve time to first audio, sustained generation speed, peak physical memory and energy efficiency against comparable optimized Metal 4 results. Report unverified cases and performance tradeoffs explicitly. MLX is the reference only.",
       "needs": [
         "mac",

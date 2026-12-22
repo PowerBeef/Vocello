@@ -48,6 +48,19 @@ class CalibrationContextTests(unittest.TestCase):
                       for lang, status in (("english", "complete"), ("english", "partial"),
                                            ("japanese", "complete"), ("korean", "complete"))]}
 
+    def test_replacing_evaluation_bytes_invalidates_retained_qualification(self):
+        from qc import fit
+
+        directory = self.layout.runs / "test"
+        flags = directory / "flags.json"
+        store.write_json_atomic(flags, {"thresholds": self.thresholds.name, "levelsFromEval": True})
+        self.assertEqual(fit.calibration_status(self.layout, directory), "unverified")
+        receipt = dict(fit.calibration_identity(self.layout), flagsSHA256=store.sha256_file(flags))
+        store.write_json_atomic(directory / "calibration.json", receipt)
+        self.assertEqual(fit.calibration_status(self.layout, directory), "current")
+        store.write_json_atomic(self.eval, dict(self.evaluation, version=12))
+        self.assertEqual(fit.calibration_status(self.layout, directory), "stale")
+
     def test_counts_unqualified_once_even_when_inputs_are_missing(self):
         context = review_queue.calibration_context(self.layout, self.flags)
         self.assertEqual(context["status"], "current-reference")
@@ -66,6 +79,28 @@ class CalibrationContextTests(unittest.TestCase):
 
 
 class BridgeTests(unittest.TestCase):
+    def test_current_candidate_binds_receipt_without_replacing_historical_pins(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            layout = store.Layout(Path(tmp))
+            cli, shader = bridge._products(layout)
+            shader.parent.mkdir(parents=True)
+            shader.write_bytes(b"shaders")
+            cli.write_bytes(b"metal")
+            provenance = cli.with_name(cli.name + ".provenance.json")
+            provenance.write_bytes(b"first")
+            historical = {"stableCommit": "release", "candidateCommit": "historical",
+                          "artifacts": {"stableCLI": "stable", "candidateCLI": "old"}}
+            with patch.object(bridge.screen, "require_screen_build", return_value={"optimization": "-O"}):
+                result = bridge.current_contract(layout, historical, "new")
+                self.assertEqual(result["artifacts"]["stableCLI"], "stable")
+                self.assertEqual(result["artifacts"]["candidateCLI"], store.sha256_file(cli))
+                self.assertEqual(result["engines"]["candidate"]["buildReceiptSHA256"], store.sha256_file(provenance))
+                self.assertEqual(historical["artifacts"]["candidateCLI"], "old")
+                provenance.write_bytes(b"replaced")
+                self.assertNotEqual(result, bridge.current_contract(layout, historical, "new"))
+                with self.assertRaisesRegex(ValueError, "distinct Metal candidate"):
+                    bridge.current_contract(layout, historical, "release")
+
     def test_japanese_followup_is_bound_and_separate_from_discovery(self):
         from collections import Counter
 

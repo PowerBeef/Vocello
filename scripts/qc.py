@@ -188,11 +188,16 @@ def cmd_label(args: argparse.Namespace, layout: Layout) -> int:
 # --- lanes and calibration ------------------------------------------------------------
 
 def cmd_run(args: argparse.Namespace, layout: Layout) -> int:
-    from qc import detectors, lanes, runtime
+    from qc import detectors, fit, lanes, runtime
 
     try:
+        calibration = fit.calibration_identity(layout)
         roles = lanes.parse_roles(args.models, detectors.load_config(layout))
         directory = lanes.run(layout, args.takes, args.lane, roles=roles, cache_only=args.cache_only)
+        if calibration != fit.calibration_identity(layout):
+            raise ValueError("calibration changed during scoring")
+        store.write_json_atomic(directory / "calibration.json",
+                                dict(calibration, flagsSHA256=store.sha256_file(directory / "flags.json")))
     except runtime.LockBusy as error:
         print(f"qc run: {error}", file=sys.stderr)
         return EXIT_ERROR
@@ -204,12 +209,37 @@ def cmd_run(args: argparse.Namespace, layout: Layout) -> int:
 
 
 def cmd_gate(args: argparse.Namespace, layout: Layout) -> int:
-    from qc import lanes
+    from qc import fit, lanes
 
     try:
-        return lanes.gate(layout, args.lane, args.run, legacy_exit=args.legacy_exit, json_output=args.json)
-    except (ValueError, OSError) as error:
-        print(f"qc gate: {error}", file=sys.stderr)
+        run = args.run
+        if run is None:
+            runs = lanes.lane_runs(layout, args.lane)
+            run = runs[-1].name if runs else None
+        if run and not args.legacy_exit and Path(run).name == run and run not in (".", ".."):
+            status = fit.calibration_status(layout, layout.runs / run)
+            if status in ("unverified", "stale"):
+                flags, _, _, _, assessment = lanes._load_run(layout, run, args.lane)
+                levels = {f["level"] for take in flags["takes"] for f in take["flags"]}
+                detected = "fail" if "fail" in levels else "warn" if "warn" in levels else "pass"
+                code = 2 if flags["errors"] or assessment["execution"] == "error" else 4
+                assessment.update(coverage="not-assessed", decision="not-assessed", reason="stale-calibration")
+                if args.json:
+                    _print_json({"schema": "vocello.qc.gate/2", "run": run, "lane": args.lane,
+                                 "exitCode": code, "exitPolicy": "coverage-v2", "assessment": assessment,
+                                 "calibrationStatus": status, "errors": len(flags["errors"]),
+                                 "detectedDefects": detected})
+                else:
+                    print(f"qc gate {args.lane} {'ERROR' if code == 2 else 'NOT_ASSESSED'} (calibration {status}, detected={detected})")
+                return code
+        return lanes.gate(layout, args.lane, run, legacy_exit=args.legacy_exit, json_output=args.json)
+    except (ValueError, OSError, KeyError, TypeError, AttributeError, OverflowError):
+        if args.json:
+            _print_json({"schema": "vocello.qc.gate/2", "exitCode": EXIT_ERROR, "errors": 1,
+                         "assessment": {"execution": "error", "coverage": "not-assessed",
+                                        "decision": "not-assessed", "reason": "invalid-evidence"}})
+        else:
+            print("qc gate: ERROR reading retained evidence", file=sys.stderr)
         return EXIT_ERROR
 
 
@@ -222,7 +252,7 @@ def coverage_summary(layout: Layout, report: dict) -> dict:
     known = {item["id"] for item in detectors.load_config(layout)["detectors"]}
     decisions = {"pass", "fail", "warn", "uncertain", "not-assessed"}
     reasons = {"missing-inputs", "missing-pitch-coverage", "insufficient-agreeing-voiced-duration",
-               "no-qualified-decision-boundary", "stale-or-inconsistent-scoring-identity",
+               "stale-calibration", "no-qualified-decision-boundary", "stale-or-inconsistent-scoring-identity",
                "stale-or-missing-runner-identity", "stale-scoring-identity", "legacy-report"}
     dimensions = {}
     gaps = Counter()
@@ -245,7 +275,7 @@ def coverage_summary(layout: Layout, report: dict) -> dict:
 
 
 def cmd_report(args: argparse.Namespace, layout: Layout) -> int:
-    from qc import lanes
+    from qc import fit, lanes
     try:
         if args.inputs:
             from qc import input_report, runtime
@@ -253,8 +283,18 @@ def cmd_report(args: argparse.Namespace, layout: Layout) -> int:
                 _print_json(input_report.inspect(layout, args.run))
             return EXIT_OK
         value = lanes.report(layout, args.run)
+        status = fit.calibration_status(layout, layout.runs / args.run)
+        if status in ("unverified", "stale"):
+            value["assessment"] = dict(value["assessment"], coverage="not-assessed",
+                                       decision="not-assessed", reason="stale-calibration")
+            for take in value["takes"]:
+                take.setdefault("recordedAssessment", take.get("assessment"))
+                take["assessment"] = {name: dict(item, decision="not-assessed", qualification="stale",
+                                                 reasons=["stale-calibration"])
+                                      for name, item in (take.get("assessment") or {}).items()}
         if args.summary:
             value = coverage_summary(layout, value)
+        value["calibrationStatus"] = status
     except (ValueError, OSError, KeyError, TypeError, AttributeError, RuntimeError) as error:
         message = "unreadable or incomplete retained evidence" if args.summary or args.inputs else str(error)
         print(f"qc report: {message}", file=sys.stderr)
@@ -264,7 +304,7 @@ def cmd_report(args: argparse.Namespace, layout: Layout) -> int:
     else:
         summary = value["assessment"]
         print(f"qc report {args.run}: coverage={summary['coverage']}; "
-              f"current-scoring={value['currentScoringIdentity']}; no native-accent acceptance")
+              f"current-scoring={value['currentScoringIdentity']}; calibration={status}; no native-accent acceptance")
         for take in value["takes"]:
             print(f"  {take['token']}: " + ", ".join(
                 f"{name}={item['decision']}" for name, item in take.get("assessment", {}).items() if item["required"]))

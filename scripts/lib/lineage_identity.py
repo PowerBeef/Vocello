@@ -87,6 +87,7 @@ UI_BENCH_DESIGN = (
     "scripts/lib/bench_seed.py",
     "config/ui-bench-matrix.json",
     "scripts/lib/ui_bench_matrix.py",
+    "scripts/lib/ui_bench_evidence.py",
 )
 # The shared XCUITest driver code that runs inside every measured UI window.
 UI_AUTOMATION = (
@@ -193,6 +194,7 @@ LINEAGE_PATHS: dict[tuple[str, str], tuple[str, ...]] = {
         "scripts/ui_test.sh",
         "scripts/lib/host_preflight.sh",
         "scripts/check_macos_ui_perf.py",
+        "scripts/lib/ui_perf_evidence.py",
         "Sources/Services/UIPerfFrameProbe.swift",
         "Sources/Services/UIPerfHistorySeeder.swift",
         "Sources/SharedSupport/Telemetry/MainThreadStallWatchdog.swift",
@@ -203,6 +205,7 @@ LINEAGE_PATHS: dict[tuple[str, str], tuple[str, ...]] = {
     ("ui-perf", "ios"): (
         "scripts/ui_test.sh",
         "scripts/check_ios_ui_perf.py",
+        "scripts/lib/ui_perf_evidence.py",
         "Sources/iOSSupport/Services/IOSUIPerfFrameProbe.swift",
         "Sources/iOSSupport/Services/IOSUIPerfHistorySeeder.swift",
         "Sources/SharedSupport/Telemetry/MainThreadStallWatchdog.swift",

@@ -55,7 +55,10 @@ did not recur. The [repetition penalty check](#does-the-talker-favor-repeated-co
 found no consistent excess on the two affected histories.
 The [feedback substitutions](#feedback-before-the-mandarin-lag-and-korean-split)
 explain how earlier residuals can move attention and the next choice.
-They do not establish a faulty calculation or recover speech.
+The [Korean predictor replay](#korean-predictor-at-group-215)
+separates two effects of rounding on the codes available to sample
+and their probabilities. No faulty calculation or speech recovery
+has been demonstrated.
 Follow the [recovery sequence](#recovery-sequence). The [final external review](#external-review-decisions)
 explains which proposed checks the existing evidence already covers.
 
@@ -951,6 +954,74 @@ weights or retune sampling on these findings. Keep the 23 private
 files in `feedback-dec22-01` (inventory SHA-256 prefix
 `268910c136623dc9`). The initial model calculations took about 17 s
 for Mandarin and 20 s for Korean, excluding setup and verification.
+
+### Korean predictor at group 215
+
+**December 22, 2026.** We replayed only the Code Predictor at
+`919fd388` and the tagged 3.2.1 source (`1d0cd995`) in isolated
+Release builds on the Mac with Xcode 27.3. Each engine reproduced
+all 15 original rows of 2,048 scores exactly on its own path.
+Both paths had the same Korean groups 0–214, primary code at 215
+and Metal draws. We forced the earlier residuals from each saved
+path in turn. The comparisons below use the MLX path through
+the book immediately before the one being tested.
+
+We applied the same inclusive top-50 filter and draw to each raw
+row. On this path native Metal confirmed all 15 [earlier independent
+predictions](#feedback-before-the-mandarin-lag-and-korean-split).
+Only books 10 and 12 differed from MLX after aligning the filter.
+Rounding the Metal Talker output to BF16 before passing it to Metal
+preserved both choices. Giving both predictors the identical MLX
+Talker output still left both choices different.
+
+| Book | Metal on its own Talker output | Metal on MLX output | MLX on MLX output |
+| --- | ---: | ---: | ---: |
+| 10 | 304 | 256 | 337 |
+| 12 | 1139 | 1139 | 994 |
+
+**Which part of the distribution changed the draw?** With each
+engine's own Talker output, the two sets shared 49 of 50 codes
+at each book. Both selected codes were in the intersection. We
+held the draw fixed and renormalized each engine's scores over
+each set. These are conditional choices on saved scores.
+
+| Book | Metal scores, Metal set | Metal scores, MLX set | MLX scores, Metal set | MLX scores, MLX set |
+| --- | ---: | ---: | ---: | ---: |
+| 10 | 304 | 337 | 304 | 337 |
+| 12 | 1139 | 1015 | 1015 | 994 |
+
+At 10 the one change in membership moved enough probability across
+the draw to select 337. At 12 changing either the scores or the set
+alone selected 1015. Both differences mattered.
+
+**Where did rounding matter?** We used the captured MLX normalized
+input to each Q4 output projection. Reconstructing [both BF16
+roundings](#what-changed-the-mandarin-predictor-choice) matched all
+16,384 native MLX scores across two books, two earlier-code paths
+and two compatible Talker inputs. The independent FP32 predictor
+with FP16 key/value storage matched all 12 corresponding Metal
+choices across the three Metal inputs. Its scores were approximate.
+
+- **Book 10.** On the MLX path and MLX Talker input, the unrounded
+  projection selected 304. Either rounding step alone or both
+  together selected 337 even with the same 50 codes held fixed.
+  This isolates a way to cross the draw on that normalized input.
+  Metal selected 256 when given the same Talker input, so matching
+  the head alone has no demonstrated benefit on the native path.
+- **Book 12.** The unrounded projection and the full MLX calculation
+  both selected 994 with their own sets. Holding the MLX set fixed
+  exposed a difference of 1015 versus 994. Using the captured MLX
+  states through the last feed-forward residual and recomputing
+  normalization and projection independently already selected 994.
+  Using the states through the preceding attention instead selected
+  1139. These substitutions include all earlier layers. They cannot
+  isolate a fault in that feed-forward operation.
+
+**Decision.** Close the two score leads. Neither result predicts
+recovery of the missing words at query 322. Keep the predictor,
+sampler and QC unchanged. No new speech was generated. Keep the
+35 private files in `heads215-dec22-01` (inventory SHA-256 prefix
+`a5c5c3f1403e363e`).
 
 ### Recovery sequence
 

@@ -18,6 +18,20 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 22, 2026 · Korean predictor comparison closed
+
+**[R400-09](ROADMAP.md)** At `919fd388` the [group 215 replay](reference/metal4-mlx-audio-comparison.md#korean-predictor-at-group-215)
+matched all 15 saved score rows per engine. With the preceding
+MLX codes fixed and each engine's own Talker output, one change
+in the top 50 transferred the book 10 choice. Book 12 required
+both the scores and the eligible set to change. The final Q4
+projection alone cannot explain both. Keep `heads215-dec22-01`.
+
+**Next** keep 3.2.1 public and 4.0 on hold. Korean omissions and
+Mandarin slowdown remain open. Resume only with a specific violated
+operation and a predicted speech benefit under the [recovery limits](reference/metal4-mlx-audio-comparison.md#recovery-sequence).
+No new speech trial, precision sweep, iPhone baseline or QC expansion.
+
 ### December 22, 2026 · Both feedback leads closed
 
 **[R400-09](ROADMAP.md)** At `1ce07b21` the
@@ -31,12 +45,7 @@ The two individual swaps that worked both ways were outside the
 original Metal support. Keep `feedback-dec22-01`, including the
 FP32-cache predictor mismatch and two setup errors.
 
-**Next** hold 4.0 and keep 3.2.1 public. Neither result justifies a
-speech trial. Reopen only on evidence of a specific incorrect operation
-with a predicted benefit. The Korean score differences at books 10 and
-12 are unresolved. No further substitutions, precision sweep, baseline
-run or QC expansion. Preserve RF-57 and the
-[recovery limits](reference/metal4-mlx-audio-comparison.md#recovery-sequence).
+The subsequent group 215 comparison above covers books 10 and 12.
 
 ### December 22, 2026 · Repetition penalty checked on saved histories
 

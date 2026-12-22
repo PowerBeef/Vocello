@@ -18,6 +18,25 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 22, 2026 · Why the audio codes diverged
+
+**[R400-09](ROADMAP.md)** At `f9310ad9` the [matched code comparison](reference/metal4-mlx-audio-comparison.md#why-the-audio-codes-diverged)
+found that 2,308 of 2,659 primary differences followed the draw
+under both engines' scores and filters. With Metal draws, changing
+scores alone switched 211 primary choices and no stop. The first
+split on Korean passage 2 followed the draw at frame 1, book 1.
+Keep `code-choice-dec22-01` and the original failed readings.
+
+**Next** keep 3.2.1 public and 4.0 on hold. The comparison is closed.
+All three slow Mandarin takes shared code 193 at frame 1, book 1.
+None of nine other Metal takes did. Two slow histories still selected
+193 on tagged scores with the Metal draw. This retrospective pattern
+on one text cannot justify suppressing a code. Require a specific
+operation that predicts a change in pace after the remaining books
+are recomputed before considering a correction. Follow the
+[recovery limits](reference/metal4-mlx-audio-comparison.md#recovery-sequence).
+No new speech trial, precision sweep, iPhone baseline or QC expansion.
+
 ### December 22, 2026 · Mandarin pacing and Korean passage 2
 
 **[R400-09](ROADMAP.md)** At `49dcacfb` the [native comparison](reference/metal4-mlx-audio-comparison.md#text-attention-on-matched-histories)
@@ -30,13 +49,6 @@ missing whole words. Shipped 3.2.1 finished that section. Preserve
 `text-follow-dec22-01`, including both failed attempts and the
 four CPU approximation misses. Native Metal scores recovered all
 6,333 primary codes and 18 stops.
-
-**Next** keep 3.2.1 public and 4.0 on hold. Korean omissions and
-Mandarin slowdown remain open. The fixed-history attention
-comparison is closed. Resume only with a specific violated operation, first
-affected query and predicted speech benefit under the
-[recovery limits](reference/metal4-mlx-audio-comparison.md#recovery-sequence).
-No new speech trial, precision sweep, iPhone baseline or QC expansion.
 
 ### December 22, 2026 · Korean predictor comparison closed
 

@@ -59,8 +59,10 @@ The [Korean predictor replay](#korean-predictor-at-group-215)
 separates two effects of rounding on the codes available to sample
 and their probabilities. On the [same recorded Metal histories](#text-attention-on-matched-histories),
 both engines tracked the slow Mandarin readings and would stop early
-on Korean passages 2 and 4 with Metal's draw. The cause of those
-histories remains open.
+on Korean passages 2 and 4 with Metal's draw. The [code comparison](#why-the-audio-codes-diverged)
+separates the effect of random draws from changes in probability.
+All three slow Mandarin readings shared an early residual code.
+Its effect on pace remains unknown.
 Follow the [recovery sequence](#recovery-sequence). The [final external review](#external-review-decisions)
 explains which proposed checks the existing evidence already covers.
 
@@ -1118,6 +1120,125 @@ matched exactly. Private `text-follow-dec22-01` retains 148 files
 (inventory SHA-256 prefix `4420ba98bae8f122`), including the initial
 control mismatch and compile failure. No new candidate or listener
 assessment was produced.
+
+### Why the audio codes diverged
+
+**December 22 · Most primary choices that differed followed the
+random draw.** At `f9310ad9` we used the [18 matched histories](#text-attention-on-matched-histories).
+Each comparison kept every earlier Metal code fixed, including earlier
+books within the frame. We crossed two sets of native scores, two
+filtering rules and both engines' draws for the original seed.
+MLX splits a per-request random key for each draw. Metal indexes
+Philox by frame and book. The same seed therefore produces different
+draws. The first split is on a common prefix. Comparisons after a split or an
+alternative stop describe what each engine would do if given those
+same earlier codes. They cannot predict a fresh reading.
+
+| Conditional choices | Rows | Switch draw alone | Switch scores alone | Switch filter alone | Switch all three |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Mandarin primary | 1,836 | 726 | 54 | 0 | 728 |
+| Korean primary | 4,497 | 1,927 | 157 | 0 | 1,931 |
+| Final stop queries | 18 | 1 | 0 | 0 | 1 |
+| First two frames, residuals on eight readings | 240 | 116 | 33 | 0 | 119 |
+
+Each switch starts with Metal. Columns overlap. Of 2,659 primary
+differences, 2,308 (86.8%) followed the draw under **all four**
+score and filter combinations. One followed the scores under both
+draws and filters. The remaining 350 depended on the combination.
+The sole terminal difference was the intact passage 1 ending.
+
+**How similar probabilities give different codes.** Both samplers
+assign each code an interval in ascending ID order. An earlier
+code gaining probability can move a later code's interval past the
+draw. With Metal's draw fixed, switching scores moved 211 of 6,333
+primary choices. In 204 the highest scoring code stayed the same.
+In 70 MLX even gave the originally chosen code more probability.
+Restricting both distributions to their shared IDs and normalizing
+again preserved both choices in all 211 switches.
+
+Across these primary rows the mean total variation distance was
+1.26%. Integrating the intervals over one common uniform gives
+3.40% expected disagreement. With two independent uniforms the
+expectation is 42.32% across engines and 42.30% for two draws from
+the same engine, averaging the two engines equally. These are
+calculated expectations on fixed rows. They establish neither
+independence of the actual streams nor equal speech failure rates.
+
+On 1,512 primary rows the tagged scores tied across rank 50.
+Keeping exactly 50 or all cutoff ties changed no primary decision
+with either draw. The predictor was more sensitive. On tagged
+residual scores the filter changed 17 choices with Metal draws
+and 14 with MLX draws, covering 26 distinct rows. All came
+**after** the first split for that reading.
+
+**Mandarin opening.** We used the [original comparisons](#paired-prefix-results)
+and captured two frames on the two later slow readings, later index
+1 and both seeds of Korean passage 2. Frame and book numbers start
+at zero. Book 0 is the primary. Books 1–15 are residuals.
+
+| Slow reading | First split, frame / book | Metal → tagged MLX | Probability of code 193 at frame 1, book 1 on Metal / tagged scores | Choice there with Metal draw, Metal / tagged scores |
+| --- | --- | --- | ---: | ---: |
+| Original | 0 / 14 | 1213 → 812 | 36.912% / 36.852% | 193 / 193 |
+| Later index 5 | 0 / 14 | 812 → 1213 | 3.248% / 2.942% | 193 / 193 |
+| Later index 7 | 0 / 15 | 901 → 803 | 0.525% / 0.503% | 193 / 229 |
+
+The first two splits followed the draw in opposite directions.
+On index 7 the MLX draw was 0.110266. The interval for 803 ended
+at 0.077376 on Metal and 0.110686 on MLX. Holding Metal's 50 IDs
+fixed, replacing just the score for 803 or just the score for 901
+kept 901. Replacing both selected 803. On this identical prefix the
+[saved wider MLX calculation](#activation-precision-in-the-released-mlx-engine)
+selected 901. Rounding only the final Metal scores to BF16 also
+kept 901. The first split depends on the combination of scores and draw.
+
+**One new lead.** Of the 32 positions in the first two groups, only
+frame 1, book 1 contained the same code in all three slow readings
+and none of the other nine Metal readings. It was 193. The original
+tagged control used 725. We noticed this after seeing the results.
+All twelve Metal histories use one text and voice.
+
+Index 7 and four faster readings shared the preceding 17 codes and
+identical primary scores through frame 1. The four faster draws
+picked 1861 or 1870 under both score sets. The index 7 Metal draw,
+0.096291, fell inside the interval for 193 on Metal (0.094017–0.099268)
+and beyond it on MLX (0.087606–0.092639). Transferring only code
+13's probability (7.647% versus 7.044%) while keeping the other
+probabilities proportional switched 193 and 229 in both directions.
+Changing 193's own probability alone did neither. This explains the
+conditional switch. The engines had already split in frame 0.
+Neither 193 nor 13 has a demonstrated causal effect on pace.
+
+**Korean omissions.** On passage 2, first seed, the engines agreed
+on all 16 opening codes and the next primary. Frame 1, book 1 chose
+1965 or 193 according to the draw under either score set and filter.
+Passage 4 first split at frame 0, book 14, also by draw. With Metal
+draws and filtering, both shortened readings first changed under a
+score swap at frame 1, book 6. The same position also switched in
+the passage 1 control that finished intact. It cannot identify the
+omissions by itself.
+
+At query 618 on passage 2, stopping already had 69.37% probability
+on Metal and 71.84% on tagged MLX. Both chose speech code 842 with
+the Metal draw and stop with the MLX draw. At 619 both would stop
+with either draw. The shipped MLX section finished on its own history.
+Exchanging scores alone with Metal's draw and filter preserved every
+speech versus stop decision across all 18 histories.
+
+**Decision.** Close this comparison. Leave Philox, top-k, precision,
+the stop rule and QC unchanged. Code 193 is a passage-specific clue.
+Before considering a correction, require evidence that a particular
+operation changes reading progress when the later books are recomputed.
+Suppressing an ID or changing the seed cannot establish that.
+
+Private `code-choice-dec22-01` retains 138 files (inventory SHA-256
+prefix `755e2f27f2a9d87f`). The locked MLX 0.32.3 sampler recovered
+655 tagged control decisions and 12 processed score rows exactly.
+The optimized observers matched all ten new primary rows per engine
+and the shared opening scores. Native Metal recovered all 160 new
+code choices. A separate sparse calculation verified the switches
+and interval probabilities. The first MLX input conversion failed
+before any measurement. Native work including builds took under nine
+minutes. No new audio, production change, listener verdict or release.
 
 ### Recovery sequence
 

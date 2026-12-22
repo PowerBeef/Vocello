@@ -18,6 +18,24 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 21, 2026 · Mandarin predictor rounding isolated
+
+**[R400-09](ROADMAP.md) stays open.** [Two Q4 rounding steps](reference/metal4-mlx-audio-comparison.md#what-changed-the-mandarin-predictor-choice)
+together reproduced all 10,240 MLX scores on five distinct saved
+inputs. Both Mandarin choices changed. The intact Korean control also
+changed, while the Korean omission on its original Metal prefix already
+differed upstream. Keep `q4-opening-dec21-01`. Close this calculation.
+No production change or evidence of speech recovery.
+
+Keep 3.2.1 public and 4.0.0 (37) on hold. No phone needed. Follow the
+[recovery sequence](reference/metal4-mlx-audio-comparison.md#recovery-sequence).
+Require a specific affected operation and predicted speech benefit
+before RF-57. Keep QC frozen. Before pushing, refresh the [Metal
+receipt](reference/testing-runbook.md#metal-4-package-tests) on Apple10+
+with Xcode 27.2 and Swift 6.4.2. The local 27.3 results remain diagnostic.
+
+## Earlier checkpoints
+
 ### December 21, 2026 · Talker and predictor bindings repaired locally
 
 **[R400-09](ROADMAP.md) stays open.** [`4af46d84`](reference/metal4-mlx-audio-comparison.md#projection-repair)
@@ -38,8 +56,6 @@ The synthetic inputs cannot establish recovery on Korean omissions
 or Mandarin slowdown. Follow the [recovery sequence](reference/metal4-mlx-audio-comparison.md#recovery-sequence).
 Require a specific operation, affected query and predicted improvement
 before considering RF-57. No new QC, precision sweep or speech rerun.
-
-## Earlier checkpoints
 
 ### December 21, 2026 · Projection comparison complete
 

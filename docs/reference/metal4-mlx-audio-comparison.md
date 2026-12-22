@@ -46,7 +46,9 @@ The [rare primary choices](#rare-primary-choices) also failed to
 distinguish the regressions. A separate [residual binding defect](#residual-bindings-and-q4-rounding)
 produced [no numerical change on the tested Mac inputs](#native-projection-result).
 The [projection repair](#projection-repair) preserves the tested code
-sequences. No speech benefit has been demonstrated.
+sequences. [Two rounding steps](#what-changed-the-mandarin-predictor-choice)
+explain an early Mandarin code change on fixed inputs. No speech
+benefit has been demonstrated.
 Follow the [recovery sequence](#recovery-sequence). The [final external review](#external-review-decisions)
 explains which proposed checks the existing evidence already covers.
 
@@ -338,14 +340,62 @@ changed one choice versus final rounding alone using the 3.2.1 filter
 (1685 to 1699 on the rounded Metal input at book 6). Neither original
 MLX input changed choice. The Metal filter changed none. This explains
 the score mismatch for these rows only. It does not reproduce the
-whole predictor, the last Korean group or Mandarin pacing. Keep
-production precision unchanged during the binding check.
+whole predictor, the last Korean group or Mandarin pacing.
 
 Private `q4-bias-dec21-01` (inventory SHA-256 prefix `e3a719e43af18841`)
 uses verified `ko-predictor-dec21-01` captures and the installed hybrid
 weights. The first attempt stopped at the host lock. The second completed
 the CPU calculation and a separate check verified the counts against
 the prior control. No native dispatch test or new speech ran.
+
+### What changed the Mandarin predictor choice
+
+**December 21 · Keep production arithmetic unchanged.** The
+[opening comparison](#paired-prefix-results) found that replacing the
+last projection changed the sampled Mandarin code. Rounding its output
+alone did not explain the switch. We can now reproduce it by combining
+two operations from the MLX Q4 path.
+
+We used the exact normalized input to the tagged MLX predictor head
+on each recorded prefix. We held the hybrid Q4 weights, temperature,
+Metal draw and inclusive top-50 rule fixed. The CPU calculation used
+double precision for the dot products and accumulation, then converted
+the output to FP32. We varied only two steps. In the first, round
+after each left-to-right addition of four activations in the affine
+bias term to BF16. In the second, round each final score to BF16.
+The Metal column uses the original engine's own input. Only the last
+four columns share an identical input.
+
+| Passage and prefix source | Frame / book | Recorded Metal | Neither | Inside only | Final only | Both, matching MLX scores |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Mandarin, Metal | 1 / 2 | 315 | 315 | 315 | 315 | 346 |
+| Mandarin, released | 1 / 3 | 1319 | 1319 | 1319 | 1319 | 1236 |
+| Korean passage 4, Metal | 1 / 6 | 1699 | 1685 | 1685 | 1685 | 1685 |
+| Korean passage 4, released | 1 / 5 | 1536 | 1475 | 1475 | 1475 | 1505 |
+| Korean passage 1, intact control | 0 / 11 | 248 | 903 | 903 | 903 | 1247 |
+
+Both steps together reproduced **10,240 of 10,240 saved MLX scores**
+across five distinct inputs. Final rounding alone reproduced 6,710.
+The two intact-control histories had identical input, head and draw
+at that position and count once. The highest scoring code never
+changed. Holding the eligible IDs fixed to the final-only set still
+gave all four switches. Swapping only the sets changed none. The
+probabilities within the set moved the draw across a boundary.
+
+**Scope.** These are conditional choices. The Mandarin split occurs
+after a [draw-driven difference](#paired-prefix-results) in the previous
+group. On the failing Korean prefix the switch to 1685 already occurred
+before varying head arithmetic, consistent with the [Talker input
+result](#korean-code-predictor-arithmetic). The intact ending is also
+sensitive. This explains one way the engines diverge without showing
+that either choice causes slower reading or missing words. No precision
+change or speech trial follows.
+
+Private `q4-opening-dec21-01` at `17535c6e` (inventory SHA-256 prefix
+`20df53fac124282d`) binds the original paired-prefix inputs and the
+six calculations. A second check sorted the native scores and verified
+both engines' original sampling intervals at the fixed draw. No GPU
+dispatch, new synthesis or QC decision.
 
 ### External review decisions
 
@@ -482,8 +532,8 @@ input differs despite identical earlier IDs, compare the live
 16-book sum and then the text or pad addition separately against the
 same-order FP32 calculation at that query. Require unchanged captured
 and uncaptured controls. If the inputs agree and a Q4 head differs,
-use the [saved four-vector result](#residual-bindings-and-q4-rounding)
-to isolate only the bias sum on the affected native input. Keep the
+account for [both rounding steps](#what-changed-the-mandarin-predictor-choice)
+on that specific input. The opening rows are closed. Keep the
 filter and draw fixed. A crossed input, near tie or closer score alone
 cannot justify changing precision. These are conditional branches,
 never a queue of additional experiments. Stop without a specific
@@ -774,7 +824,8 @@ sensitive boundary. A prefix includes all earlier differences.
   the final predictor normalization. Substituting the MLX output
   projection changed it to 346. On the released history, book 3
   similarly changed 1319 → 1236. Rounding the independent projection
-  to BF16 alone reproduced neither change.
+  to BF16 alone reproduced neither change. The [combined rounding
+  calculation](#what-changed-the-mandarin-predictor-choice) reproduced both.
 - **Korean passage 4.** At frame 1, book 6, swapping prompt or
   feedback values separately or together kept 1699. The first changed
   choice appeared after Talker block 11 (zero-based), reversed after

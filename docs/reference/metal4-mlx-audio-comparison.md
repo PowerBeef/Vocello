@@ -51,7 +51,8 @@ explain an early Mandarin code change on fixed inputs. No speech
 benefit has been demonstrated. [Widening MLX activations and feedback](#activation-precision-in-the-released-mlx-engine)
 brought early probabilities much closer to Metal. The selected Built-in
 requests lost two net exact matches and the extreme Mandarin slowdown
-did not recur. Stop the precision experiment here.
+did not recur. The [repetition penalty check](#does-the-talker-favor-repeated-codes)
+found no consistent excess on the two affected histories.
 Follow the [recovery sequence](#recovery-sequence). The [final external review](#external-review-decisions)
 explains which proposed checks the existing evidence already covers.
 
@@ -781,6 +782,86 @@ fixed-history checks. Cache replay reproduced the scores. A separate
 count verified the 24 signed PCM matches and all paired outcomes.
 The private inventory covers 297 files (SHA-256 prefix
 `902e73381e49ec36`). No product changes or QC expansion.
+
+### Does the Talker favor repeated codes?
+
+**December 22 · Keep the 1.05 penalty unchanged.** At `b753e418` we
+checked whether applying the penalty to different scores made Metal
+more likely to reuse earlier speech codes on the two failing paths.
+The [Metal sampler](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Shaders/TalkerKernels.metal#L2382)
+and [3.2.1 sampler](https://github.com/PowerBeef/Vocello/blob/v3.2.1/Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSSampling.swift#L229)
+both apply the penalty once per distinct earlier primary ID. The 15
+residual IDs affect the next scores through feedback but never enter
+the penalty mask. A reused ID need not represent a repeated word.
+
+For each [shared prefix](#exchanging-earlier-audio-groups), sum the
+probability of all earlier primary IDs conditional on emitting speech.
+Average over queries 1 through the handoff, inclusive. Both score
+rows use the same mask, temperature and inclusive top-50 rule.
+The last column removes only the penalty on those fixed score rows.
+It cannot predict how a free reading would evolve.
+
+| History | Queries | Metal reuse | MLX reuse | Metal minus MLX without penalty, percentage points |
+| --- | ---: | ---: | ---: | ---: |
+| Mandarin slow opening | 11 | 9.851% | 10.079% | −0.406 |
+| Mandarin released opening | 11 | 5.219% | 5.203% | +0.127 |
+| Korean failing opening | 215 | 21.439% | 21.402% | +0.032 |
+| Korean alternate opening | 215 | 28.253% | 28.187% | +0.077 |
+
+Using each engine's own filter and excluding unresolved MLX cutoff
+ties left 8, 9, 158 and 162 queries respectively. On the failing
+histories the differences were −0.110 and +0.007 percentage points.
+Neither comparison shows a consistent excess specific to failure.
+
+**Mandarin slowed before the first reuse.** In the first 72 groups
+Metal immediately repeated the previous ID 15 times, versus twice on
+released MLX and 0, 2 and 5 times in the other Metal readings.
+Only 25 of the slow take's 137 quiet 10 ms windows in this interval
+fell in those 15 groups (same −55 dBFS measure). The first reused
+primary was at frame 13 and the first immediate repeat at 24.
+
+The existing five-head attention estimate first stayed at or beyond
+zero-based text position 2 for three frames starting at frame 10,
+versus 5, 5 and 6 on the other Metal draws and 5 on released MLX.
+For position 3 those starts were 24 versus 10, 10, 11 and 9.
+One and nine heads also placed both crossings later on the slow take.
+These positions estimate text attention, not pronounced syllables.
+
+Two faster Metal takes had the identical 16 codes at frame 0 and
+identical query 1 logits. Their draws selected primary 1376 while
+the slow take selected 387. On the slow history both engines selected
+387 with the Metal draw. The first decision sensitive to removing the
+penalty was at query 5, after the attention for that query was computed.
+Both engines changed the same way there. At [query 11](#mandarin-frame-11-intervention)
+both score rows gave the same choice without the penalty and different
+choices with it, neither a reused ID. That split followed the initial lag.
+
+**Korean diverged with an identical penalty mask.** After the first
+215 Metal groups, both continuations immediately repeated a primary
+18 times in the next 107 groups. Metal reused any earlier ID 43 times,
+MLX 50. Nine residuals differed at group 215, beginning at book 6.
+At query 216 both had the same earlier primary IDs and the same draw.
+Metal picked 1735 and MLX picked 401. Both IDs were already in the
+mask. The two choices persisted without the penalty. The probabilities
+for 1735 and 401 were 62.03% and 33.54% on Metal versus 50.59% and
+44.32% on MLX. The preceding residuals already differed, so these
+numbers cannot isolate a kernel error.
+
+On the actual failing history the same Metal draw still chose the
+original primary at 321 without the penalty. At 322 the penalty moved
+Metal's stop probability from 94.475% to 94.530%. On MLX scores under
+the same filter it moved from 95.299% to 95.351%. Both still stopped.
+This rules out the penalty as the deciding operation on those rows.
+It does not rule out indirect effects of earlier decisions.
+
+Private `reuse-dec22-01` holds 15 files (inventory SHA-256 prefix
+`b4cb550c0fdd91a5`). The first timing reader looked in the session
+directory for Korean sections. The corrected reader used the existing
+source map. Independent calculations checked reuse probabilities,
+same-draw switches, attention crossings and marked PCM windows.
+No new inference, listening, QC rules or product changes. Close this
+lead. Require independent evidence of an incorrect operation before
+testing a change to generated samples.
 
 ### Recovery sequence
 

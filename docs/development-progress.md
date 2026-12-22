@@ -18,6 +18,23 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 22, 2026 · Repetition penalty checked on saved histories
+
+**[R400-09](ROADMAP.md)** At `b753e418` the
+[repetition comparison](reference/metal4-mlx-audio-comparison.md#does-the-talker-favor-repeated-codes)
+placed the first Mandarin attention delay before any reused primary.
+At Korean query 216 the same penalty mask covered two different
+choices after nine residuals changed. Removing the penalty on the
+saved scores preserved the split and the later stop. Keep
+`reuse-dec22-01`. No generation or new QC. Close this lead.
+
+**Next** require evidence of an incorrect operation before a speech
+trial. The narrow points of interest are Mandarin feedback before
+query 5 and Korean group 215 entering query 216. A different history
+alone cannot establish a defect. Do not retune repetition, rerun the
+seed panel or reopen the precision trial. Preserve RF-57 and the
+[recovery limits](reference/metal4-mlx-audio-comparison.md#recovery-sequence).
+
 ### December 22, 2026 · MLX precision diagnostic complete
 
 **[R400-09](ROADMAP.md)** At `9e21f33c` the isolated
@@ -32,12 +49,6 @@ widened. The Korean long passage was outside this short panel.
 Keep `precision-dec22-01`. All 48 requests finished once and the
 scores replayed. Stop this experiment. No precision switch, larger
 trial, new QC rules or release. Keep 3.2.1 public and 4.0 on hold.
-
-**Next** keep the Mac investigation focused on the Korean omissions
-and Mandarin slowdown. Require a specific inference operation, the first
-affected query and a predicted benefit before another speech trial.
-Preserve RF-57 and the
-[recovery limits](reference/metal4-mlx-audio-comparison.md#recovery-sequence).
 
 **The iPhone baseline is complete.** Reuse the five validated iPhone
 17 Pro records for `v3.2.1-ios.3` (build 36, `21f0e483`, `-O`).

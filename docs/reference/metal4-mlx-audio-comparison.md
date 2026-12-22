@@ -16,6 +16,7 @@ sourceOfTruth:
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerEngine.swift
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Shaders/TalkerKernels.metal
   - Packages/VocelloMetal4Core/Tests/VocelloMetal4CoreTests/TalkerMetal4Tests.swift
+  - Packages/VocelloMetal4Core/Tests/VocelloMetal4CoreTests/Qwen3SynthesizerMetal4Tests.swift
   - Packages/VocelloMetal4Core/Tests/VocelloMetal4CoreTests/TalkerBatchAndHibernationTests.swift
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiEncoder.swift
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiDecoder.swift
@@ -44,7 +45,8 @@ The [production feedback review](#stage-a-decision) closed at stage A.
 The [rare primary choices](#rare-primary-choices) also failed to
 distinguish the regressions. A separate [residual binding defect](#residual-bindings-and-q4-rounding)
 produced [no numerical change on the tested Mac inputs](#native-projection-result).
-The contract still needs repair. No speech benefit has been demonstrated.
+The [projection repair](#projection-repair) preserves the tested code
+sequences. No speech benefit has been demonstrated.
 Follow the [recovery sequence](#recovery-sequence). The [final external review](#external-review-decisions)
 explains which proposed checks the existing evidence already covers.
 
@@ -249,12 +251,12 @@ codec end token ends the request without emitting another group.
 | Korean 4, second seed, slot 0 | 10 / 278 | Text end at 278, pad from 279 | 322 → 321 / 331 |
 | Korean 1, second seed, slot 0 | 10 / 256 | Text end at 256, pad from 257 | 854 → 853 / 863 |
 
-**Single take.** [generateFrame](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerEngine.swift#L1809)
+**Single take.** [generateFrame](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerEngine.swift#L1814)
 reads the committed buffer and writes the other. Prefill writes buffer 1.
 Query 11 therefore reads group 10 from buffer 1 and adds pad at position
 39. The first 256 cache positions already cover the slow opening.
 
-**Two sections.** [decodeBatchStep](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerBatchSession.swift#L993)
+**Two sections.** [decodeBatchStep](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerBatchSession.swift#L982)
 stages audio and text from the same slot in row `slot - firstActiveSlot`
 and copies the result back to that slot. In passage 4, both slots were
 active at query 322 and the initial 512 cache positions still sufficed.
@@ -292,29 +294,24 @@ and `dec20-ko-step-3-1-01`.
 `2b0f98c8`.** Stage A checked ordering between dispatches. It missed
 overlap within a dispatch. [Apple's Metal Shading Language specification](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=134)
 forbids passing overlapping device buffers as separate kernel arguments.
-The [Talker](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerEngine.swift#L2487)
-passes the same activation as output and residual. The [argument table](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerEngine.swift#L3240)
-binds them separately at 5 and 6 for Q4/Q8 and 3 and 4 for dense.
-With flag 8 the [shader](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Shaders/TalkerKernels.metal#L348)
-reads and writes the same element through both arguments. A barrier
+At that revision the Talker passed the same activation as output and
+residual at slots 5 and 6 for Q4/Q8 and 3 and 4 for dense. With flag 8
+the [shader](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Shaders/TalkerKernels.metal#L348)
+read and wrote the same element through both arguments. A barrier
 between dispatches cannot change that contract.
 
-The first exposed operation is the first layer's attention output
-projection during prefill, before query 0 chooses a code. The first
-numerical error, if any, is unknown. The [batch path](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerBatchSession.swift#L1820)
-shares the pattern. Two projections per layer across 28 Talker layers
-and 15 passes of five predictor layers give 206 logical projections
-per full single-stream step. This count measures exposure. The earlier
-Metal checkpoint `ff3f2aec` already has the overlap.
+The first exposed operation was the first layer's attention output
+projection during prefill, before query 0 chose a code. The batch
+path shared the pattern. Two projections per layer across 28 Talker
+layers and 15 passes of five predictor layers give 206 logical
+projections per full single-stream step. This count measures exposure.
+The earlier Metal checkpoint `ff3f2aec` already had the overlap.
 
-**Test limitation.** The [prompt-tail test](../../Packages/VocelloMetal4Core/Tests/VocelloMetal4CoreTests/TalkerMetal4Tests.swift#L1273)
-binds `[y, y, y]` for bias, output and residual in both variants.
-Compare production against the same calculation with separate output,
-immutable nonzero residual and distinct bias storage. Check inactive
-arguments too. Use the existing projection tests for single, batched
-and tiled rows including tails. Verify the expected sum independently.
-For a legal in-place implementation use one read/write argument where
-each element has a single owner, or use separate buffers. Keep
+**Original test limitation.** The prompt-tail test bound
+`[y, y, y]` for bias, output and residual in both variants. Both
+could agree even with an invalid binding. The [revised test](../../Packages/VocelloMetal4Core/Tests/VocelloMetal4CoreTests/TalkerMetal4Tests.swift#L1306)
+compares the production path against a projection without residual
+addition and adds the immutable, nonzero skip values on CPU. Keep
 [Mimi encoder](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiEncoder.swift#L837)
 and [decoder](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiDecoder.swift#L2544)
 overlaps separate. Decoding cannot recover absent code groups.
@@ -377,16 +374,16 @@ to a particular arithmetic choice. Keep these distinctions in the plan.
 - **Sampling matches the intended policy.** Both paths use the request's
   Talker settings. EOS stays filtered. The [shared shader](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Shaders/TalkerKernels.metal#L2382)
   suppresses invalid tokens, applies 1.05 to previously emitted primary
-  IDs, then scales and filters. The [single](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerEngine.swift#L1991)
-  and [batch](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerBatchSession.swift#L1557)
+  IDs, then scales and filters. The [single](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerEngine.swift#L1996)
+  and [batch](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerBatchSession.swift#L1546)
   masks record book 0. The predictor uses 1.0. Keep the known draw
   and cutoff differences. [Fixing the history](#same-korean-stop-on-both-engines)
   made both engines stop on Metal's groups. [Exchanging only draws](#korean-random-draw-crossover)
   allowed different histories. Continuing at 322 does not prove completion.
 - **Batching cannot be necessary for this failure.** The original two-slot
   Korean output matched the [single-request replay](#stage-a-decision).
-  Use the existing [width 1–4 tests](../../Packages/VocelloMetal4Core/Tests/VocelloMetal4CoreTests/TalkerBatchAndHibernationTests.swift#L103)
-  for the binding repair. No four-request speech rerun.
+  The existing [width 1–4 tests](../../Packages/VocelloMetal4Core/Tests/VocelloMetal4CoreTests/TalkerBatchAndHibernationTests.swift#L103)
+  cover the binding repair. No four-request speech rerun.
 - **Separate two meanings of residual.** The shader defect concerns
   transformer skip connections. The 15 residual audio codes feed the
   next Talker step. In `paired-prefix-dec21-01` the [opening comparison](#paired-prefix-results)
@@ -443,6 +440,30 @@ Xcode 27.3. It did not exercise the Swift binding helpers, installed
 models, speech generation or other hardware. It cannot establish that
 overlap is legal or harmless everywhere.
 
+### Projection repair
+
+**December 21, 2026 · `4af46d84`.** In the [single](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerEngine.swift#L2494)
+and [batch](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerBatchSession.swift#L708)
+Talker and Code Predictor, attention reads the skip from A and
+writes B after the QKV projections finish using B. The down projection
+reads the skip from B and returns the result to A for the next layer.
+This reuses existing storage and barriers without a copy, allocation
+or extra dispatch per projection. The [shared binding helper](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerEngine.swift#L3212)
+uses separate resident buffers for disabled bias and residual inputs.
+The [fallback SwiGLU shader](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Shaders/TalkerKernels.metal#L1691)
+reads and writes each gate element through one argument. Precision,
+operation order and sampling policy stay fixed.
+
+| Mac check on Xcode 27.3 and Swift 6.4.4 | Result |
+| --- | --- |
+| `mac-metal-20261221-205142-607PVoZB` | All 91 synthetic tests passed on GPU. The [slot test](../../Packages/VocelloMetal4Core/Tests/VocelloMetal4CoreTests/TalkerMetal4Tests.swift#L1238) checks the addresses even when the optional arguments are inactive. The adjacent tests check SwiGLU against CPU arithmetic and Q4/Q8 prompt tails against independent residual addition. |
+| `mac-metal-20261221-205430-XmL9u8km` | [Installed CustomVoice replay](../../Packages/VocelloMetal4Core/Tests/VocelloMetal4CoreTests/Qwen3SynthesizerMetal4Tests.swift#L466) matched the pre-existing Metal digest from `40e12d04` for 76 × 16 codes (`87e56b74b43455de…`). |
+| `mac-metal-20261221-205517-fDJqDQ5g` | [Four slots against individual execution](../../Packages/VocelloMetal4Core/Tests/VocelloMetal4CoreTests/TalkerBatchAndHibernationTests.swift#L1420) agreed on codes, stop decisions, entropy and stop probability bits across 28 frames. First frame also matched after hibernation. |
+
+The installed tests use synthetic inputs. They establish specific Metal
+controls only. They cannot establish equivalence to MLX or recovery on
+the two failing passages.
+
 ### Recovery sequence
 
 **A and B are closed.** Do not repeat the [handoff review](#stage-a-decision)
@@ -450,16 +471,11 @@ or [native comparison](#native-projection-result). The latter supplied
 no trigger for a live feedback capture, precision change or speech trial.
 The Korean omissions and Mandarin slowdown remain open.
 
-**Repair the binding independently.** Use one read/write argument for
-an element owned by one writer, or distinct storage. Remove overlapping
-placeholders in both dispatch paths. Check the binding contract even
-if the old and new outputs happen to match. Avoid a copy or allocation
-per projection. Review Mimi's corresponding bindings in a separate
-change. Keep the existing Swift review, [package receipt](testing-runbook.md#metal-4-package-tests)
-and sample protections. Local Xcode 27.3 differs from the 27.2 pin.
-Diagnostic results cannot refresh that receipt. Establish C before
-any change that could alter samples. Equal diagnostic outputs alone
-do not qualify a candidate or establish speech parity.
+**Projection repair complete locally.** Before relying on GPU fallback
+in CI, refresh the [package receipt](testing-runbook.md#metal-4-package-tests)
+on Apple10+ with Xcode 27.2 and Swift 6.4.2. The existing receipt covers
+the previous package. Keep Mimi's bindings separate from the speech
+investigation. Establish C before changing samples.
 
 **Only follow the first unexplained difference.** If the next Talker
 input differs despite identical earlier IDs, compare the live

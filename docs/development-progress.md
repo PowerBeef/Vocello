@@ -18,6 +18,29 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 21, 2026 · Talker and predictor bindings repaired locally
+
+**[R400-09](ROADMAP.md) stays open.** [`4af46d84`](reference/metal4-mlx-audio-comparison.md#projection-repair)
+separates projection inputs and outputs in single and batched execution.
+All 91 synthetic Metal tests passed. With the installed 1.7B model,
+all 1,216 codes matched the saved Metal digest and four slots matched
+individual execution across 28 frames. The Mac host suites passed
+2,128 tests with eight fixture skips (`mac-test-20261221-205005-BBdFYxe5`).
+CLI and generic iOS builds passed.
+
+**Before pushing**, refresh the [synthetic receipt](reference/testing-runbook.md#metal-4-package-tests)
+on Apple10+ with Xcode 27.2 and Swift 6.4.2. This Mac has 27.3 and
+6.4.4. The previous receipt no longer covers the package. Keep the
+Mimi binding review separate. No phone needed.
+
+**Speech remains unresolved.** Keep 3.2.1 public and 4.0.0 (37) on hold.
+The synthetic inputs cannot establish recovery on Korean omissions
+or Mandarin slowdown. Follow the [recovery sequence](reference/metal4-mlx-audio-comparison.md#recovery-sequence).
+Require a specific operation, affected query and predicted improvement
+before considering RF-57. No new QC, precision sweep or speech rerun.
+
+## Earlier checkpoints
+
 ### December 21, 2026 · Projection comparison complete
 
 **Next under [R400-09](ROADMAP.md)** repair the [binding contract](reference/metal4-mlx-audio-comparison.md#recovery-sequence)
@@ -34,8 +57,6 @@ skills distinguish unqualified coverage from missing inputs. Never
 rerun a recording to cure a missing calibration.
 
 Keep 3.2.1 public and 4.0.0 (37) on hold. No phone needed.
-
-## Earlier checkpoints
 
 ### December 21, 2026 · External reviews complete, native comparison next
 

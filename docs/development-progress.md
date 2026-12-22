@@ -28,8 +28,15 @@ tests. Preserve explicit non-streaming requests.
 `scripts/dev.sh check` passed, including Mac tests
 (`mac-test-20261221-224408-42NDXtfr`, 2,137 tests, eight skips),
 the CLI version check, the iOS app and logic-test builds and the
-executable scan. These checks verify routing and compilation only.
-No new audio or device measurements were taken.
+executable scan.
+
+**[Streaming comparison](reference/metal4-mlx-audio-comparison.md#sequential-streaming-against-321)**
+at `2c4b93ed` is complete. Keep `sequential-stream-dec21-01`.
+The two later Korean sections streamed. All five recordings and
+both joins reproduced the earlier Metal PCM exactly. The first section
+of Korean passage 4 still lost 60 whole words and Mandarin still took
+32.32 s versus 6.56 s on 3.2.1. Close the scheduling question for
+these requests. The Mac run made no device or release determination.
 
 The [24 pairs](reference/metal4-mlx-audio-comparison.md#multi-seed-results-before-sequential-dispatch)
 at `66563127` predate this change. All 48 outcomes were verified from
@@ -37,9 +44,10 @@ saved data. Keep `engine-seeds-dec21-01`, including the original JSON
 comparison error. No repeat. The Mandarin slowdown recurred twice on
 Metal. Korean project refusals made comparable deliveries scarce.
 
-**Next** verify the sequential route against the released streaming
-baseline before performance claims. Prioritize iPhone single-request
-latency, speed, memory and stability. Preserve RF-57, the current
+**Next** keep the speech investigation upstream of waveform decoding.
+Require a concrete operation and predicted benefit before another
+speech trial. Use the next available iPhone window for a single-request
+baseline of latency, speed and memory. Preserve RF-57, the current
 eligibility floor and the [recovery limits](reference/metal4-mlx-audio-comparison.md#recovery-sequence).
 Keep 3.2.1 public and 4.0 on hold. The Metal fallback receipt still
 needs the pinned toolchain before a push.

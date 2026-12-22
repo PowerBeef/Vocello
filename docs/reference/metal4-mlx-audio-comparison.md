@@ -614,6 +614,74 @@ those pairs to lists reproduced the stored metrics from cache. An
 independent count verified 24 seeds, 48 outcomes, 31 paired recognizer
 results and the exact probability. No request or evaluator was rerun.
 
+### Sequential streaming against 3.2.1
+
+**December 21 · Scheduling question closed for these requests.**
+At `2c4b93ed` the optimized Mac CLI generated the three original
+Built-in discovery requests once each, in 56 seconds total. No retries.
+The controls were the verified 3.2.1 CLI recordings and retained Metal
+recordings from before sequential dispatch. The earlier Metal controls
+span multiple revisions, so this checks reproduction on these cases
+only. All five candidate recordings and both Korean joins were
+sample-identical to earlier Metal. A second check compared every
+24 kHz PCM16 sample directly. Neither the omission nor the slowdown
+improved. No new seed or multi-seed rerun.
+
+**Streaming changed where expected.** The later Korean sections had
+no chunk timeline on earlier Metal. The new logs showed 93 and 103
+chunks respectively, with streaming enabled. All four sections matched
+the released speaker, language, normalized target, seed, sampling policy
+and streaming flag. Mandarin also streamed. Switching the output
+schedule leaves long-form text conditioning separate. The
+[host bridge](../../Sources/QwenVoiceCore/Metal4GenerationBridge.swift#L1007)
+sets these independently.
+
+One deliberate difference remains. For Built-in Voice at the Mac
+interval of 0.32 s, 3.2.1 emits four codec frames per chunk.
+[Current Metal](../../Sources/QwenVoiceCore/RuntimeRefactorContracts.swift#L154)
+starts with four and then uses eight to reduce decoder calls
+(`7159273d`). The [synthesizer](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift#L814)
+checks the stop decision and appends the selected codes before
+collecting a decoder chunk. These results give no reason to change that
+schedule to recover words.
+
+**What 3.2.1 still does differently.** Compare normalized edit counts
+within a row. Qwen3-ASR comes first and Whisper large-v3 second.
+Cosine compares each Metal recording to the corresponding released
+recording with ReDimNet2+. The values describe these recordings only.
+
+| Built-in case | 3.2.1 seconds | Metal seconds | 3.2.1 edits | Metal edits | Cosine |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Mandarin | 6.56 | 32.32 | 0 / 0 | 2 / 9 | 0.596 |
+| Korean passage 4, section 1 | 71.76 | 25.76 | 15 / 17 | 183 / 180 | 0.900 |
+| Korean passage 4, section 2 | 52.72 | 58.72 | 12 / 10 | 11 / 8 | 0.963 |
+| Korean passage 1, section 1 | 68.40 | 68.32 | 5 / 6 | 18 / 14 | 0.907 |
+| Korean passage 1, section 2 | 79.60 | 65.60 | 7 / 10 | 9 / 4 | 0.926 |
+
+- The first section of passage 4 still stopped after 322 groups.
+  Both alignments forced deletion of 60 complete words on Metal
+  despite a Fast QC pass. No other Korean section met that criterion
+  for even one complete word on either engine. Passage 1 still has
+  more first-section errors on Metal despite similar duration.
+- Fast QC still warned on both later Metal sections (cadence in
+  passage 4 and a 1,968 ms gap in passage 1). The Mandarin warning
+  remains open. Quiet time in 10 ms windows below −55 dBFS was 14.81 s
+  on Metal and 1.17 s on 3.2.1, explaining only part of the slowdown.
+- All six Korean assemblies reconciled against the saved sections.
+  Passage 1's earlier Metal assembly reported a boundary jump of zero
+  under algorithm 3. Algorithm 4 checks both pause edges and measured
+  256 on the same samples, below the 4,096 advisory limit.
+  Section scores cannot qualify the join or a whole project.
+
+The private run `sequential-stream-dec21-01` retained 51 files
+(inventory SHA-256 prefix `f41a2b5fd36f255d`). Cache replay reproduced
+all 15 sets of measurements. The first independent byte check expected
+a timeline on a non-streaming terminal. The corrected reader accepts
+an absent timeline only for non-streaming output. No audio was redrawn.
+This diagnostic cannot establish naturalness, RF-57 qualification,
+general equivalence, device speed or memory savings. Keep the
+sequential path and stop investigating scheduling for these failures.
+
 ### Recovery sequence
 
 **Sequential execution on every tier.** Following the multi-seed
@@ -621,10 +689,10 @@ comparison, the maintainer prioritized the iOS streaming path.
 Use [one production slot](../../Sources/QwenVoiceCore/NativeInferenceBackend.swift)
 for Mac lines and long-form projects as well as iOS. Preserve explicit
 non-streaming requests. Keep multi-slot support confined to tests.
-This host change can alter the waveform, failure order and throughput
-of previously batched requests. Earlier batch receipts remain historical.
-Make no acoustic or performance claim for the new route without direct
-validation. Keep RF-57 protections for sample changes.
+The [three original cases](#sequential-streaming-against-321) reproduced
+the earlier Metal samples exactly. Failure order and throughput can
+still change. Earlier batch receipts remain historical. Keep RF-57
+protections for sample changes.
 
 Prioritize complete speech and voice quality against 3.2.1, then measure
 single-request first audio, sustained generation speed and peak physical

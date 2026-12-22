@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-21
+reviewed: 2026-12-22
 summary: Direct comparison of three official BF16 checkpoints with Vocello's hybrids, the reference generation path, published limits and what can explain an accuracy regression.
 sourceOfTruth:
   - scripts/qwen3_export.py
@@ -227,7 +227,7 @@ adherence. Never substitute an aggregate WER for local omissions or listening.
 | [Independent long-form study, Table 3](https://arxiv.org/html/2609.16989v1) | For 1.7B CustomVoice, mean / worst-of-ten WER rose from 2.6 / 5.0 below 500 words to 29.9 / 47.8 at 1,500 or more. Alignment failures can depend strongly on the draw. | Call-center material, much longer than Vocello sections. The repair rolls back and regenerates. Its Clone experiment used 0.6B. No authorization for automatic replacement. |
 | [Independent Base study](https://arxiv.org/html/2610.23678v1) | Correct transcript-backed conditioning helped timbre. Speaker-only conditioning could better match timing. Wrong short transcripts hurt ICL. | Four English domains. Keep reference accuracy, timing and identity separate. No blanket change to Clone. |
 | [Qwen issue 55](https://github.com/QwenLM/Qwen3-TTS/issues/55) and [issue 239](https://github.com/QwenLM/Qwen3-TTS/issues/239) | Users report incomplete Japanese or Korean final words and acceleration on long Base clones. | A clipped word and a loss of 60 whole words differ in scale. Acceleration on Clone does not explain slow Built-in speech. |
-| [MLX Audio issue 1002](https://github.com/Blaizzy/mlx-audio/issues/1002) | A user reports intermittent slow Chinese CustomVoice on another MLX implementation. | Different sampling parameters, inputs and engine. No incidence estimate for Vocello or proof of a shared cause. |
+| [MLX Audio issue 1002](https://github.com/Neywa-Labs/mlx-audio/issues/1002) and [merged fix 1036](https://github.com/Neywa-Labs/mlx-audio/pull/1036) | Another implementation addressed slow Chinese CustomVoice by supplying the full text before the first acoustic frame while continuing to stream audio. | [Vocello's slow Mandarin take](metal4-speech-diagnosis.md#follow-reported-bugs-through-to-their-fixes) already used this layout. The other implementation used different weights and sampling settings. |
 | [Qwen issues 68](https://github.com/QwenLM/Qwen3-TTS/issues/68), [328](https://github.com/QwenLM/Qwen3-TTS/issues/328) and [341](https://github.com/QwenLM/Qwen3-TTS/issues/341) | Clone reports include mixed-language digits, misread times and speech carried over from the reference. | Preserve the exact normalized text and reference boundary. Do not generalize to all modes or silently rewrite numbers. |
 | [Serving issue 6158](https://github.com/vllm-project/vllm-omni/issues/6158) | The reporter also observed missing EOS in the official CUDA path. | User report about runaway generation. Early EOS, missing EOS and a clipped delivered file require different investigations. |
 

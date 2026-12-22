@@ -20,7 +20,9 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 For the Korean omissions and Mandarin slowdown, check the
 [root cause classifications](reference/metal4-speech-root-causes.md)
-before revisiting a hypothesis. Update the relevant ID when evidence changes.
+before revisiting a hypothesis. The [December 22 research review](reference/metal4-speech-diagnosis.md)
+adds RC-61 through RC-63 from retained evidence. No operation qualified for a
+change. Update the relevant ID when evidence changes.
 
 ### December 22, 2026 · Korean and Mandarin sequence probabilities
 

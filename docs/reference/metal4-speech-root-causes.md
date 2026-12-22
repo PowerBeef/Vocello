@@ -24,6 +24,10 @@ experiments. [R400-09](../ROADMAP.md) owns the work and release decision.
 Evidence through `0a9717e7` compares Mac Built-in Voice with shipped 3.2.1.
 It does not establish parity for other texts, voices, modes or devices.
 
+The [December 22 research review](metal4-speech-diagnosis.md) follows
+external bug reports through to their fixes and compares the probability
+of different endings using the saved continuations. H1–H3 remain open.
+
 | Where to look | IDs |
 | --- | --- |
 | [Open questions](#open-questions) | H1–H3 |
@@ -31,7 +35,7 @@ It does not establish parity for other texts, voices, modes or devices.
 | [Sampling and text](#sampling-and-text-policy) and [scheduling](#scheduling-and-assembly) | RC-12–23 |
 | [Audio output](#decoding-output-and-measurement) and [termination](#text-delivery-cache-and-termination) | RC-24–44 |
 | [Korean experiments](#draws-filtering-and-korean-endings) and [Mandarin experiments](#mandarin-timing-and-arithmetic) | RC-45–58 |
-| [Probability of the recorded sequences](#probability-of-the-recorded-sequences) | RC-59–60 |
+| [Probability of the recorded sequences](#probability-of-the-recorded-sequences) and [individual choices](#individual-choices-and-their-consequences) | RC-59–63 |
 
 ## Cases we need to explain
 
@@ -119,7 +123,7 @@ and [opening replays](metal4-mlx-audio-comparison.md#paired-prefix-results).
 | RC-14 | Text tokens or the 15 residual IDs enter the repetition mask. | The mask records emitted book 0 IDs. |
 | RC-15 | Repeating an ID compounds its penalty on the same query. | Both paths apply the penalty once per distinct earlier primary ID. |
 | RC-16 | The Code Predictor also applies the 1.05 Talker penalty. | Its penalty is 1.0. |
-| RC-17 | The host silently used ordinary full-text conditioning on the verified Korean sections. | Sections used trailing text. M correctly used full text. Output streaming is a separate setting. |
+| RC-17 | The host silently used ordinary full-text conditioning on the verified Korean sections. | Sections used trailing text. M already used the full-text layout in the [external Mandarin fix](metal4-speech-diagnosis.md#follow-reported-bugs-through-to-their-fixes). Output streaming is a separate setting. |
 
 ### Scheduling and assembly
 
@@ -219,6 +223,17 @@ In a **fixed history** both engines receive the same earlier codes. In a
 **The distinction that matters for RC-59 and RC-60** is how many different
 paths can lead to the same failure. One specific ending can be less likely
 on Metal even if the chance of losing words across all endings is higher.
+
+### Individual choices and their consequences
+
+December 22, 2026. These results use the retained score tables and
+branches. Future draws stay fixed in the Korean calculation.
+
+| ID | Prediction that failed | What the comparison established |
+| --- | --- | --- |
+| RC-61 | Switching just the primary distribution from MLX to Metal consistently favors ending by the recorded Korean cutoff. | [Bounds on all eligible choices](metal4-speech-diagnosis.md#what-if-only-one-korean-primary-distribution-changed) were negative at K2 query 618 and K4 query 320. K4 query 321 depended on the cutoff. Timing cannot certify word coverage. |
+| RC-62 | The higher joint probability of reaching one of seven Mandarin prefixes and then selecting 193 on Metal comes entirely from the decision after 17 codes. | [Separating prefix and conditional probabilities](metal4-speech-diagnosis.md#separate-how-often-the-prefix-occurs-from-the-next-choice) attributes about 0.017 of the 0.055 percentage point difference to the conditional choice. The rest comes from the mix of prefixes. This covers seven histories for one text and voice. |
+| RC-63 | Picking primary 110 at K4 group 321 guarantees stopping at 322 on the recorded draws. | [Three paths with that primary](metal4-speech-diagnosis.md#start-with-three-k4-paths-that-picked-the-same-final-primary) yielded two stops and one continuation. Both engines agreed on each history. The earlier state and residual codes differed. |
 
 ## How to update this document
 

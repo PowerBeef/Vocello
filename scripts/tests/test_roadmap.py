@@ -387,6 +387,23 @@ class FocusTests(Harness):
         report["git_calls"] = git.call_args_list
         return report
 
+    def test_empty_roadmap_preserves_freeze_without_reactivating_archived_work(self):
+        lock = dict(self.LOCK, freeze={"commit": "abc1234"})
+        data = {"plans": [], "items": [], "focusLock": lock}
+        archive = {"items": [{"id": "A-1", "plan": "p1", "status": "declined"}]}
+
+        def check(subject):
+            result = subprocess.CompletedProcess([], 0, stdout=f"{self.HASH_A}\x00{subject}\x1e\n", stderr="")
+            with mock.patch.object(roadmap, "_git", return_value=result):
+                return roadmap.validate(REPO_ROOT, today=TODAY, data=data, archive=archive)
+
+        self.assertTrue(check("A-1: clear roadmap")["ok"])
+        self.assertFalse(check("unrelated change")["ok"])
+        self.assertEqual(roadmap.progress(REPO_ROOT, data, archive)["plans"], [])
+        self.assertIn("No active plans", roadmap.render(REPO_ROOT, data, archive))
+        data["plans"] = MINIMAL["plans"]
+        self.assertIn("focusLock.plan must equal primaryPlan", " ".join(check("A-1: resume")["errors"]))
+
     def test_after_the_freeze_every_commit_names_a_focus_item(self):
         log = (f"{self.HASH_A}\x00fix(engine): settle A-1 before submission\x1e\n"
                f"{self.HASH_B}\x00docs: tidy the README\x1e\n")
@@ -507,15 +524,15 @@ class ProgressTests(unittest.TestCase):
         self.assertIn("| `A-2` | planned | an item | `A-1` |", rendered)
         self.assertEqual(data["items"][1]["blockedBy"], ["A-0", "A-1"])
 
-    def test_the_shipped_roadmap_is_valid_and_tracks_several_plans(self):
+    def test_the_shipped_roadmap_is_valid_and_reports_all_current_plans(self):
         report = roadmap.validate(REPO_ROOT)
         self.assertTrue(report["ok"], "; ".join(report["errors"]))
         summary = roadmap.progress(REPO_ROOT)
-        self.assertGreaterEqual(len(summary["plans"]), 2,
-                                "the system exists to track several plans")
-        active = [p for p in summary["plans"] if p["status"] == "active"]
-        self.assertGreaterEqual(len(active), 1,
-                                "at least one plan should be in flight")
+        self.assertEqual(len(summary["plans"]), report["plans"])
+        if summary["plans"]:
+            self.assertTrue(any(p["status"] == "active" for p in summary["plans"]))
+        else:
+            self.assertEqual(report["items"], 0)
         for plan in summary["plans"]:
             if plan["items"]:
                 self.assertIsNotNone(plan["percent"])

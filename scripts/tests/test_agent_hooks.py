@@ -1746,7 +1746,9 @@ class FreezeSubjectLintTests(unittest.TestCase):
         roadmap = json.loads((ROOT / "config/roadmap.json").read_text(encoding="utf-8"))
         lock = roadmap["focusLock"]
         self.assertRegex(lock["freeze"]["commit"], r"^[0-9a-f]{40}$")
-        self.assertTrue(any(item.get("plan") == lock["plan"] for item in roadmap["items"]))
+        archive = json.loads((ROOT / "config/roadmap-archive.json").read_text(encoding="utf-8"))
+        self.assertTrue(any(item.get("plan") == lock["plan"] and item.get("id")
+                            for item in roadmap["items"] + archive["items"]))
 
 
 class WorktreeCommitLintTests(unittest.TestCase):

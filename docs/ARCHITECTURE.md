@@ -60,8 +60,7 @@ Release identities live in [`project.yml`](../project.yml) (`MARKETING_VERSION`,
 `CURRENT_PROJECT_VERSION`); public facts live in `config/public-product-facts.json`: the current
 public release is **Vocello 3.2.1** across macOS (build `35`, Mac app plus signed `vocello` CLI
 package) and the iOS App Store (build `36`, `v3.2.1-ios.3`, live across `174` territories including
-all 27 EU member states). On `main`, **Vocello 4.0.0** (build `37`, unpublished candidate under
-`release-4-0-2026-12` / `R400-09`) replaces MLX with `VocelloMetal4Core`.
+all 27 EU member states). On `main`, **Vocello 4.0.0** (build `37`, unpublished and on hold) replaces MLX with `VocelloMetal4Core`.
 
 > For repo conventions,
 > build commands, engine invariants, and release process, read [`AGENTS.md`](../AGENTS.md).

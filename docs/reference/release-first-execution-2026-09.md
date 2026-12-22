@@ -13,11 +13,10 @@ sourceOfTruth:
 
 ## Current focus
 
-[`config/roadmap.json`](../../config/roadmap.json) owns the active plan, freeze and item
-gates. Read `python3 scripts/roadmap.py status` and [Resume now](../development-progress.md#resume-now)
-before assigning work. The maintainer's December 10 decision selected `release-4-0-2026-12`,
-a maximum of three items in flight and the live 3.2.1 baseline `35ddd301` as the freeze.
-Every later commit names an `R400-*` item in its subject. `R400-09` remains in qualification.
+The maintainer cleared the [roadmap](../ROADMAP.md) and backlog on December 22.
+No work is assigned. The [checkpoint](../development-progress.md#resume-now) retains
+the previous findings. Qualification stopped before approval. The freeze at
+`35ddd301` remains in effect for commit checks.
 
 | Surface | Released | Candidate on `main` |
 | --- | --- | --- |
@@ -35,20 +34,10 @@ for final exact-tag evidence. No further TestFlight beta builds are planned or a
 
 ## Rules while the focus lock holds
 
-- **One plan holds live work.** Only the plan named by `focusLock.plan` may hold planned or in-flight items, at most
-  `focusLock.maxInFlight` in flight (the lock's dated decision records the cap). `roadmap.py validate`
-  fails otherwise.
-- **Blocker definition.** A new finding joins the active plan only if it risks App Review rejection, a crash
-  or hang, data loss, a broken purchase or restore, or a privacy or metadata mismatch on iOS. It joins
-  with a gate; due dates were removed on 2026-11-10.
-- **Intake for everything else.** Any other finding becomes one parked line in
-  `post-3-0-backlog-2026-10`, without investigation. A backlog item that needs no iPhone may be fixed
-  before the submission (2026-10-16); it closes in the change that fixes it and takes no in-flight
-  slot.
-- **No new plans, audits or research programmes** except by the maintainer's decision. The core
-  overhaul joined the 3.x plan that way on 2026-11-10.
-- **Moving the primary plan means rewriting `focusLock`** with a new dated maintainer decision.
-- **After the freeze, every commit names an item of the active plan in its subject.**
+- **No active plan or backlog.** Report blockers directly. Wait for the maintainer's
+  direction before assigning work or creating a plan. The previous backlog grants no
+  standing authorization.
+- **The commit freeze remains in force.** Each subject names an archived `R400-*` item.
   `focusLock.freeze.commit` records the freeze commit and the validator checks every later commit. A
   commit that slipped through is accepted only through `freeze.exceptions`, with its reason; history
   is never rewritten.

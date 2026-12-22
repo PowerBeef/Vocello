@@ -56,7 +56,7 @@ without model weights or cloud inference. The website uses React and Vite.
 - **Public stable** is `3.2.1` for Mac, CLI and the iOS App Store. The last recorded iOS rollout
   covers 174 territories including the EU-27. Keep public links and release claims on the
   stable version until the public facts change.
-- **Development on `main`** is qualifying unpublished `4.0.0` build `37` under `R400-09`.
+- **Development on `main`** is paused with unpublished `4.0.0` build `37` on hold.
   Prior device results apply only to their commits. MLX and Metal 4 audio parity remains open.
   Follow the [inference steps](docs/reference/metal4-mlx-audio-comparison.md#inference-engineering-under-r400-09).
   MLX stays test-only. Defer QC expansion.
@@ -225,18 +225,14 @@ Lane notes:
 
 ## Hard boundaries
 
-- **Release focus:** `focusLock` in `config/roadmap.json` owns the active plan
-  (`release-4-0-2026-12`), `maxInFlight` and freeze commit. Item gates own the release order.
-  No target dates or further TestFlight beta builds.
-  - **Classify findings:** release blockers (App Review risk, crash/hang, data loss, broken
-    purchase/restore, iOS privacy/metadata mismatch) join the plan with a gate; everything else gets
-    one parked line in `post-3-0-backlog-2026-10` without investigation.
+- **Roadmap cleared by the maintainer.** No active plan or backlog. Do not recreate
+  prior work or start implementation without the maintainer's direction. Report release
+  blockers directly. Keep 4.0 unpublished. No target dates or further TestFlight beta builds.
   - **Sample-altering changes** need a pre-registered machine screen and self-test noise floor
     (`RF-57`).
-  - **No-iPhone backlog items stay authorized** (closed in their fixing commit); Mac-only requests
-    join the plan. Ask before other out-of-plan work; open no new plans or audits.
-  - **Post-freeze commits** (`focusLock.freeze`) must name a release item in their subject.
-  Rules: `docs/reference/release-first-execution-2026-09.md`.
+  - **Post-freeze commits** still name an archived release item in their subject.
+    `focusLock` retains the freeze for commit checks. See
+    [release rules](docs/reference/release-first-execution-2026-09.md).
 - **Main is the only published branch:** commit on local `main`; push only `main`, fast-forward, on
   explicit request. No hand-made branches/worktrees, ref rewrites or force pushes. Release tags go
   through `python3 scripts/release_tag.py` (public `v<x.y.z>`) or

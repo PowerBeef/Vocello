@@ -9,20 +9,21 @@ sourceOfTruth:
 ---
 # Vocello development checkpoint
 
-Start here, then follow `config/roadmap.json`'s `primaryPlan` and the
-[release-first execution plan](reference/release-first-execution-2026-09.md).
-This is a narrative, not a second work ledger. Product source, contracts and scripts win.
+Start here and consult the [release rules](reference/release-first-execution-2026-09.md).
+Only `config/roadmap.json` assigns work. Dated entries below record historical results.
 Older checkpoints live in git history (`git log -p -- docs/development-progress.md`): commit
 `0a63f634` holds November 16 through November 25 (`RF-68`–`RF-73`), `3eeed981` holds October 26
 through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every checkpoint before them.
 
 ## Resume now
 
-For the Korean omissions and Mandarin slowdown, check the
-[root cause classifications](reference/metal4-speech-root-causes.md)
-before revisiting a hypothesis. The [December 22 research review](reference/metal4-speech-diagnosis.md)
-adds RC-61 through RC-63 from retained evidence. No operation qualified for a
-change. Update the relevant ID when evidence changes.
+The maintainer cleared all plans and backlog items on December 22. Implementation
+is paused pending direction. Keep 3.2.1 public and 4.0 on hold. The former roadmap
+is available in Git at `8737ec4b`. Clearing it did not resolve any open findings.
+
+The [root cause classifications](reference/metal4-speech-root-causes.md)
+and [research review](reference/metal4-speech-diagnosis.md) preserve the evidence
+on Korean omissions and Mandarin slowdown. No operation qualified for a change.
 
 ### December 22, 2026 · Korean and Mandarin sequence probabilities
 
@@ -1674,7 +1675,7 @@ replay notes are in `build/private/qc/ko-checkpoint-dec18-01/RESUME.md`.
 
 ### December 17, 2026 · Implementation checkpoint through `84775be3`
 
-**Nine of ten milestones are complete.** [R400-09](ROADMAP.md#open-items-in-detail)
+**Nine of ten milestones are complete.** `R400-09`
 remains in flight. The long-form continuity advisory now checks both
 edges of a pause. The supervised and preference studies ended with
 unchanged weights. The 30 diagnostic reference pairs span all ten

@@ -186,11 +186,11 @@ The build generates the Xcode project from `project.yml`. Run `scripts/dev.sh ch
 
 **We’re testing the words and the voice separately.** Our [Mac tests](docs/reference/voice-controls.md) cover Built-in Voice, Voice Design and Voice Cloning across all ten languages. In small Japanese and French trials, some changes improved transcription but also changed how closely the voice matched the comparison recording. We kept the original behavior and model weights.
 
-**Where we're focusing next.** In a [follow-up on difficult Mac requests](docs/reference/metal4-mlx-audio-comparison.md#december-20-desktop-follow-up), both recognizers matched the requested words on 17 of 24 Built-in Voice takes with 3.2.1 and 11 with Metal 4. Voice Design went from nine to eleven matches in 20 takes. These selected examples don’t measure typical performance.
+**Difficult readings.** In a [follow-up on difficult Mac requests](docs/reference/metal4-mlx-audio-comparison.md#december-20-desktop-follow-up), both recognizers matched the requested words on 17 of 24 Built-in Voice takes with 3.2.1 and 11 with Metal 4. Voice Design went from nine to eleven matches in 20 takes. These selected examples don’t measure typical performance.
 
 Two examples show why 4.0 remains on hold. In a [controlled replay](docs/reference/metal4-mlx-audio-comparison.md#exchanging-earlier-audio-groups), both engines fell behind when they started from the same slow Mandarin opening. A Korean reading stopped early. Applying the 3.2.1 sampling rule to the recorded Metal scores and random draws reproduced that stop. We still need a fix that preserves the words, pacing and voice.
 
-**Release order.** We’ll qualify the Mac app and command line together first. The iPhone release will have its own physical device checks, including memory pressure, sustained energy use, accessibility, localization, purchases, restore and export. Testing a lower-memory iPhone is experimental. Follow the [current checkpoint](docs/development-progress.md#resume-now) and [roadmap](docs/ROADMAP.md).
+**Release status.** 3.2.1 remains public. Development is paused and the [roadmap](docs/ROADMAP.md) is empty. The [checkpoint](docs/development-progress.md#resume-now) preserves the investigation results.
 
 ### Preview measurements
 

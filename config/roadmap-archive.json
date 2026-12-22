@@ -8458,6 +8458,14 @@
         "file:docs/reference/metal4-mlx-audio-comparison.md"
       ],
       "reason": "The historical MLX membership change is already implemented in 3.x. Timing a pre-3.2.1 change cannot qualify Metal or explain the recorded accuracy losses. No historical speedup is claimed. Preserve the released executable as the outcome control."
+    },
+    {
+      "id": "R400-09",
+      "plan": "release-4-0-2026-12",
+      "title": "4.0 qualification under the retired roadmap",
+      "status": "declined",
+      "updated": "2026-12-22",
+      "reason": "Maintainer cleared the roadmap before qualification. Release approval remains outstanding."
     }
   ]
 }

@@ -18,6 +18,25 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 22, 2026 · Mandarin reading 7 Talker comparison
+
+**[R400-09](ROADMAP.md)** At `49df5be4` we [traced the first residual
+back through the Talker](reference/metal4-mlx-audio-comparison.md#mandarin-reading-7-inside-the-talker).
+The prompt and feedback swaps preserved both frames. No individual
+attention or feed-forward substitution changed 193. On the accumulated
+3.2.1 state, rounding before and after the final normalization gain
+selected 229. On Metal's own state the same arithmetic kept 193.
+Keep `m7-talker-dec22-01` including the one dense approximation miss.
+Native replay reproduced that score row exactly. No speech trial.
+
+**Next** keep 3.2.1 public and 4.0 on hold. Close the reading 7
+investigation. The other two slow histories still chose 193 under
+both original score sets. No normalization patch, code ban, precision
+sweep, QC expansion or new iPhone baseline. Before changing samples,
+require a specific operation, affected query and predicted improvement
+under the [recovery limits](reference/metal4-mlx-audio-comparison.md#recovery-sequence).
+Mandarin slowdown and Korean omissions remain unresolved.
+
 ### December 22, 2026 · Mandarin reading 7 predictor arithmetic
 
 **[R400-09](ROADMAP.md)** At `54cb72b8` we [held the first 17 codes
@@ -28,14 +47,6 @@ On this Mac the first predictor pass uses two positions even with one
 request. Reconstructing that path matched all 16,384 tagged output
 scores. Keep `m7-arithmetic-dec22-01`, including the two failed
 arithmetic assumptions. No new speech or production change.
-
-**Next** keep 3.2.1 public and 4.0 on hold. Close the reading 7
-predictor comparison. Both original score sets still picked 193 on
-the other two slow histories. Before changing samples, require a
-specific operation, affected query and predicted improvement under
-the [recovery limits](reference/metal4-mlx-audio-comparison.md#recovery-sequence).
-No code ban, new speech trial, precision sweep, iPhone baseline or QC
-expansion. Mandarin slowdown and Korean omissions remain unresolved.
 
 ### December 22, 2026 · Mandarin pace after changing code 193
 

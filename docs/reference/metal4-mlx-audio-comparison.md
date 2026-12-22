@@ -64,9 +64,11 @@ separates the effect of random draws from changes in probability.
 [Changing the first residual in frame 1](#mandarin-pace-after-changing-code-193)
 advanced text progress in all three slow Mandarin readings. The reverse
 change delayed three faster readings and advanced one. On [reading 7](#why-reading-7-chose-193-or-229)
-the released Talker output alone moved Metal from 193 to 229. Rounding
-Metal's final scores instead gave 138. The timing effect on one text
-does not explain the engine regression.
+the released Talker output alone moved Metal from 193 to 229.
+[Tracing that output](#mandarin-reading-7-inside-the-talker) found
+an interaction between the accumulated state and final normalization.
+Changing the normalization alone kept 193 on Metal. The timing effect
+on one text does not explain the engine regression.
 Follow the [recovery sequence](#recovery-sequence). The [final external review](#external-review-decisions)
 explains which proposed checks the existing evidence already covers.
 
@@ -1400,6 +1402,77 @@ The two builds and native captures took about five minutes. Keep
 `m7-arithmetic-dec22-01` (76 files, inventory SHA-256 prefix
 `26cd1d5f96b2abdf`), including the failed single-row and single-round
 normalization calculations.
+
+### Mandarin reading 7 inside the Talker
+
+**December 22 · Close this lead.** At `49df5be4` we held the first
+17 Metal codes and [the draw of 0.096291](#why-reading-7-chose-193-or-229)
+fixed. On the last state from 3.2.1, two rounding steps together
+changed 193 to 229. On Metal's own state the same steps kept 193.
+Changing just the final normalization would therefore leave this
+decision unchanged on the failing path.
+
+**Inputs and layers.** Each engine reproduced its saved Talker output
+and scores at the end of the 29-position prompt and after one more step.
+Exchanging the prompt, the first group's audio feedback or both kept
+all 32 Metal codes. The same held when separating the embedding sum,
+padding and rounding. We independently reconstructed both sums and
+the pad addition. These checks used saved inputs. They do not inspect
+the live product handoff buffer.
+
+We tested the state after attention and after feed-forward in each
+of 28 layers. At each boundary we substituted the prompt rows, the
+new row or both, then let Metal finish. Its earlier cache entries
+stayed intact. The new row already contains prompt information.
+
+| State substituted at one boundary | Prompt only | New row only | Both |
+| --- | ---: | ---: | ---: |
+| One MLX operation on the matching Metal input rounded to BF16 | 0 | 0 | 0 |
+| Accumulated MLX state | 7 | 2 | 5 |
+
+Counts are changes away from 193 among 56 substitutions per column,
+all on one history. Rounding each Metal output, with or without first
+rounding that operation's inputs, also produced zero switches. With
+all 30 rows replaced, four cumulative changes selected 138. Only the
+state after attention in layer 26 (zero-based) gave 229. Substituting
+the state after that layer's feed-forward operation gave 193 again.
+
+**Final RMS normalization.** [Metal](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Shaders/TalkerKernels.metal#L1650-L1690)
+keeps the normalized values and multiplication by the learned gain
+in FP32. [Tagged MLX](https://github.com/ml-explore/mlx/blob/1f8e74e3f12f31365464a6867c6579f0e9b29d85/mlx/backend/metal/kernels/rms_norm.metal#L60-L78)
+rounds to BF16 before and after that multiplication. We varied these
+two steps on the two saved final residuals. The native Metal predictor
+scored every result. Each cell gives cumulative probability through
+193 and the code selected.
+
+| Last Talker state | Neither | After gain | Before gain | Both |
+| --- | --- | --- | --- | --- |
+| Metal | 0.099268 → 193 | 0.099520 → 193 | 0.099293 → 193 | 0.099763 → 193 |
+| Tagged MLX | 0.097511 → 193 | 0.097934 → 193 | 0.096482 → 193 | **0.096086 → 229** |
+
+Both steps reproduced all 2,048 values of the tagged output. On
+that state, code 193's own probability barely moved (0.518% to
+0.517%). Code 13's probability fell from 7.535% to 7.415%, shifting
+the interval past the draw. Its score alone transferred the choice
+both ways, including with either original set of 50 eligible codes
+or the 49 shared IDs. Only with the reduced set did code 138's score
+also switch the reverse direction.
+
+**Checks and limits.** The 16 input checks and 688 layer replays
+preserved all preceding codes. The four faster draws on this prefix
+kept 1861 or 1870. An independent dense calculation recovered 703 of
+704 native choices. The miss followed a cumulative substitution
+after layer 5's feed-forward operation, with both sets of rows
+replaced. The draw was 0.00000524 above the start of 193's interval.
+A second native pass reproduced every score and selected 193.
+Keep the miss and the original failed reading. The result explains
+one conditional choice. It establishes no systematic preference,
+speech recovery or audio parity.
+
+The optimized Mac builds and calculations took under eight minutes
+combined. No speech was generated. Keep `m7-talker-dec22-01`
+(106 files, inventory SHA-256 prefix `2cbb0ad6e89eda94`). Leave
+the engine, sampler and QC unchanged.
 
 ### Recovery sequence
 

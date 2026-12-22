@@ -41,6 +41,10 @@ sourceOfTruth:
 ---
 # What changed in Mac speech between MLX and Metal 4
 
+Start with the [root cause classifications](metal4-speech-root-causes.md)
+to see which explanations the Korean and Mandarin evidence rules out,
+which conclusions depend on a specific replay and what remains open.
+
 The [production feedback review](#stage-a-decision) closed at stage A.
 The [rare primary choices](#rare-primary-choices) also failed to
 distinguish the regressions. A separate [residual binding defect](#residual-bindings-and-q4-rounding)

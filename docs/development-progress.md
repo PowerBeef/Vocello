@@ -33,12 +33,24 @@ Keep `precision-dec22-01`. All 48 requests finished once and the
 scores replayed. Stop this experiment. No precision switch, larger
 trial, new QC rules or release. Keep 3.2.1 public and 4.0 on hold.
 
-**Next** use the next available iPhone window for a single-request
-baseline of latency, generation speed and memory. Preserve RF-57,
-the current eligibility floor and the
+**Next** keep the Mac investigation focused on the Korean omissions
+and Mandarin slowdown. Require a specific inference operation, the first
+affected query and a predicted benefit before another speech trial.
+Preserve RF-57 and the
 [recovery limits](reference/metal4-mlx-audio-comparison.md#recovery-sequence).
-Require a concrete operation and predicted benefit before another
-speech trial.
+
+**The iPhone baseline is complete.** Reuse the five validated iPhone
+17 Pro records for `v3.2.1-ios.3` (build 36, `21f0e483`, `-O`).
+The [engine run](../benchmarks/runs/engine-generation/ios-engine-20261209-065118-813d2a28.json)
+measured one Built-in request. The [memory run](../benchmarks/runs/memory-qualification/ios-memory-qualification-20261209-064756-c3414917.json)
+records time to first chunk and physical footprint. The
+[UI benchmark](../benchmarks/runs/ui-generation/ios-xcui-benchmark-20261209-060848-6c976fed.json)
+records submit-to-first-chunk latency separately. Keep the
+[language](../benchmarks/runs/language/ios-lang-bench-20261209-071730-b59d5704.json)
+and [UI performance](../benchmarks/runs/ui-perf/ios-xcui-perf-20261209-063333-5afd0857.json)
+warnings. Earlier Metal engine runs at `27e04f3f` and `07b1e85d`
+have different comparison keys. Do not claim a direct performance
+delta. Reserve device time for candidate qualification.
 
 ### December 22, 2026 · Metal receipt for the sequential checkpoint
 

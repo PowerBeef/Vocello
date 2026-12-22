@@ -18,6 +18,24 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 21, 2026 · Verify Metal residual bindings on Mac
+
+**Next under [R400-09](ROADMAP.md)** run one [native comparison](reference/metal4-mlx-audio-comparison.md#residual-bindings-and-q4-rounding)
+against a separate, immutable residual and distinct output and bias
+buffers. Allow 40 minutes for B. The overlap violates the shader
+contract from prefill onward. Both sides of the prompt-tail comparison
+share it. No evidence yet ties it to Korean omissions or slow Mandarin.
+Keep the binding repair separate from any arithmetic experiment.
+
+At `2b0f98c8` a CPU replay in `q4-bias-dec21-01` matched all 8,192
+saved MLX scores on four Korean predictor vectors by rounding each
+addition in the Q4 bias sum to BF16. Neither native MLX input changed
+its sampled choice. Keep precision and sampling unchanged. No native
+comparison or new speech yet. Keep QC frozen, 3.2.1 public and 4.0.0
+(37) on hold. No phone needed.
+
+## Earlier checkpoints
+
 ### December 21, 2026 · Rare sampling choices compared
 
 **Close [Priority 1](reference/metal4-mlx-audio-comparison.md#rare-primary-choices)
@@ -34,8 +52,6 @@ Keep 3.2.1 public and 4.0.0 (37) on hold. The two regressions remain
 open. Do not start a sampler trial. Reopen [R400-09 stage B](reference/metal4-mlx-audio-comparison.md#recovery-sequence)
 only for new evidence of a specific incorrect operation, its first
 affected query and a predicted speech improvement. No phone needed.
-
-## Earlier checkpoints
 
 ### December 21, 2026 · Mac production feedback review closed
 

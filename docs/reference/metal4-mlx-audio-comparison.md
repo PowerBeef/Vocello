@@ -12,6 +12,9 @@ sourceOfTruth:
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerBatchSession.swift
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerEngine.swift
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Shaders/TalkerKernels.metal
+  - Packages/VocelloMetal4Core/Tests/VocelloMetal4CoreTests/TalkerMetal4Tests.swift
+  - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiEncoder.swift
+  - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiDecoder.swift
   - Tests/VocelloCoreTests/Metal4SpeechTraceTests.swift
   - Tests/VocelloCoreTests/Metal4Qwen3ReferenceTests.swift
   - scripts/qwen3_history.py
@@ -34,8 +37,8 @@ sourceOfTruth:
 
 The [production feedback review](#stage-a-decision) closed at stage A.
 The [rare primary choices](#rare-primary-choices) also failed to
-distinguish the regressions. Keep the [speech recovery plan](#inference-engineering-under-r400-09)
-on hold pending a specific new finding.
+distinguish the regressions. A separate [residual binding defect](#residual-bindings-and-q4-rounding)
+now warrants one native check. Its effect on speech is unknown.
 
 **Keep the desktop release on hold.** When we [exchanged earlier audio groups](#exchanging-earlier-audio-groups),
 both engines fell behind on the slow Mandarin opening. At the Korean
@@ -206,9 +209,9 @@ The [roadmap](../ROADMAP.md) is the only work ledger.
 **Prior evidence.** The signed reference, prefix exchanges, random
 draws, last group and cutoff comparisons are complete. The [weight
 study](qwen3-tts-weights-and-limits.md) rules out changed feedback
-tables. A different score or code can be legitimate. We have no
-confirmed faulty operation. Do not restart the numbered historical
-experiments below.
+tables. A different score or code can be legitimate. No defect has
+yet been linked to the lost words or slow delivery. Do not restart
+the numbered historical experiments below.
 
 ### Stage A decision
 
@@ -275,14 +278,80 @@ in downstream join analysis. The Korean mappings are in
 the native traces in `dec18-zh-progress-02`, `dec20-ko-step-19-1-01`
 and `dec20-ko-step-3-1-01`.
 
+### Residual bindings and Q4 rounding
+
+**December 21, 2026 · Independent check of two external findings at
+`2b0f98c8`.** Stage A checked ordering between dispatches. It missed
+overlap within a dispatch. [Apple's Metal Shading Language specification](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=134)
+forbids passing overlapping device buffers as separate kernel arguments.
+The [Talker](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerEngine.swift#L2487)
+passes the same activation as output and residual. The [argument table](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerEngine.swift#L3240)
+binds them separately at 5 and 6 for Q4/Q8 and 3 and 4 for dense.
+With flag 8 the [shader](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Shaders/TalkerKernels.metal#L348)
+reads and writes the same element through both arguments. A barrier
+between dispatches cannot change that contract.
+
+The first exposed operation is the first layer's attention output
+projection during prefill, before query 0 chooses a code. The first
+numerical error, if any, is unknown. The [batch path](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerBatchSession.swift#L1820)
+shares the pattern. Two projections per layer across 28 Talker layers
+and 15 passes of five predictor layers give 206 logical projections
+per full single-stream step. This count measures exposure. The earlier
+Metal checkpoint `ff3f2aec` already has the overlap.
+
+**Next Mac check.** The [prompt-tail test](../../Packages/VocelloMetal4Core/Tests/VocelloMetal4CoreTests/TalkerMetal4Tests.swift#L1273)
+binds `[y, y, y]` for bias, output and residual in both variants.
+Compare production against the same calculation with separate output,
+immutable nonzero residual and distinct bias storage. Check inactive
+arguments too. Use the existing projection tests for single, batched
+and tiled rows including tails. Verify the expected sum independently.
+For a legal in-place implementation use one read/write argument where
+each element has a single owner, or use separate buffers. Keep
+[Mimi encoder](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiEncoder.swift#L837)
+and [decoder](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiDecoder.swift#L2544)
+overlaps separate. Decoding cannot recover absent code groups.
+
+**Q4 projection.** In [3.2.1's pinned MLX kernel](https://github.com/ml-explore/mlx/blob/1f8e74e3f12f31365464a6867c6579f0e9b29d85/mlx/backend/metal/kernels/quantized.h#L62-L69)
+the affine bias term uses a sum of four BF16 activations. The
+[Metal Q4 kernel](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Shaders/TalkerKernels.metal#L325)
+uses FP32. We unpacked the same two Q4 heads and held the four
+[Korean frame 1 vectors](#korean-code-predictor-arithmetic) fixed
+(books 6 and 3, two Talker inputs each). The CPU calculation varied
+only that sum, using double precision for the remaining accumulation
+and converting the final scores through FP32 to BF16.
+
+| Rounding within each four-value sum | Exact matches to 8,192 saved MLX scores |
+| --- | ---: |
+| None | 6,083 |
+| Once after all four | 5,874 |
+| Pairwise, then combine | 5,940 |
+| After each addition, left to right | 8,192 |
+
+The maximum absolute error fell from 0.125 to zero. All four highest
+scoring codes stayed the same. Under the saved draws the last method
+changed one choice versus final rounding alone using the 3.2.1 filter
+(1685 to 1699 on the rounded Metal input at book 6). Neither original
+MLX input changed choice. The Metal filter changed none. This explains
+the score mismatch for these rows only. It does not reproduce the
+whole predictor, the last Korean group or Mandarin pacing. Keep
+production precision unchanged during the binding check.
+
+Private `q4-bias-dec21-01` (inventory SHA-256 prefix `e3a719e43af18841`)
+uses verified `ko-predictor-dec21-01` captures and the installed hybrid
+weights. The first attempt stopped at the host lock. The second completed
+the CPU calculation and a separate check verified the counts against
+the prior control. No native dispatch test or new speech ran.
+
 ### Recovery sequence
 
 **A. Trace one production handoff in source.** [Closed](#stage-a-decision)
 within the 20-minute limit using the [three retained requests](#1-recover-the-released-execution-path).
-Do not repeat. B remains blocked until new evidence identifies a
-specific operation, its source location, the rule it breaks, the
-first affected query and a predicted speech effect. Missing GPU
-observations, rounding or a different random draw alone do not qualify.
+Do not repeat. The [binding defect](#residual-bindings-and-q4-rounding)
+opens B for one native comparison only. If results agree, retain
+the correctness fix as necessary and stop attributing speech loss to
+the overlap on those inputs. If they differ, locate the first affected
+query and predict a specific speech improvement before C. Rounding or
+a different random draw alone does not qualify.
 
 **B. Confirm only that discrepancy.** Allow up to 40 additional minutes
 of Mac investigation. Start with
@@ -2209,6 +2278,8 @@ Rounding reproduced the choice but matched only 1,426 and 1,345 of
 2,048 individual MLX scores respectively. A separate MLX quantized
 matrix product on the saved normalized vectors matched all 8,192
 Swift scores across the four rows of the first table.
+The [four-value sum check](#residual-bindings-and-q4-rounding)
+later reproduced every score independently on these same vectors.
 
 Earlier calculations also contributed. With the MLX Talker state,
 substituting successive MLX states into an independent calculation

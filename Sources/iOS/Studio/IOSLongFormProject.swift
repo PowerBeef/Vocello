@@ -1004,9 +1004,8 @@ final class IOSLongFormProjectRunner {
                 continue
             }
 
-            // Collect a parallel wave of consecutive unsaved segments on 16 GB+
-            // Macs backed by Metal 4 (`preferredParallelBatchSize > 1`). iOS,
-            // 8 GB Macs, and MLX always have `parallelWidth == 1`.
+            // Production always takes the sequential path. Wider test
+            // backends can still exercise recovery of parallel segments.
             var waveIndices: [Int] = []
             if parallelWidth > 1 {
                 var cursor = index

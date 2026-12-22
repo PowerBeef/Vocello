@@ -1324,7 +1324,7 @@ enum Metal4GenerationBridge {
     }
 
     /// Executes `items` (`count >= 2`) via `Metal4SpeechEngineActor.synthesizeBatch`
-    /// (`B = 2..4` on 16 GB+ Macs), streaming Segment 0's live chunks immediately
+    /// for multi-slot tests, streaming Segment 0's live chunks immediately
     /// via `emitEvent`, publishing each finished segment atomically through
     /// Metal 4 AudioSeal + Fast QC, and invoking `onSegmentPublished` in order.
     @concurrent static func runBatch(

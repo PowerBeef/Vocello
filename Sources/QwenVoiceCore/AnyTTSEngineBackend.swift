@@ -21,8 +21,7 @@ public final class AnyTTSEngineBackend {
     public let stateDidChange: AnyPublisher<Void, Never>
     /// Full ordered per-generation stream with preview PCM intact.
     public let supportsGenerationEventStreaming: Bool
-    /// Preferred parallel batch width for multi-segment synthesis (`4` on
-    /// 16 GB+ Macs under Metal 4; `1` on 8 GB Macs, iOS, and MLX).
+    /// The production backend advertises one slot on every device.
     public let preferredParallelBatchSize: Int
     /// Whether this engine supports fast GPU residency hibernation on
     /// backgrounding (`~5 ms` detach, `~22 ms` wake) instead of full unload.
@@ -355,9 +354,8 @@ public final class AnyTTSEngineBackend {
         return try await generateBlock(request)
     }
 
-    /// Synthesizes multiple requests in a single engine batch (`B = 2..4` on
-    /// 16 GB+ Macs under Metal 4; sequential fallback otherwise). Enforces
-    /// voice-cloning consent (PA-17) on every request before the engine runs.
+    /// Enforces voice-cloning consent (PA-17) on every request before
+    /// dispatching the ordered list to the backend.
     public func generateBatch(
         _ requests: [GenerationRequest],
         onSegmentCompleted: (@MainActor @Sendable (Int, GenerationResult) async throws -> Void)? = nil

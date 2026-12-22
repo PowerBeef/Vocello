@@ -1251,23 +1251,43 @@ for index, row in enumerate(rows):
         )
     }
 
-    func testParallelBatchSizePolicyMatchesDeviceTiers() {
-        XCTAssertEqual(
-            NativeInferenceBackend.resolvedParallelBatchSize(deviceClass: .highMemoryMac, backend: .metal4),
-            4
+    func testMetal4RunsOneRequestAtATimeOnEveryDeviceTier() {
+        for tier: NativeDeviceMemoryClass in [.highMemoryMac, .mid16GBMac, .floor8GBMac, .iPhonePro] {
+            XCTAssertEqual(NativeInferenceBackend.resolvedParallelBatchSize(deviceClass: tier), 1, "\(tier)")
+        }
+        XCTAssertEqual(NativeInferenceBackend.resolvedParallelBatchSize(), 1)
+    }
+
+    func testProductionWidthPreservesStreamingOnLaterRequestsAndExplicitOptOut() async throws {
+        let mock = BatchHibernatingMockEngine(
+            preferredParallelBatchSize: NativeInferenceBackend.resolvedParallelBatchSize(deviceClass: .highMemoryMac)
         )
-        XCTAssertEqual(
-            NativeInferenceBackend.resolvedParallelBatchSize(deviceClass: .mid16GBMac, backend: .metal4),
-            4
+        let backend = AnyTTSEngineBackend(
+            engine: mock, supportsSavedVoiceMutation: false, supportsModelManagementMutation: false,
+            supportedModes: [.custom], voiceCloningConsent: { VoiceCloningConsentPolicy(isConsentRecorded: true) }
         )
-        XCTAssertEqual(
-            NativeInferenceBackend.resolvedParallelBatchSize(deviceClass: .floor8GBMac, backend: .metal4),
-            1
+        let dial = MemoryHeadroomDial(megabytes: MemoryHeadroomDial.healthy)
+        let store = TTSEngineStore(
+            backend: backend, memoryBudgetPolicy: .iPhoneShippingDefault, memorySnapshotProvider: { dial.snapshot() }
         )
-        XCTAssertEqual(
-            NativeInferenceBackend.resolvedParallelBatchSize(deviceClass: .iPhonePro, backend: .metal4),
-            1
-        )
+        let flags = [true, true, false]
+        let requests = flags.enumerated().map { index, stream in
+            GenerationRequest(
+                mode: .custom, modelID: "custom", text: "Test", outputPath: "/tmp/section-\(index).wav",
+                shouldStream: stream, payload: .custom(speakerID: "serena", deliveryStyle: nil),
+                generationID: UUID(), seed: UInt64(index + 1), longFormSegment: true
+            )
+        }
+        var completed: [Int] = []
+        let results = try await store.generateBatch(requests) { index, _ in
+            XCTAssertEqual(mock.singleCalls.count, index + 1)
+            completed.append(index)
+        }
+        XCTAssertTrue(mock.batchCalls.isEmpty)
+        XCTAssertEqual(mock.singleCalls.map(\.shouldStream), flags)
+        XCTAssertEqual(mock.singleCalls.map(\.generationID), requests.map(\.generationID))
+        XCTAssertEqual(results.map(\.usedStreaming), flags)
+        XCTAssertEqual(completed, [0, 1, 2])
     }
 
     /// CPU-only allocator tracking test (TSan-safe; never initializes a live MTLDevice).

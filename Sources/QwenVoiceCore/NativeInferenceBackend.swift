@@ -28,18 +28,14 @@ public enum NativeInferenceBackend: String, Codable, Hashable, Sendable {
         return .metal4
     }
 
-    /// Maximum parallel batch size for multi-segment synthesis (`B = 4` on
-    /// 16 GB+ Macs backed by Metal 4; `B = 1` on 8 GB Macs and iOS).
+    /// Use the same single-request path on every tier so each long-form
+    /// section keeps its own streaming decoder schedule. Retain the public
+    /// policy signature for callers that specify the device class.
     public static func resolvedParallelBatchSize(
         deviceClass: NativeDeviceMemoryClass = NativeMemoryPolicyResolver.deviceClass(),
         backend: NativeInferenceBackend = .metal4
     ) -> Int {
-        _ = backend
-        switch deviceClass {
-        case .mid16GBMac, .highMemoryMac:
-            return 4
-        case .floor8GBMac, .iPhonePro:
-            return 1
-        }
+        _ = (deviceClass, backend)
+        return 1
     }
 }

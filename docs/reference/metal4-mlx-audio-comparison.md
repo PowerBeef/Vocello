@@ -516,7 +516,7 @@ the two failing passages.
 
 ### Bounded multi-seed comparison
 
-**December 21 · Priority 1.** One authorized exception to the stop
+**December 21 · Priority 1 complete.** See the [results](#multi-seed-results-before-sequential-dispatch). One authorized exception to the stop
 on generation. Test whether severe outcomes recur more often on Metal
 across new seeds for the [three discovery passages](#1-recover-the-released-execution-path).
 This comparison is exploratory. It cannot establish equivalence,
@@ -562,11 +562,75 @@ qualify a release or identify a faulty operation.
   or mixed. Neither outcome authorizes arithmetic changes, more draws
   or release. Keep RF-57 separate.
 
+### Multi-seed results before sequential dispatch
+
+**December 21 · Mixed evidence, no repeat.** The Mac finished all
+48 requests in 943 seconds at `66563127`. The primary outcome counted
+a refusal, a major slowdown or a severe omission once per request.
+The shipped CLI had 12 adverse outcomes and Metal had eight. Seven
+pairs had neither, three had both, nine had only MLX and five only
+Metal. The predeclared one-sided comparison for excess Metal risk gave
+5 of 14 discordant pairs (p = 0.9102). This small selected set cannot
+establish parity or superiority. Fewer refusals can coexist with worse
+wording.
+
+| Passage, eight seeds each | MLX refusals | Metal refusals | Additional adverse readings, MLX / Metal | Both delivered |
+| --- | ---: | ---: | ---: | ---: |
+| Mandarin | 0 | 0 | 0 / 2 | 8 |
+| Korean passage 4 | 6 | 2 | 0 / 0 | 1 |
+| Korean passage 1 | 5 | 4 | 1 / 0 | 1 |
+
+**Mandarin.** Median duration was 8.44 s for MLX and 8.72 s for Metal.
+On indices 5 and 7, Metal took 25.84 and 13.68 s versus 12.80 and
+6.88 s for MLX. Quiet time below −55 dBFS in 10 ms windows accounted
+for 9.99 and 5.26 s on Metal versus 3.68 and 1.32 s on MLX. Quiet time
+explains only part of the delay. Both recognizers were exact together
+on 7/8 MLX and 4/8 Metal readings. Over 216 target characters the
+Qwen/Whisper edit totals were 0/1 and 2/26 respectively. The longest
+Metal reading had 0/12 edits, a substantial recognizer disagreement.
+Median whole-take ReDimNet2+ cosine to the original released reading
+was 0.778 versus 0.763, falling to 0.483 for that Metal outlier.
+These scores cannot certify identity, delivery or naturalness.
+Mandarin already ran as a single request.
+
+**Korean.** The first sections matched on streaming. Shipping defaults
+differed on later sections. MLX streamed them sequentially while the
+earlier Metal host requested non-streaming output for the second slot.
+Preserve the registered project outcomes but avoid attributing the
+difference to engine arithmetic. MLX reported five refusals on the first
+section and six on the second. Metal reported three on each.
+A Metal project can have two failures. Every failed section had at
+least two seconds of continuous silence by Fast QC. Only two Korean
+pairs delivered on both sides. Among delivered first sections, one
+37.60 s MLX reading of passage 1 reached ten consecutive whole words
+forced deleted by both alignments. No delivered Metal reading met
+that threshold. Neither engine was exact on both recognizers for any
+delivered Korean first section. No transcript was imputed to refusals.
+
+Private `engine-seeds-dec21-01` retains 536 files (inventory SHA-256
+prefix `63ea9ba3559581f3`). The score writer's equality check failed
+because JSON reloaded section status tuples as lists. Converting only
+those pairs to lists reproduced the stored metrics from cache. An
+independent count verified 24 seeds, 48 outcomes, 31 paired recognizer
+results and the exact probability. No request or evaluator was rerun.
+
 ### Recovery sequence
 
-**Current action.** Run the [bounded multi-seed comparison](#bounded-multi-seed-comparison)
-once. This exception concerns unchanged engines only. The following
-stop rules continue to apply to changes in generation.
+**Sequential execution on every tier.** Following the multi-seed
+comparison, the maintainer prioritized the iOS streaming path.
+Use [one production slot](../../Sources/QwenVoiceCore/NativeInferenceBackend.swift)
+for Mac lines and long-form projects as well as iOS. Preserve explicit
+non-streaming requests. Keep multi-slot support confined to tests.
+This host change can alter the waveform, failure order and throughput
+of previously batched requests. Earlier batch receipts remain historical.
+Make no acoustic or performance claim for the new route without direct
+validation. Keep RF-57 protections for sample changes.
+
+Prioritize complete speech and voice quality against 3.2.1, then measure
+single-request first audio, sustained generation speed and peak physical
+footprint on iPhone. Check memory pressure and recovery before lowering
+the device floor. Mac results cannot qualify a phone. Do not repeat the
+multi-seed comparison or reopen arithmetic changes on these results alone.
 
 **A and B are closed.** Do not repeat the [handoff review](#stage-a-decision)
 or [native comparison](#native-projection-result). The latter supplied

@@ -1,8 +1,8 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-17
-summary: Long-form v4 planning, sequential and batched Metal 4 execution, per-segment QC, assembly, History acceptance, resume and replacement.
+reviewed: 2026-12-21
+summary: Long-form v4 planning, sequential Metal 4 execution, per-segment QC, assembly, History acceptance, resume and replacement.
 sourceOfTruth:
   - scripts/lib/ui_lane_data.py
   - Tests/VocelloMacUITests/VocelloMacSmokeUITests.swift
@@ -21,8 +21,8 @@ sourceOfTruth:
 # Long-form generation
 
 The long-form **v4 manifest** predates product version 4.0. The 4.0 candidate keeps the
-planner and History acceptance contract while allowing parallel generation on eligible Macs.
-Public 3.2.1 uses the earlier sequential runner. Historical validation below applies to the
+planner and History acceptance contract. Production now follows 3.2.1's
+one-section-at-a-time streaming policy on all hardware. Historical validation below applies to the
 recorded revision, device and execution path.
 
 ## Planning and execution on main
@@ -51,16 +51,14 @@ check and `vocello generate` use the same predicate:
    [sentence check](qc.md#locate-a-missing-sentence) and
    [paired Mac diagnostic](qc.md#does-a-missing-sentence-follow-the-recording).
 2. **Execution.** [`IOSLongFormProjectRunner`](../../Sources/iOS/Studio/IOSLongFormProject.swift)
-   is shared by both apps. iOS and floor-tier Macs execute one streaming take per segment.
-   On a mid- or high-memory Mac, `preferredParallelBatchSize` allows a group of two to four
-   consecutive unsaved segments. The runner stops collecting at a saved segment or the width
-   limit. A lone segment follows the single-take path. The first segment can stream live
-   narration when preview is enabled. Each segment has its own seed, generation ID, output
+   is shared by both apps. The [production policy](../../Sources/QwenVoiceCore/NativeInferenceBackend.swift)
+   selects a single slot for all memory tiers. Generate each unsaved segment in order
+   with streaming enabled, including after resume. Preview playback is optional.
+   Each segment has its own seed, generation ID, output
    and telemetry. [The bridge](../ARCHITECTURE.md#44-synthesis-pipeline) preserves unmarked
    silence metrics, applies the watermark and judges the staged file before publication.
-   The runner checks cancellation and segment QC before saving. Every failed slot keeps
-   its own reason. An outbox-only save stops publication but keeps the segment. A local
-   preview refusal does not discard other valid takes. Fatal runtime errors stop the group.
+   The runner checks cancellation and segment QC before saving. A failure stops
+   further generation. An outbox-only save stops publication but keeps the segment.
    Resume verifies each saved WAV against its publication SHA-256 before reusing it. The
    join checks all original digests before and after reading the sources. Changed files and
    older takes with no original digest cannot supply the joined output. The file stays on
@@ -112,8 +110,8 @@ check and `vocello generate` use the same predicate:
    continuation, not restart-after-relaunch support.
 
 The separate [`MacLineBatchRunner`](../../Sources/Services/MacLineBatchRunner.swift)
-uses the same width preference for consecutive lines and keeps independent line outcomes.
-It uses the single-take executor for a lone line. The CLI `batch` command loops through
+uses the single-take executor for each selected line and keeps independent
+line outcomes. The CLI `batch` command loops through
 requests and has its own per-item accounting. Mac sheet lines share one seed (the pinned one, if any) and one
 language resolved over all lines under Auto; a repeated line derives its own seed from the batch
 seed, a retry keeps each remaining line's seed, and a failed line's retry derives a fresh one.

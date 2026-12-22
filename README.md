@@ -178,7 +178,7 @@ The build generates the Xcode project from `project.yml`. Run `scripts/dev.sh ch
 
 **Vocello 3.2.1 is the current release** for Mac, command line and iPhone. The next version, **4.0.0 (build 37)**, is undergoing testing on `main`. It has no release date. The [hardware requirements](#install-and-requirements) are unchanged.
 
-**The Metal 4 engine is in place.** In 4.0 the Mac app, command line and iPhone app share a Swift 6 engine that runs Qwen3-TTS directly on Metal 4. You can keep your verified models from 3.1 and 3.2.x, History, saved voices and settings. Macs with enough memory can process up to four lines or long-form segments together.
+**The Metal 4 engine is in place.** In 4.0 the Mac app, command line and iPhone app share a Swift 6 engine that runs Qwen3-TTS directly on Metal 4. You can keep your verified models from 3.1 and 3.2.x, History, saved voices and settings. Long-form projects stream one section at a time on every device. Our engineering priority is matching 3.2.1 speech quality and accuracy while improving generation speed and reducing peak memory on iPhone.
 
 **Recent Mac improvements.** Vocello builds its text tokenizer faster on first use and frees idle watermarking weights before Voice Cloning. In a [local comparison of two Metal 4 builds](docs/reference/qwen3-tts-guide.md#mac-clone-memory-between-takes) on a Mac mini M6, median peak process footprint fell from 364 to 320 MiB across five runs per build. With the model warm, cloning took about 17 ms longer per take. All 55 takes matched the earlier build sample for sample, covering three distinct outputs.
 

@@ -1,7 +1,7 @@
 ---
 status: active
 owner: macos
-reviewed: 2026-12-16
+reviewed: 2026-12-21
 summary: Consolidated macOS app map — screens, elements, and options, and how XCUITest addresses each through the stable accessibility surface — plus macOS permissions (TCC), code signing and the dev loop, the UI test runner's grants, and permissions_doctor.sh diagnosis (§7).
 sourceOfTruth:
   - Sources/Views
@@ -290,10 +290,10 @@ The sheet (`MacBatchGenerationSheet`) projects two runners owned by `MacAppModel
 use `MacStudioLongFormPlatformHooks` for long-form projects. Both run under the mode's
 `StudioGenerationCoordinator`, which locks the canvas and shows the live card.
 
-On the 4.0 candidate, the engine width preference allows groups of up to four lines or
-consecutive unsaved segments on mid- and high-memory Macs. The first item can stream a
-preview. Every item retains its own Fast QC, telemetry and completion status. Floor-tier
-Macs and single remaining items use the sequential path. Retry Failed and Retry Remaining
+The 4.0 candidate generates one line or section at a time on every Mac.
+Each new section requests streaming, including later sections. Live playback
+depends on preview settings. Every item retains its own Fast QC, telemetry
+and completion status. Retry Failed and Retry Remaining
 keep the entire script and reuse the original row positions. Failed takes advance their
 own seeds. Pending takes keep their seeds, and retries leave saved audio alone. See
 [long-form execution](long-form-generation.md#planning-and-execution-on-main).

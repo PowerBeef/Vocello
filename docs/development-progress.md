@@ -18,6 +18,34 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 21, 2026 · Sequential streaming and iOS priority
+
+**[R400-09](ROADMAP.md)** Production now runs one request at a time
+on all tiers. The first and subsequent long-form sections request
+streaming. iOS already used this route. Keep multi-slot support for
+tests. Preserve explicit non-streaming requests.
+
+`scripts/dev.sh check` passed, including Mac tests
+(`mac-test-20261221-224408-42NDXtfr`, 2,137 tests, eight skips),
+the CLI version check, the iOS app and logic-test builds and the
+executable scan. These checks verify routing and compilation only.
+No new audio or device measurements were taken.
+
+The [24 pairs](reference/metal4-mlx-audio-comparison.md#multi-seed-results-before-sequential-dispatch)
+at `66563127` predate this change. All 48 outcomes were verified from
+saved data. Keep `engine-seeds-dec21-01`, including the original JSON
+comparison error. No repeat. The Mandarin slowdown recurred twice on
+Metal. Korean project refusals made comparable deliveries scarce.
+
+**Next** verify the sequential route against the released streaming
+baseline before performance claims. Prioritize iPhone single-request
+latency, speed, memory and stability. Preserve RF-57, the current
+eligibility floor and the [recovery limits](reference/metal4-mlx-audio-comparison.md#recovery-sequence).
+Keep 3.2.1 public and 4.0 on hold. The Metal fallback receipt still
+needs the pinned toolchain before a push.
+
+## Earlier checkpoints
+
 ### December 21, 2026 · Multi-seed comparison registered
 
 **[R400-09](ROADMAP.md)** Run the [fixed 24 pairs](reference/metal4-mlx-audio-comparison.md#bounded-multi-seed-comparison)
@@ -25,8 +53,6 @@ on the Mac at this plan commit. Keep `engine-seeds-dec21-01` local.
 Check the attempt ledger before resuming. Never rerun an attempted
 request. Compare the existing engines only. Keep 4.0 on hold, 3.2.1
 public and QC frozen. No phone needed.
-
-## Earlier checkpoints
 
 ### December 21, 2026 · Mandarin predictor rounding isolated
 

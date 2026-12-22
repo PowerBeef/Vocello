@@ -2,7 +2,7 @@
 status: active
 owner: backend-and-platform
 summary: Native engineering rules for the Metal 4 runtime, macOS, iOS, Swift isolation and the separate synthetic and product test lanes.
-reviewed: 2026-12-18
+reviewed: 2026-12-21
 sourceOfTruth:
   - project.yml
   - Packages/VocelloMetal4Core/Package.swift
@@ -156,15 +156,14 @@ physical-device or macOS XCUITest lane at a coherent checkpoint.
   `MacStudioSingleTakeGenerationHooks` (timeline, playback handoff, History, telemetry merge) and
   `MacStudioGenerationActions` starts each take from the view's immutable plan and cancels through the
   engine barrier (both on `MacStudioSingleTakeRunner`); no view starts or holds a generation task.
-- **Line batches have two execution paths.** `MacLineBatchRunner` reads
-  `TTSEngineStore.preferredParallelBatchSize`. The 8 GB Mac tier uses one slot.
-  The 16 GB and higher tiers allow up to four. A single selected line runs through
-  `IOSSingleTakeGenerationExecutor`. Two to four consecutive selected lines use
-  `TTSEngineStore.generateBatch`. Only the lead can preview. Each line keeps its
+- **Line batches run sequentially.** `NativeInferenceBackend.resolvedParallelBatchSize`
+  returns one on all tiers. `MacLineBatchRunner` sends each selected line through
+  `IOSSingleTakeGenerationExecutor`. Wider test backends exercise the retained
+  parallel API. Keep production streaming independent of line position. Each line keeps its
   own output path, generation ID, Fast QC, History and telemetry. The runner checks
   cancellation and the active attempt before accepting each result. Saved lines
   survive a sibling failure. Retry preserves their positions and selects unfinished
-  work. Cover both paths when changing acceptance or recovery.
+  work. Cover cancellation and partial recovery when changing acceptance.
 - **Batch ownership.** `MacAppModel` owns the line runner and the long-form
   `IOSLongFormCoordinator` with `MacStudioLongFormPlatformHooks`.
   `MacBatchGenerationSheet` displays their state.
@@ -188,8 +187,8 @@ physical-device or macOS XCUITest lane at a coherent checkpoint.
   attempt token; stale callbacks, overlapping starts and duplicate cancellations are rejected; a
   cancelled take never lands in History.
 - **One short-form executor** (`IOSSingleTakeGenerationExecutor`) owns timeline, engine, cleanup,
-  playback, persistence and export. `IOSLongFormProjectRunner` executes sequentially on iOS
-  and floor-tier Macs. On larger Macs, it can group up to four consecutive unsaved segments.
+  playback, persistence and export. `IOSLongFormProjectRunner` requests a streaming take
+  for each pending segment in order on iOS and all Macs.
   Its platform side effects (waveform seed, diagnostics mirror,
   export, haptics, presentation copy) go through `IOSLongFormPlatformHooks`
   (`IOSStudioLongFormPlatformHooks` on iOS; macOS compiles the file by path with its own adapter);

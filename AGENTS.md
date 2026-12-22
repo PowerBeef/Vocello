@@ -88,8 +88,8 @@ version. `config/roadmap.json` and `config/roadmap-archive.json` own work (`road
   `Metal4Qwen3Synthesizer`. The bridge limits ordered PCM, stages a WAV, applies AudioSeal
   (`0x56C0`) and `LIST`/`INFO` provenance, runs Fast QC and checks cancellation before atomic
   publication. App persistence uses the outbox and GRDB. The CLI uses `DesktopEngineHost`
-  and `TTSEngineStore`. `bench` drives `MLXTTSEngine` directly. Mac line and long-form runners
-  can batch two to four items on mid- and high-memory Macs. iOS stays sequential.
+  and `TTSEngineStore`. `bench` drives `MLXTTSEngine` directly. Use one slot everywhere.
+  Stream each section. Respect explicit opt-outs. Prioritize iOS accuracy, speed and memory.
   See [tokenizer reuse and Mac Clone watermark lifetime](docs/ARCHITECTURE.md#44-synthesis-pipeline).
 - **Owned packages:** `Packages/VocelloMetal4Core` is the pure Swift 6 + Metal 4 Qwen3-TTS engine
   (28-layer hybrid Q8/Q4 Talker, 5-layer 15-pass Code Predictor, 12 Hz Mimi encoder/decoder,

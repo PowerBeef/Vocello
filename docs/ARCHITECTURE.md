@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-17
+reviewed: 2026-12-21
 summary: System architecture — pure Swift 6 + Metal 4 engine core, the in-process request lifecycle on macOS and iOS, model management, telemetry layers, and the engine invariants each surface must preserve.
 sourceOfTruth:
   - project.yml
@@ -329,7 +329,7 @@ companion `TTSEngineEventStreaming` protocol (`func events(for generationID: UUI
 
 `MLXTTSEngine` (`MLXTTSEngine.swift`, compatibility class name retained across apps, CLI, and tests)
 is the single concrete implementation. In Vocello 4.0 (`R400-05`–`R400-07`), it routes all model
-loading, prewarm, clone conditioning, single-take and batched synthesis (`B = 2..4` on mid- and high-memory Macs),
+loading, prewarm, clone conditioning, sequential synthesis on all devices,
 AudioSeal watermarking, hibernation, and unload through `Metal4GenerationBridge` and
 `Metal4SpeechEngineActor` over `VocelloMetal4Core`. It publishes `loadState`,
 `clonePreparationState`, `latestEvent`, and snapshot state. Around it sit several
@@ -488,7 +488,7 @@ alone cannot establish correctness of the 4.0 Metal bridge.
 
 [`NativeMemoryPolicyResolver`](../Sources/QwenVoiceCore/NativeMemoryPolicyResolver.swift)
 selects the device class. Tier names are labels. The Mac thresholds below are physical RAM,
-and batch eligibility is a separate decision.
+and production synthesis uses one slot regardless of RAM.
 
 | Tier | Selection | Actor clone slots | Nominal idle delay |
 | --- | --- | ---: | ---: |
@@ -676,17 +676,17 @@ the shared `IOSLongFormProjectRunner` (`Sources/iOS/Studio/IOSLongFormProject.sw
 by both apps; macOS through `MacStudioLongFormPlatformHooks`; the player and the shared timeline,
 History and output location through `IOSLongFormAudioPlayback` and `IOSLongFormProjectServices`, so
 `VocelloCoreTests` runs it over a fake engine) reads `preferredParallelBatchSize`.
-On iOS and floor-tier Macs the runner generates each segment sequentially. Mid- and high-memory
-Macs can group up to four consecutive unsaved segments, with live preview for the lead segment.
-A saved segment breaks the group and must pass its reuse check. Each new segment retains a
+[`NativeInferenceBackend`](../Sources/QwenVoiceCore/NativeInferenceBackend.swift)
+sets width one on every tier. Both apps stream each unsaved segment in order.
+Saved segments must pass reuse checks. Each new segment retains a
 generation ID, seed, cancellation checks, Fast QC result and persistence outcome.
 `BoundedLongFormAssembler` joins the persisted PCM16
 segments in fixed blocks into one atomic WAV with a privacy-safe frame map; `LongFormManifestV4`
 records plan + execution + assembly + replacement evidence fail-closed, with schema-v3 documents
 readable only as a limited legacy summary. Resume reuses saved takes, single-segment regeneration
 appends revision-≥2 replacement lineage, and migration v5 History project columns group the joined
-output as one accepted row. The separate macOS `MacLineBatchRunner` also uses eligible
-parallel groups, but keeps line-level results. CLI `batch` iterates requests independently.
+output as one accepted row. The macOS `MacLineBatchRunner` processes one line at a
+time and keeps line-level results. CLI `batch` iterates requests independently.
 See [long-form generation](reference/long-form-generation.md).
 
 ---
@@ -756,10 +756,9 @@ generation task.
 
 The batch sheet (`MacBatchGenerationSheet`) displays the runners owned by `MacAppModel`.
 Both use the mode's `StudioGenerationCoordinator` attempt so the canvas locks and shows
-the live card. `MacLineBatchRunner` sends a lone line through the single-take executor.
-Consecutive selected lines on eligible Macs use `TTSEngineStore.generateBatch` in
-groups of two to four. Only the first can preview. Each slot checks cancellation and
-publication independently, and retries retain saved lines. Long-form uses the shared
+the live card. `MacLineBatchRunner` routes each selected line
+through the single-take executor. Each line preserves its own preview, cancellation and
+publication decisions. Retries retain saved lines. Long-form uses the shared
 `IOSLongFormCoordinator` and `IOSLongFormProjectRunner` with `MacStudioLongFormPlatformHooks`.
 See [batch execution](reference/native-engineering.md) and [long-form planning](#411-spoken-text-and-long-form-planning-status).
 
@@ -910,7 +909,7 @@ machine-readable (a path, or JSON with `--json`); progress goes to stderr. Full 
   for the root shell and the gate model.
 - `Sources/Services/` — app-level services: `MacEngineBootstrap` (in-process
   engine + `MacMemoryBudgetPolicy`),
-  `MacLineBatchRunner` (single-line and parallel generation, per-line recovery),
+  `MacLineBatchRunner` (sequential generation, per-line recovery),
   `MacStudioLongFormPlatformHooks` (desktop adapter of the shared long-form
   runner), `GenerationTelemetryMerger` (app + engine rows),
   `MacGenerationWarmupCoordinator`, `AudioService`.

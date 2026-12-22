@@ -306,18 +306,14 @@ public extension ActiveGenerationCancellable {
     }
 }
 
-/// Optional capability implemented by engines that support native parallel
-/// multi-segment synthesis (`B = 2..4` continuous batching on 16 GB+ Macs
-/// under Metal 4; `R400-05`).
+/// Optional capability for submitting multiple requests in order.
 @MainActor
 public protocol TTSEngineBatchGenerating: AnyObject {
-    /// Preferred parallel batch width for this host (`4` on 16 GB+ Macs under
-    /// Metal 4; `1` on 8 GB Macs, iOS, and MLX).
+    /// Production uses one slot. Test backends can exercise wider batches.
     var preferredParallelBatchSize: Int { get }
 
-    /// Synthesizes `requests` in parallel up to `preferredParallelBatchSize`,
-    /// preserving per-segment bit-identity with `B = 1` and delivering
-    /// published results in strict original order `0..<requests.count`.
+    /// Delivers published results in request order. At width one each
+    /// request retains its own streaming preference.
     func generateBatch(
         _ requests: [GenerationRequest],
         onSegmentCompleted: (@MainActor @Sendable (Int, GenerationResult) async throws -> Void)?

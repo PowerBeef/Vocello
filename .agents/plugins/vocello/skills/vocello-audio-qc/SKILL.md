@@ -1,15 +1,57 @@
 ---
 name: vocello-audio-qc
-description: Inspect Vocello QC v2 diagnostic coverage, strict gate results and RF-57 paired screens. Use for audio regression investigation and report-only RF-72 evidence.
+description: Diagnose Vocello speech, timing, pronunciation, voice identity and waveform regressions. Interpret QC coverage, RF-57 comparisons and RF-72 advisory results.
 ---
 
 # Audio QC
 
-Read `docs/reference/qc.md`. For a retained run start with
+Start with the smallest saved replay in `docs/reference/qc.md`. For Metal versus MLX
+use the active step in `docs/reference/metal4-mlx-audio-comparison.md` and the
+inference section of vocello-debug. For a retained QC run start with
 `scripts/dev.sh qc report --run RUN --summary` and `scripts/dev.sh qc gate --lane LANE --run RUN --json`.
 Report execution, coverage, scoring identity and detected defects separately. Preserve exit 4
 (NOT_ASSESSED), 3 (warn), 2 (error), 1 (fail) and 0 (assessed pass). Fast QC gates takes.
 Keep raw per-take reports, audio, prompts and transcripts local and out of chat.
+
+## When to stop
+
+A successful report means the evidence was readable. A gate pass covers only its
+required dimensions. For incomplete coverage inspect `scripts/dev.sh qc report --run RUN --inputs`.
+Distinguish execution errors, stale identity, missing inputs and missing qualification.
+Recover only the missing evidence where possible. Preserve warnings even on exit 4.
+For `no-qualified-decision-boundary`, stop. Repeating the same run cannot calibrate a
+detector. Never force acceptance with `--legacy-exit`, a new seed or a reduced population.
+
+The table gives the maximum number of dimensions with a warning or failure boundary
+for a single language under `config/qc/thresholds-v2.json` and
+`benchmarks/qc/eval-v2.json`. Check scoring and model identities first.
+These counts describe possible coverage. They say nothing about detection accuracy.
+
+| Lane | Best coverage | Languages with all boundaries |
+| --- | --- | --- |
+| language-bench | 6/7 | none |
+| ios-language-bench | 6/7 | none |
+| qc-takes | 6/7 | none |
+| clone-lane | 3/5 | none |
+| voice-reliability | 3/3 | english, spanish |
+
+Japanese and Russian lack these calibrated boundaries. Clone identity drift and pitch
+are report-only. No calibrated failure boundary exists in this evaluation. Fast QC
+and RF-57 remain separate. Never wait for an impossible diagnostic pass.
+
+## Pick one question
+
+Use `docs/reference/voice-controls.md` for the matching saved comparison.
+
+| Symptom | Compare | Limit |
+| --- | --- | --- |
+| Missing words or slowdown | Check both ASR readings, local timing and emitted group count. Separate Korean sections from the joined file. | Faster speech can omit words. Continuing past the old stop cannot establish completion. |
+| Pronunciation, tone, stress or accent | Compare aligned phone alternatives and marked natural controls. Check agreeing pitch tracks, voiced support and local contours. | Recognizer agreement or register shifts cannot certify accent or lexical tone. |
+| Identity or delivery | Hold script and seed fixed. Check Built-in rivals, one reversible Design attribute, or Clone similarity and drift separately from wording. | A forced closest match can be a wrong voice. Separate both Clone routes. |
+| Click, dropout or harsh consonant | Compare before and after limiting and marking with matched intact consonants. | Injection sensitivity and a detector alert alone cannot establish an audible defect. |
+
+Stop when the question is answered or the evidence cannot decide it. Preserve refusals
+and failed controls. Do not expand the study to obtain a green result.
 
 For sample changes inspect `"$(python3 scripts/select_python.py)" scripts/quality_screen.py --help`
 and the registered RF-57 plan. Require fixed seeds, a per-take repeat and an independent noise
@@ -32,10 +74,10 @@ Neither command qualifies audio, hardware or a judge. Do not rerun a model or de
 lane just to validate this tooling.
 
 For a retained Mac comparison start with the clean-checkpoint and ownership checks.
-Run `score-bridge --session NAME --cache-only --japanese-details` under the QC
-router to verify cached ASR, readings and frame activity. Use `phonemes --session NAME`
+Run `scripts/dev.sh qc multimodal score-bridge --session NAME --cache-only --japanese-details`
+to verify cached ASR, readings and frame activity. Use `scripts/dev.sh qc multimodal phonemes --session NAME`
 for the acoustic cache and `--sentences-from FOLLOWUP` to locate errors using the
-verified sentence split. Only `phonemes --fill-missing` starts extra phone models.
+verified sentence split. Leave `--fill-missing` off for cache-only work.
 Keep discovery draws, fresh draws and controls separate. Do not use the optional
 `reserve-text` pool for development. Verify frozen sessions before any study.
 

@@ -1,11 +1,35 @@
 ---
 name: vocello-debug
-description: Triage a Vocello failure from retained evidence and use focused native, runtime or tooling diagnostics without losing the original failure.
+description: Isolate Metal 4 inference and speech regressions or triage a Vocello native, runtime or tooling failure using retained evidence.
 ---
 
 # Evidence-first debugging
 
-Apply this procedure to the run directory or failure description the user asked for.
+## Inference regressions
+
+Use `docs/reference/metal4-mlx-audio-comparison.md` and `docs/development-progress.md`.
+Resume the current decision. Do not restart completed experiments or add QC detectors.
+Use vocello-audio-qc to interpret audio.
+
+1. Identify the earliest wrong output. Missing generated groups point upstream
+   of Mimi. For a waveform change hold codes, decoder history and chunks fixed,
+   then compare raw PCM, limiting, marking and assembly separately.
+2. Reproduce each engine's own control. Equal seeds can yield different draws.
+   Hold the prompt, previous groups, current primary and earlier books fixed as
+   applicable. Compare scores, then filters and the same draw. Keep an intact
+   control. A changed code alone proves no harm.
+3. Inspect argument addresses, byte ranges and flags. Check overlapping device
+   arguments within a dispatch separately from barriers between dispatches.
+   Compare against independent disjoint storage. Transformer residual projections
+   and feedback from the 15 residual audio codes are distinct operations. A separate
+   embedding sum with host text addition cannot prove the live GPU handoff.
+4. Change one operation. Name the first affected query and predicted benefit
+   before a speech trial. Stop at the roadmap budget, a failed control or no
+   reproducible effect. Correct invalid bindings independently of speech claims.
+   Follow RF-57 before sample changes. A forced replay or numerical match alone
+   cannot establish free-running speech recovery.
+
+## Native failure triage
 
 Read `docs/reference/testing-runbook.md` and the relevant `docs/reference/native-engineering.md` or
 `docs/reference/tooling-and-evidence.md` sections. Begin with

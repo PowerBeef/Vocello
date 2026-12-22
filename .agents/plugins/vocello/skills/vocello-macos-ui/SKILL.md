@@ -16,6 +16,8 @@ source-bound UI/performance evidence. Use the host lock, load/memory checks and 
 tracking is unavailable explicitly declare `QVOICE_LEAD_ONLY=1` after joining all workers. Run
 `scripts/ui_test.sh macos <lane> <options>` from the repository root in an announced window,
 backgrounded with a short command yield in Codex or `WaitMsBeforeAsync: 500` in Antigravity.
+Run the UI benchmark first when combining lanes in one sitting. For private benchmark
+and perf probes use `--no-publish` and add `--retain-result` for multi-run work.
 Poll the same command to completion. Never use shell `&`.
 
 Every UI check is a repository XCUITest lane (maintainer decision 2026-11-17); never use `cua-driver`

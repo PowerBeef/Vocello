@@ -2158,6 +2158,62 @@ class ProjectSkillTests(unittest.TestCase):
         for name in self.SKILLS:
             self.assertTrue((skills / name / "SKILL.md").samefile(PLUGIN / "skills" / name / "SKILL.md"))
 
+    def test_skill_references_and_qc_examples(self):
+        # Parse examples without executing anything supplied by the skill.
+        import shlex
+        from unittest.mock import patch
+
+        with patch.object(sys, "path", sys.path.copy()):
+            parser = importlib_module(ROOT / "scripts/qc.py").build_parser()
+        for path in sorted((ROOT / ".agents/skills").glob("*/SKILL.md")):
+            body = path.read_text()
+            for ref in re.findall(r"(?<![\w/])(?:docs|scripts|config|benchmarks|\.agents)/[\w./-]+\.(?:py|sh|md|json)\b", body):
+                self.assertTrue((ROOT / ref).is_file(), f"{path.parent.name}: {ref}")
+            examples = re.findall(r"`scripts/dev\.sh qc ([^`]+)`", body)
+            for example in examples:
+                with self.subTest(skill=path.parent.name, example=example):
+                    args = parser.parse_args(shlex.split(example))
+                    if args.command == "gate":
+                        self.assertTrue(args.run and args.lane and not args.legacy_exit)
+                    if getattr(args, "action", None) == "score-bridge":
+                        self.assertTrue(args.cache_only)
+            if path.parent.name == "vocello-audio-qc":
+                self.assertIn("report --run RUN --inputs", examples)
+                self.assertIn("gate --lane LANE --run RUN --json", examples)
+
+    def test_audio_skill_coverage_tracks_active_calibration(self):
+        from qc import detectors, fit, store
+
+        layout = store.Layout(ROOT)
+        config = detectors.load_config(layout)
+        thresholds = fit.latest_thresholds(layout)
+        assert thresholds is not None
+        body = (PLUGIN / "skills/vocello-audio-qc/SKILL.md").read_text()
+        self.assertIn(thresholds.name, body)
+        self.assertEqual(store.read_json(thresholds)["scoringSHA256"], detectors.scoring_identity(layout)["sha256"])
+        levels = fit.levels_for(layout, thresholds)
+        self.assertTrue(levels)
+        self.assertFalse(any("fail" in table.values() for table in levels.values()))
+        languages = set().union(*(table.keys() for table in levels.values()))
+        self.assertTrue(languages.isdisjoint({"japanese", "russian"}))
+        for detector in ("identity.drift", "prosody.pitch"):
+            self.assertFalse(set(levels[detector].values()) - {"report-only"})
+        for lane in set(config["lanes"]) - {"controls"}:
+            required = detectors.gated_detectors(config, lane)
+            counts = {lang: sum(levels[key].get(lang) in {"warn", "fail"} for key in required)
+                      for lang in languages}
+            full = sorted(lang for lang, count in counts.items() if count == len(required))
+            self.assertIn(f"| {lane} | {max(counts.values())}/{len(required)} | {', '.join(full) or 'none'} |", body)
+
+    def test_advisory_status_agrees_across_workflows(self):
+        rubric = json.loads((ROOT / "config/qc/multimodal-rubric-v2.json").read_text())
+        self.assertTrue(rubric["neverGates"])
+        self.assertEqual(rubric["status"], "report-only-advisory")
+        for name in ("vocello-workflows", "vocello-audio-qc"):
+            body = (ROOT / ".agents/skills" / name / "SKILL.md").read_text()
+            self.assertIn("uncalibrated", body)
+            self.assertNotIn("the calibrated judge", body)
+
     def test_skills_use_antigravity_plugin_discovery_and_supported_metadata(self):
         skills = sorted((PLUGIN / "skills").glob("*/SKILL.md"))
         self.assertEqual({p.parent.name for p in skills}, self.SKILLS)

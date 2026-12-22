@@ -65,5 +65,7 @@ delegation rules and the lead plus three ceiling. Join all workers before measur
    Inspect supplied traces offline with Axiom or MemoryDetective for Metal, latency and
    memory changes. Separate observations from causal claims. No generation or recording.
 4. Report Fast QC outcomes separately from diagnostic QC v2 and any existing RF-72
-   receipts. Never substitute a Codex listen for the calibrated judge, send personal
-   audio to a tool or include prompts, transcripts or raw reports in the response.
+   receipts. Gemini v1 calibration is historical. RF-72 v2 is uncalibrated and
+   advisory only. A model cannot supply a human ballot or clear an unassessed gate.
+   Never send personal audio to a tool or include prompts, transcripts or raw reports
+   in the response.

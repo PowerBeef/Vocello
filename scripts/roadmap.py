@@ -662,13 +662,13 @@ def render(root: pathlib.Path, data: dict | None = None, archive: dict | None = 
     if data.get("primaryPlan") in summary:
         primary = summary[data["primaryPlan"]]
         lines += [f"**Current execution plan: {primary['title']}** (`{primary['id']}`).",
-                  "Start with the active plan below. Progress counts completed milestones.",
-                  "The open gates determine release readiness.", ""]
+                  "Progress counts completed milestones. Release approval is separate.", ""]
         lock = data.get("focusLock")
         if isinstance(lock, dict) and lock.get("plan") == primary["id"]:
+            cap = lock.get("maxInFlight")
             lines += [f"**Focus lock** (decided {lock.get('decided')}): {lock.get('decision')}",
-                      f"Only this plan may hold planned or in-flight work, at most {lock.get('maxInFlight')} "
-                      "items in flight.", ""]
+                      f"Only this plan may hold planned or in-flight work, at most {cap} "
+                      f"{'item' if cap == 1 else 'items'} in flight.", ""]
             freeze = lock.get("freeze")
             if isinstance(freeze, dict) and freeze.get("commit"):
                 lines += [f"**Frozen** at `{freeze['commit']}`: every later commit names an item of this plan "

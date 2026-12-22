@@ -17,13 +17,30 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
-The maintainer cleared all plans and backlog items on December 22. Implementation
-is paused pending direction. Keep 3.2.1 public and 4.0 on hold. The former roadmap
-is available in Git at `8737ec4b`. Clearing it did not resolve any open findings.
+**[R400-10](ROADMAP.md) is the sole objective.** Reproduce the shipped 3.2.1 MLX
+output sample for sample on native Metal 4 while retaining its speed, memory
+and energy advantages, especially on iPhone. The reference includes readings
+where 3.2.1 makes mistakes. A different reading with the same transcript still
+falls short of exact reproduction.
+
+Implementation is paused pending maintainer direction. The earlier recovery
+sequence and backlog are retired. Keep 3.2.1 public and 4.0 on hold.
+The old roadmap is available in Git at `8737ec4b`.
+
+The same seed currently gives the engines [different random draws](reference/metal4-mlx-audio-comparison.md#why-the-audio-codes-diverged).
+Replaying a shared history can explain a difference, but only independent
+generation from the same request can demonstrate end-to-end parity. Where
+3.2.1 itself varies under matched conditions, report that uncertainty.
 
 The [root cause classifications](reference/metal4-speech-root-causes.md)
 and [research review](reference/metal4-speech-diagnosis.md) preserve the evidence
 on Korean omissions and Mandarin slowdown. No operation qualified for a change.
+
+## Historical findings from the retired roadmap
+
+All instructions, priorities and handoffs below describe earlier decisions.
+The maintainer cancelled all outstanding steps. The device tags on
+[R400-10](ROADMAP.md) describe eventual coverage. No phone is needed now.
 
 ### December 22, 2026 · Korean and Mandarin sequence probabilities
 
@@ -379,7 +396,7 @@ repeat the opening, final group, handoff or cutoff comparisons.
 
 **Resume condition.** The regressions remain open. Require a new,
 specific implementation discrepancy that predicts a change in speech
-before [testing a correction](reference/metal4-mlx-audio-comparison.md#3-test-one-correction).
+before [testing a correction](reference/metal4-mlx-audio-comparison.md#recovery-sequence).
 Keep QC frozen. Require RF-57 registration, repeatability and an
 independent noise floor before a sample change. Only a surviving
 candidate needs the wider comparison. No device work is due here.
@@ -402,7 +419,7 @@ private run `ko-mlx-final-dec21-01` at `ef2ef5fd` and preserve the failed
 rounded-cache check.
 
 **Resume condition.** The Korean omissions and Mandarin slowdown remain
-open. No correction qualified for [step 3](reference/metal4-mlx-audio-comparison.md#3-test-one-correction).
+open. No correction qualified for [step 3](reference/metal4-mlx-audio-comparison.md#recovery-sequence).
 Resume there only with a specific implementation discrepancy linked to
 a speech outcome. Keep QC frozen and require RF-57 and a passing noise
 floor before any sample change.

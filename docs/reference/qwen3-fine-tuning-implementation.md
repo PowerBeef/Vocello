@@ -1,8 +1,8 @@
 ---
-status: active
+status: historical
 owner: backend-and-platform
-reviewed: 2026-12-17
-summary: Ordered implementation steps, stop rules and regression fixtures for the optional Qwen3-TTS CustomVoice experiment on the Mac.
+reviewed: 2026-12-22
+summary: Historical protocol and regression fixtures for the CustomVoice study that closed at the source check.
 sourceOfTruth:
   - config/roadmap.json
   - config/quality-screens.json
@@ -33,27 +33,12 @@ sourceOfTruth:
   - scripts/qwen3_export.py
   - scripts/qwen3_transfer.py
 ---
-# Implement the Qwen3 fine-tuning decision
+# Historical Qwen3 fine-tuning protocol
 
-**Deliver one decision.** Would changing the Built-in weights improve
-pitch instructions on unseen text enough to justify more work, after
-protecting wording, speaker and delivery and testing a simpler change?
-A supported **no** ends the experiment successfully. The strongest
-positive result here is a recommendation for wider validation.
-[Decision criteria and limits](qwen3-fine-tuning-decision.md) apply throughout.
-
-## Continue in this conversation
-
-**Closed at the source check on December 17.** See the
-[decision](qwen3-fine-tuning-decision.md). The following steps apply if
-new evidence meets the reopening condition.
-
-Read the [current checkpoint](../development-progress.md#resume-now).
-Use the most recent verified step and its next action. Changing reasoning
-effort does not invalidate evidence. Read the current numbered step and
-the checks it links to. Follow the numbers in order until a stop condition.
-Do not restart the model research, redownload weights, run all QC lanes
-or request the iPhone.
+The [source decision](qwen3-fine-tuning-decision.md) closed this study on
+December 17. Steps 2–11 never ran. The protocol below preserves how the
+decision was defined and the controls cited by related research.
+It assigns no work. The [roadmap](../ROADMAP.md) is the sole authority.
 
 | Step | Work | Required result |
 | --- | --- | --- |
@@ -776,8 +761,7 @@ Use a private receipt with step, outcome, reason, source commit, protocol
 digest, input and output receipt hashes, remaining budget, counts by
 arm, paired gains and losses, uncertainty, worst subgroup, unresolved
 checks and one next action. Record only aggregate results and opaque
-IDs in [the checkpoint](../development-progress.md#resume-now) and
-update `R400-09` through `scripts/roadmap.py`. Do not open another ledger.
+IDs in the historical record.
 
 Only a positive outcome reaches [the separate mode and ten-language
 requirements](qwen3-fine-tuning-decision.md#5-require-each-mode-to-earn-its-own-decision).
@@ -785,10 +769,6 @@ No iPhone is needed to reach this decision.
 
 ## Operating rules for every step
 
-- Work on local `main`. Check status and existing changes before editing.
-  Commit small, tested changes with `R400-09` in the subject. Follow
-  [the project instructions](../../AGENTS.md) for review, regeneration,
-  script routing and authorization. No unrequested push, release or cloud job.
 - Keep technical development and measurement separate. On a clean
   checkpoint check the live agent list, `python3 scripts/active_workers.py status`,
   other host sessions, disk space and evaluator readiness. Only the

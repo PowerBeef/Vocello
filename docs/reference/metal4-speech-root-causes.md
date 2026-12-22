@@ -20,7 +20,9 @@ more likely than MLX to choose paths that lose words or slow down.
 
 Use this reference to [challenge a conclusion](#how-to-update-this-document)
 by ID. The [comparison report](metal4-mlx-audio-comparison.md) holds the
-experiments. [R400-09](../ROADMAP.md) owns the work and release decision.
+experiments. The [roadmap](../ROADMAP.md) defines the sole objective.
+A reproducible audio difference matters for exact parity even when it
+does not establish a higher rate of speech errors.
 Evidence through `0a9717e7` compares Mac Built-in Voice with shipped 3.2.1.
 It does not establish parity for other texts, voices, modes or devices.
 
@@ -246,7 +248,6 @@ branches. Future draws stay fixed in the Korean calculation.
 3. If a conclusion changes, record the date, earlier conclusion and reason
    beside the entry. Narrow the scope when counterevidence applies to
    only one case. Update the review date and retain the original evidence.
-4. For a proposed fix, name the operation, first affected query, expected
-   speech recovery and protected control. Follow the [recovery sequence](metal4-mlx-audio-comparison.md#recovery-sequence)
-   before changing samples. Update the roadmap and checkpoint if the
-   decision changes. An open question alone does not schedule another run.
+4. Distinguish a difference from 3.2.1 on a matched request from a
+   demonstrated quality regression. An open question alone does not
+   schedule another run.

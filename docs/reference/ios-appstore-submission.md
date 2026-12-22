@@ -28,7 +28,7 @@ and raw receipts out of Git, chat and public evidence.
 | --- | --- |
 | Stable app | `3.2.1` build `36`, `v3.2.1-ios.3`, released December 10, 2026 (`READY_FOR_DISTRIBUTION`) |
 | Export purchase | Design & Clone Export approved with the initial 3.2.0 release |
-| Local candidate | `4.0.0` build `37`, unpublished. `R400-09` requires exact-source Mac and physical-iPhone qualification. |
+| Local candidate | `4.0.0` build `37`, unpublished and on hold. Physical-iPhone qualification remains required for iOS. |
 
 **No additional TestFlight beta builds.** The public beta ended December 6. An authorized
 App Store candidate upload is distinct from distributing a beta. A candidate tag can trigger

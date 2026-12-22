@@ -231,30 +231,16 @@ adherence. Never substitute an aggregate WER for local omissions or listening.
 | [Qwen issues 68](https://github.com/QwenLM/Qwen3-TTS/issues/68), [328](https://github.com/QwenLM/Qwen3-TTS/issues/328) and [341](https://github.com/QwenLM/Qwen3-TTS/issues/341) | Clone reports include mixed-language digits, misread times and speech carried over from the reference. | Preserve the exact normalized text and reference boundary. Do not generalize to all modes or silently rewrite numbers. |
 | [Serving issue 6158](https://github.com/vllm-project/vllm-omni/issues/6158) | The reporter also observed missing EOS in the official CUDA path. | User report about runaway generation. Early EOS, missing EOS and a clipped delivered file require different investigations. |
 
-## What would change the decision
+## What the findings mean for exact reproduction
 
-Keep **one** engineering question open. Can a specific implementation
-difference change the probability of losing text or slowing down after
-the same earlier groups? Require evidence of the affected operation and
-a predicted improvement before testing a change. A different token or a
-closer matrix alone is insufficient. Use the [three retained cases and stop rules](metal4-mlx-audio-comparison.md#inference-engineering-under-r400-09).
+The [roadmap](../ROADMAP.md) sets shipped 3.2.1 audio as the reference.
+The two engines currently [draw different random numbers](metal4-mlx-audio-comparison.md#why-the-audio-codes-diverged)
+for the same seed. Identical model files alone cannot deliver that goal.
+A change in a code or final sample also cannot establish that listeners
+would prefer one take.
 
-- **Keep** the Korean omissions, Mandarin slowdown and separate waveform
-  warning. Preserve the intact control, Japanese outliers, German
-  consonants, Clone refusals and identity checks. A shared susceptibility
-  can coexist with worse Metal results.
-- **Retire** exact same-seed waveform matching across different generators
-  as a quality objective. Keep exact checks for unchanged paths, forced
-  histories and deterministic controls. Leave the old MLX performance
-  comparison in history. A decoder window needs a measured waveform or
-  memory problem of its own.
-- **Do not repeat** the top-k swap, endpoint forcing, wider token cap,
-  blanket full-text Korean switch, precision sweeps or automatic retries.
-  The [Korean full-text screen](qwen3-tts-prompting-guide.md) lost
-  32–44 seconds of speech on two seed sets. A closer match to a wrapper
-  default can make the product worse.
-- **Require a new trigger** for any change to weights, tokenizer, context
-  or sampler. Pre-register the change and noise floor under RF-57. First
-  establish a better free-running reading with intact controls. Only
-  then spend time on broader quality, voice and release checks. No new
-  QC panel or device run follows from this research.
+The Korean omissions, Mandarin slowdown and waveform warning remain
+separate observations. The [Korean full-text comparison](qwen3-tts-prompting-guide.md)
+lost 32–44 seconds of speech on two seed sets. A closer match to an
+upstream default can move Vocello farther from its shipped behavior.
+The model research authorizes no changes to weights or sampling.

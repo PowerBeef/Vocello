@@ -160,10 +160,9 @@ maps it through `VocelloPresentationText`, `MacInterfaceText` or `IOSInterfaceTe
 ## Acceptance scope and routes
 
 Both apps support ten interface languages. Website and App Store copy have separate locale
-sets. Validate the catalog and rendered UI independently. The [release plan](../ROADMAP.md)
-puts the 4.0 qualification under `R400-09`. The broader signed-device matrix (`ASR-12`)
-and the full Settings and purchase checks (`ISU-4`) remain parked. These include French
-accessibility sizes and spoken VoiceOver.
+sets. Validate the catalog and rendered UI independently. The [roadmap](../ROADMAP.md)
+covers speech parity. Separate UI coverage includes Settings, purchases, French
+accessibility sizes and spoken VoiceOver. No UI work is scheduled.
 
 Follow the [testing runbook](testing-runbook.md) before using a UI lane. Mac UI tests take
 over the desktop. iOS uses a paired physical iPhone. Verify worker ownership and the

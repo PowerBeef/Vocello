@@ -365,7 +365,7 @@ Two checks only advise. Each returns a warning, never a block, and a message the
 
 - behaviour-bearing Swift committed without the Swift review's trailer (see Operating defaults);
 - while `config/roadmap.json` records a freeze (`focusLock.freeze`), a commit whose subject names
-  no item of the focus plan. Use the active ID in the subject, currently `R400-09`. It is the rule `roadmap.py validate` applies to
+  no item of the focus plan. Use the active ID in the subject, currently `R400-10`. It is the rule `roadmap.py validate` applies to
   every commit after the freeze, said before the commit exists; the plan's open and archived items
   and their legacy ids count.
 

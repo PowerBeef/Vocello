@@ -298,7 +298,7 @@ rules they enforce:
   maintainer present, or the paired iPhone) when it is parked or planned, so `docs/ROADMAP.md` groups
   open work by who can do it; a closed item carries none.
 - Breaking a focus-lock rule: work outside the focus plan other than what `focusLock.decision`
-  authorizes (backlog items that need no iPhone, Mac-only requests as plan items), `primaryPlan`
+  authorizes, `primaryPlan`
   moved without a new dated `focusLock` decision, a commit after the freeze that names no item of
   the plan (accepted only through `freeze.exceptions`, which maps its sha to a reason), or a passed
   `due` extended silently instead of decided (rules:

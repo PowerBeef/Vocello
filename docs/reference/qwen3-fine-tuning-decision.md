@@ -1,8 +1,8 @@
 ---
-status: active
+status: historical
 owner: backend-and-platform
-reviewed: 2026-12-21
-summary: How to decide whether Qwen3-TTS fine-tuning merits investment, from training data eligibility through a bounded Built-in trial and independent tests for Design and Clone.
+reviewed: 2026-12-22
+summary: Closed Qwen3-TTS fine-tuning study, source eligibility findings and reasons for keeping the shipped weights.
 sourceOfTruth:
   - config/roadmap.json
   - config/quality-screens.json
@@ -28,18 +28,9 @@ after conversion to Vocello's actual Metal 4 format.
 **Decision on December 17 — keep the existing weights.** The source
 review closed this supervised trial with zero verified cells out of 90.
 See [the decision record](../development-progress.md#resume-now).
-Reopen at [step 1](qwen3-fine-tuning-implementation.md#1-decide-whether-the-training-data-exists)
-only if documented, permitted speech for the nine identities becomes
-available. No training hypothesis was tested.
-
-This is the research procedure for [R400-09](../development-progress.md#resume-now).
-It adds no release requirement. The budgets and decision thresholds below
-are proposals to freeze before collection. No training, downloads, external
-processing, spending or change to a shipping model is authorized here.
-
-Use the [12 implementation steps](qwen3-fine-tuning-implementation.md#continue-in-this-conversation)
-for execution and progress reports. The five questions below explain
-the decisions they support. Record any early stop in step 12.
+No training hypothesis was tested. The [historical protocol](qwen3-fine-tuning-implementation.md)
+records the proposed controls and thresholds. No experiment is pending.
+The [roadmap](../ROADMAP.md) supersedes the earlier implementation instructions.
 
 | Decision | Steps | Evidence needed to proceed | Where to stop |
 | --- | --- | --- | --- |
@@ -322,18 +313,10 @@ separately. A recognizer length error on the whole file stays an error.
 Automated results cannot establish human preference, naturalness or
 accent authenticity. Keep these unassessed without suitable evidence.
 
-Request a **wireless iPhone window** only for a surviving Mac candidate.
-Verify memory pressure, latency, sustained behavior and quality on the
-actual build. Keep release qualification and publication separate.
-
 ## Close the decision
 
-Write one short conclusion in the [checkpoint](../development-progress.md#resume-now)
-and update `R400-09`. Record the decision and scope, best unchanged option,
-source and run IDs, attempted and unresolved counts, paired gains and
-losses with intervals, worst affected subgroup, compute used and what
-would reopen the decision. Keep recordings, text and individual rights
-records private. Preserve the original weights throughout.
+The original weights remain unchanged. The source decision grants no
+permission for training, cloud processing or device use.
 
 The [Korean selection study](../development-progress.md#december-18-2026--korean-long-form-selection-across-seeds)
 finished on December 18. It missed both affected second sections.

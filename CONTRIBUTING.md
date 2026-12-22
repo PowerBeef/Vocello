@@ -15,7 +15,7 @@ apply only in that client.
   never authorizes Simulator testing.
 - Read the [current checkpoint](docs/development-progress.md#resume-now) and the
   [active roadmap](docs/ROADMAP.md). Changes after the freeze name a release item
-  in the commit subject. Qualification currently uses `R400-09`.
+  in the commit subject. The sole objective is `R400-10`.
 - Check existing [issues](https://github.com/PowerBeef/Vocello/issues) and pull requests before starting overlapping work.
 - Keep changes focused. Do not mix unrelated refactors into a bug fix or feature.
 

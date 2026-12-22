@@ -16,7 +16,7 @@ Release public, after validating `quality-promotion.json` for the exact tag. An 
 iOS candidate upload can precede promotion evidence. App Review and public App Store
 release require the validated iOS manifest.
 
-The [active focus](release-first-execution-2026-09.md#current-focus) is `R400-09`. The
+The [parity objective](../ROADMAP.md) does not authorize promotion. The
 4.0.0 build 37 candidate is unpublished. Local qualification, old 3.x manifests and the
 historical waivers for Mac 3.0.0 or iPhone beta builds 26 and 27 do not qualify it.
 There are no further TestFlight beta builds. Every push, tag, dispatch, upload and

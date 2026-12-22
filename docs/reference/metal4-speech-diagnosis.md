@@ -504,10 +504,10 @@ that the codec handoff is corrupt.
 | H1 · Systematic implementation effect | Plausible. Different scores can affect a fixed draw. Neither timing calculation shows a consistent shift toward both failures. | Identify the affected operation and first query. Show that the effect moves probability toward choices with worse speech under the same history, with a predicted recovery and a protected control. A repeatable implementation defect and an empirical tendency toward worse readings are distinct claims. |
 | H3 · Incorrect live input | Less supported. Stored values and arithmetic outside the live handoff agree in the reported checks. A live input remains unobserved. | A disagreement between the value produced and the value actually consumed, for the same IDs, text or pad, cache position and specified arithmetic. A change first observed before a group's feedback cannot have been caused by that feedback. |
 
-### Where to look if new evidence appears
+### What the selected cases establish
 
-**Korean first.** Ask whether the model treats acoustic cues near a word
-ending as a complete utterance. [K2](metal4-mlx-audio-comparison.md#why-the-audio-codes-diverged)
+**Korean.** The model can interpret acoustic cues near a word ending
+as a complete utterance. [K2](metal4-mlx-audio-comparison.md#why-the-audio-codes-diverged)
 already puts about 70% on stopping at query 618 on both
 engines. In K4 raw EOS rises from 0.0200% to 92.12% after group 321.
 The [same final group transferred to other histories](metal4-mlx-audio-comparison.md#korean-final-group-feedback)
@@ -518,8 +518,7 @@ likely. A useful new lead must explain what changes **before** that rise
 and why it spares K1. If the evidence concerns only the last EOS draw,
 the same-history comparison already answers it.
 
-**Mandarin second.** Ask why a slow pace persists across the middle of
-the text. M spent 250 frames moving from the first quarter to 90%.
+**Mandarin.** M spent 250 frames moving from the first quarter to 90%.
 [Changing the first residual of group 1](metal4-mlx-audio-comparison.md#mandarin-pace-after-changing-code-193)
 shortened that span to 96–122 frames, but changing later draws can
 reverse the effect. A useful lead should predict delayed progress across
@@ -527,20 +526,8 @@ more than one opening and distinguish the faster readings with the same
 first group. A proposed explanation based solely on ID 193, a sentence-end
 threshold or excess trailing silence fails those tests.
 
-**One next action for a joint review.** Start with the [three K4 paths](#start-with-three-k4-paths-that-picked-the-same-final-primary).
-Any claim that the primary itself triggers the stop must explain why the
-third row continues. A claim about faulty arithmetic must also explain
-why both engines agree within each row. Use the following test for a
-proposed cause before authorizing more work.
-
-> On case ___ at query ___, operation ___ should produce ___ but produces
-> ___. That should affect ___ in the spoken result, while control ___
-> should remain unchanged. Evidence ___ would disprove the explanation.
-
-No current source fills those blanks for a Metal defect. Keep the
-[recovery decision](metal4-mlx-audio-comparison.md#recovery-sequence)
-in force. Preserve sequential streaming, current sampling and the public
-3.2.1 release. Full-text changes, attention masks, rate steering, retries,
-training and precision sweeps lack evidence for a safe production change.
-The research does not trigger a new QC program, a device baseline or a
-4.0 release.
+The [three K4 paths](#start-with-three-k4-paths-that-picked-the-same-final-primary)
+shared the final primary code. Both engines agreed within each row,
+yet only the third path continued. These examples constrain explanations
+of the early stop. They do not establish end-to-end parity or schedule
+more investigation. The [roadmap](../ROADMAP.md) defines the objective.

@@ -176,21 +176,23 @@ The build generates the Xcode project from `project.yml`. Run `scripts/dev.sh ch
 
 ## What's next for Vocello
 
-**Vocello 3.2.1 is the current release** for Mac, command line and iPhone. The next version, **4.0.0 (build 37)**, is undergoing testing on `main`. It has no release date. The [hardware requirements](#install-and-requirements) are unchanged.
+**Vocello 3.2.1 is the current release** for Mac, command line and iPhone. **4.0.0 (build 37)** is on hold. It has no release date. The [hardware requirements](#install-and-requirements) are unchanged.
 
-**The Metal 4 engine is in place.** In 4.0 the Mac app, command line and iPhone app share a Swift 6 engine that runs Qwen3-TTS directly on Metal 4. You can keep your verified models from 3.1 and 3.2.x, History, saved voices and settings. Long-form projects stream one section at a time on every device. Our engineering priority is matching 3.2.1 speech quality and accuracy while improving generation speed and reducing peak memory on iPhone.
+**One goal for Metal 4.** For the same request and seed, we want to reproduce the speech from 3.2.1 sample for sample while keeping Metal 4’s speed and efficiency, especially on iPhone. That includes the words, pronunciation, timing and voice that 3.2.1 actually produced, even when the reading was imperfect.
+
+In 4.0 the Mac app, command line and iPhone app share a Swift 6 engine that runs Qwen3-TTS directly on Metal 4. You can keep your verified models from 3.1 and 3.2.x, History, saved voices and settings. Long-form projects stream one section at a time on every device.
 
 **Recent Mac improvements.** Vocello builds its text tokenizer faster on first use and frees idle watermarking weights before Voice Cloning. In a [local comparison of two Metal 4 builds](docs/reference/qwen3-tts-guide.md#mac-clone-memory-between-takes) on a Mac mini M6, median peak process footprint fell from 364 to 320 MiB across five runs per build. With the model warm, cloning took about 17 ms longer per take. All 55 takes matched the earlier build sample for sample, covering three distinct outputs.
 
 **Speech quality is still under review.** MLX and Metal 4 both met the language and accuracy criteria on 22 routine Mac requests. Both speech recognizers reported zero errors on 17 of those requests with MLX and 16 with Metal 4. The [comparison with 3.2.1](docs/development-progress.md#december-15-2026--qwen3-17b-and-product-comparison) also found difficult Japanese readings and problems cloning French speech from a reference in another language. Equal accuracy and voice quality remain unproven.
 
-**We’re testing the words and the voice separately.** Our [Mac tests](docs/reference/voice-controls.md) cover Built-in Voice, Voice Design and Voice Cloning across all ten languages. In small Japanese and French trials, some changes improved transcription but also changed how closely the voice matched the comparison recording. We kept the original behavior and model weights.
+**Words and voice are measured separately.** Our [Mac tests](docs/reference/voice-controls.md) cover Built-in Voice, Voice Design and Voice Cloning across all ten languages. In small Japanese and French trials, some changes improved transcription but also changed how closely the voice matched the comparison recording. We kept the original behavior and model weights.
 
 **Difficult readings.** In a [follow-up on difficult Mac requests](docs/reference/metal4-mlx-audio-comparison.md#december-20-desktop-follow-up), both recognizers matched the requested words on 17 of 24 Built-in Voice takes with 3.2.1 and 11 with Metal 4. Voice Design went from nine to eleven matches in 20 takes. These selected examples don’t measure typical performance.
 
 Two examples show why 4.0 remains on hold. In a [controlled replay](docs/reference/metal4-mlx-audio-comparison.md#exchanging-earlier-audio-groups), both engines fell behind when they started from the same slow Mandarin opening. A Korean reading stopped early. Applying the 3.2.1 sampling rule to the recorded Metal scores and random draws reproduced that stop. We still need a fix that preserves the words, pacing and voice.
 
-**Release status.** 3.2.1 remains public. Development is paused and the [roadmap](docs/ROADMAP.md) is empty. The [checkpoint](docs/development-progress.md#resume-now) preserves the investigation results.
+The [roadmap](docs/ROADMAP.md) defines exact parity. Implementation is paused. The [checkpoint](docs/development-progress.md#resume-now) preserves the investigation results.
 
 ### Preview measurements
 

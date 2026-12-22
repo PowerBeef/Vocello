@@ -56,10 +56,11 @@ without model weights or cloud inference. The website uses React and Vite.
 - **Public stable** is `3.2.1` for Mac, CLI and the iOS App Store. The last recorded iOS rollout
   covers 174 territories including the EU-27. Keep public links and release claims on the
   stable version until the public facts change.
-- **Development on `main`** is paused with unpublished `4.0.0` build `37` on hold.
-  Prior device results apply only to their commits. MLX and Metal 4 audio parity remains open.
-  Follow the [inference steps](docs/reference/metal4-mlx-audio-comparison.md#inference-engineering-under-r400-09).
-  MLX stays test-only. Defer QC expansion.
+- **Development on `main`** has one [objective](docs/ROADMAP.md) under `R400-10`.
+  Reproduce shipped 3.2.1 MLX speech sample for sample for the same request and seed
+  while preserving Metal 4 speed and efficiency, especially on iPhone. The reference
+  includes its imperfections. Parity remains unproven. Prior device results apply only
+  to their commits. MLX stays test-only. Defer QC expansion.
   Routine iOS validation compiles against the device SDK. Device and iOS UI tests require a paired
   physical iPhone. The iOS app targets iPhone (`TARGETED_DEVICE_FAMILY=1`) and admits
   eligible 8 GB+ iPads in portrait compatibility mode.
@@ -225,13 +226,14 @@ Lane notes:
 
 ## Hard boundaries
 
-- **Roadmap cleared by the maintainer.** No active plan or backlog. Do not recreate
-  prior work or start implementation without the maintainer's direction. Report release
-  blockers directly. Keep 4.0 unpublished. No target dates or further TestFlight beta builds.
+- **One roadmap objective.** Implementation is paused pending maintainer direction.
+  Previous plans and the backlog are retired. Historical procedures do not assign work.
+  Report blockers directly. Keep 4.0.0 build 37 unpublished. No target dates or further
+  TestFlight beta builds.
   - **Sample-altering changes** need a pre-registered machine screen and self-test noise floor
     (`RF-57`).
-  - **Post-freeze commits** still name an archived release item in their subject.
-    `focusLock` retains the freeze for commit checks. See
+  - **Post-freeze commits** name `R400-10` in their subject. Legacy IDs preserve
+    validation of earlier commits. See
     [release rules](docs/reference/release-first-execution-2026-09.md).
 - **Main is the only published branch:** commit on local `main`; push only `main`, fast-forward, on
   explicit request. No hand-made branches/worktrees, ref rewrites or force pushes. Release tags go

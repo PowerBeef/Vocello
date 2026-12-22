@@ -1,15 +1,51 @@
 {
   "schemaVersion": 1,
+  "primaryPlan": "metal4-mlx-321-parity",
   "focusLock": {
-    "plan": "release-4-0-2026-12",
+    "plan": "metal4-mlx-321-parity",
     "decided": "2026-12-22",
-    "decision": "The maintainer cleared the roadmap and backlog. Vocello 3.2.1 remains public and 4.0 remains on hold. The existing commit freeze still applies.",
-    "maxInFlight": 3,
+    "decision": "This is the sole objective. Implementation is paused pending maintainer direction. Vocello 3.2.1 stays public and 4.0 remains on hold.",
+    "maxInFlight": 1,
     "freeze": {
       "commit": "35ddd3016a3a2eb844a02191b2949360e70d6dfb"
     }
   },
-  "description": "Open plans and items only. The freeze uses archived IDs while the roadmap is empty.",
-  "plans": [],
-  "items": []
+  "description": "One objective. Legacy IDs preserve commit validation back to the original freeze. Earlier plans and backlog items remain retired.",
+  "plans": [
+    {
+      "id": "metal4-mlx-321-parity",
+      "title": "Reproduce Vocello 3.2.1 speech exactly while retaining Metal 4 speed and efficiency",
+      "status": "active",
+      "owner": "backend-and-platform",
+      "adopted": "2026-12-22",
+      "goal": "The shipped 3.2.1 MLX engine defines the target, including its imperfections. Given the same request and seed, native Metal 4 should reproduce the same speech sample for sample, preserving the words, pronunciation, timing, delivery and voice. This applies to Built-in Voice, Voice Design and both Voice Cloning paths across all ten languages on iPhone, Mac and CLI. Preserve Metal 4 performance and resource efficiency, with iPhone first.",
+      "authority": "docs/development-progress.md"
+    }
+  ],
+  "items": [
+    {
+      "id": "R400-10",
+      "plan": "metal4-mlx-321-parity",
+      "title": "Match 3.2.1 output and retain Metal 4 performance on the same workload",
+      "status": "planned",
+      "gate": "Compare independent generations on the same device with identical model files, text, voice or reference, settings and seed. Match the delivery or refusal outcome. For delivered speech, require identical sample rate, channel count, length and every final PCM sample, including complete joined recordings. Exclude file metadata. Similar scores, matching transcripts or replayed codes alone cannot establish parity. Preserve time to first audio, sustained generation speed, peak physical memory and energy efficiency against comparable optimized Metal 4 results. Report unverified cases and performance tradeoffs explicitly. MLX is the reference only.",
+      "needs": [
+        "mac",
+        "iphone"
+      ],
+      "updated": "2026-12-22",
+      "legacyIds": [
+        "R400-00",
+        "R400-01",
+        "R400-02",
+        "R400-03",
+        "R400-04",
+        "R400-05",
+        "R400-06",
+        "R400-07",
+        "R400-08",
+        "R400-09"
+      ]
+    }
+  ]
 }

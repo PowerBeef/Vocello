@@ -1,8 +1,8 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-12-18
-summary: Active 4.0 focus lock and release constraints, followed by the historical 3.x program, decisions and submission sequence.
+reviewed: 2026-12-22
+summary: Metal 4 parity objective and release constraints, followed by the historical 3.x program, decisions and submission sequence.
 sourceOfTruth:
   - config/roadmap.json
   - config/quality-promotion-contract.json
@@ -13,10 +13,10 @@ sourceOfTruth:
 
 ## Current focus
 
-The maintainer cleared the [roadmap](../ROADMAP.md) and backlog on December 22.
-No work is assigned. The [checkpoint](../development-progress.md#resume-now) retains
-the previous findings. Qualification stopped before approval. The freeze at
-`35ddd301` remains in effect for commit checks.
+The [roadmap](../ROADMAP.md) has one objective, `R400-10`. Reproduce shipped
+3.2.1 speech exactly while preserving native Metal 4 performance and efficiency.
+The [checkpoint](../development-progress.md#resume-now) retains the previous
+findings. Implementation is paused and release qualification is on hold.
 
 | Surface | Released | Candidate on `main` |
 | --- | --- | --- |
@@ -26,7 +26,7 @@ the previous findings. Qualification stopped before approval. The freeze at
 The 4.0 candidate uses the native Metal 4 engine with the existing hybrid model downloads.
 The [release notes](../releases/v4.0.0.md) describe the candidate. Keep links and store
 claims on the stable release as directed by [public product facts](../../config/public-product-facts.json).
-Qualify the Mac app and CLI together first. The public Mac tag also compiles iOS
+Mac app and CLI qualification is separate from iOS. The public Mac tag also compiles iOS
 for a generic device. It does not authorize an iOS archive or upload. Keep iOS store
 facts independent and retain the physical-iPhone checks for its own candidate.
 Prior local runs apply only to the recorded source. Follow the [promotion contract](quality-promotion.md)
@@ -34,10 +34,11 @@ for final exact-tag evidence. No further TestFlight beta builds are planned or a
 
 ## Rules while the focus lock holds
 
-- **No active plan or backlog.** Report blockers directly. Wait for the maintainer's
-  direction before assigning work or creating a plan. The previous backlog grants no
-  standing authorization.
-- **The commit freeze remains in force.** Each subject names an archived `R400-*` item.
+- **Only the parity objective remains.** Report blockers directly. Wait for the
+  maintainer's direction before implementation. Previous plans and backlog items
+  grant no standing authorization.
+- **The commit freeze remains in force.** Use `R400-10` in new subjects. Its legacy
+  IDs preserve validation of earlier commits back to `35ddd301`.
   `focusLock.freeze.commit` records the freeze commit and the validator checks every later commit. A
   commit that slipped through is accepted only through `freeze.exceptions`, with its reason; history
   is never rewritten.

@@ -705,17 +705,17 @@ public final class Metal4TalkerBatchSession {
                 )
 
                 encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                engine.encodeLinear(encoder, args, inAddr: tSDPA.gpuAddress, w: layer.oProj, outBuf: tActA, resBuf: tActA, rows: seqLen, paramAddr: linBase + offs.o)
+                engine.encodeLinear(encoder, args, inAddr: tSDPA.gpuAddress, w: layer.oProj, outBuf: tActB, resBuf: tActA, rows: seqLen, paramAddr: linBase + offs.o)
 
                 encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                engine.encodeRMSNorm(encoder, args, inBuf: tActA, norm: layer.postNorm, outBuf: tActB, rows: seqLen, paramAddr: normBase + (layer.postNorm.isBF16 ? 0 : 64))
+                engine.encodeRMSNorm(encoder, args, inBuf: tActB, norm: layer.postNorm, outBuf: tActA, rows: seqLen, paramAddr: normBase + (layer.postNorm.isBF16 ? 0 : 64))
 
                 encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                 if seqLen <= 4,
                    case .q4(let gw, let gs, let gb, let ggs) = layer.gateProj.encoding,
                    case .q4(let uw, let us, let ub, let ugs) = layer.upProj.encoding,
                    ggs == ugs, !layer.gateProj.hasAddBias, !layer.upProj.hasAddBias {
-                    args.setAddress(tActB.gpuAddress, index: 0)
+                    args.setAddress(tActA.gpuAddress, index: 0)
                     args.setAddress(gw, index: 1)
                     args.setAddress(gs, index: 2)
                     args.setAddress(gb, index: 3)
@@ -731,24 +731,17 @@ public final class Metal4TalkerBatchSession {
                         threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
                     )
                 } else {
-                    engine.encodeLinear(encoder, args, inAddr: tActB.gpuAddress, w: layer.gateProj, outBuf: tGate, rows: seqLen, paramAddr: linBase + offs.gate)
-                    engine.encodeLinear(encoder, args, inAddr: tActB.gpuAddress, w: layer.upProj, outBuf: tUp, rows: seqLen, paramAddr: linBase + offs.up)
+                    engine.encodeLinear(encoder, args, inAddr: tActA.gpuAddress, w: layer.gateProj, outBuf: tGate, rows: seqLen, paramAddr: linBase + offs.gate)
+                    engine.encodeLinear(encoder, args, inAddr: tActA.gpuAddress, w: layer.upProj, outBuf: tUp, rows: seqLen, paramAddr: linBase + offs.up)
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                    let total = seqLen * cfg.intermediateSize
-                    args.setAddress(tGate.gpuAddress, index: 0)
-                    args.setAddress(tUp.gpuAddress, index: 1)
-                    args.setAddress(tGate.gpuAddress, index: 2)
-                    args.setAddress(pfSwigluBuf.gpuAddress, index: 3)
-                    encoder.setComputePipelineState(engine.swigluPipe)
-                    encoder.setArgumentTable(args)
-                    encoder.dispatchThreadgroups(
-                        threadgroupsPerGrid: MTLSize(width: (total + 255) / 256, height: 1, depth: 1),
-                        threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
+                    engine.encodeSwiGLU(
+                        encoder, args, gate: tGate, up: tUp, count: seqLen * cfg.intermediateSize,
+                        countAddr: pfSwigluBuf.gpuAddress
                     )
                 }
 
                 encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                engine.encodeLinear(encoder, args, inAddr: tGate.gpuAddress, w: layer.downProj, outBuf: tActA, resBuf: tActA, rows: seqLen, paramAddr: linBase + offs.down)
+                engine.encodeLinear(encoder, args, inAddr: tGate.gpuAddress, w: layer.downProj, outBuf: tActA, resBuf: tActB, rows: seqLen, paramAddr: linBase + offs.down)
             }
 
             // Final Talker RMSNorm -> tActB, blit last hidden -> cpEmbedInBuf[0], run codec_head -> logitsBuf
@@ -856,16 +849,16 @@ public final class Metal4TalkerBatchSession {
                     }
 
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                    engine.encodeLinear(encoder, args, inAddr: cpSDPABuf.gpuAddress, w: layer.oProj, outBuf: cpActA, resBuf: cpActA, rows: sLen, paramAddr: linBase + offs.o)
+                    engine.encodeLinear(encoder, args, inAddr: cpSDPABuf.gpuAddress, w: layer.oProj, outBuf: cpActB, resBuf: cpActA, rows: sLen, paramAddr: linBase + offs.o)
 
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                    engine.encodeRMSNorm(encoder, args, inBuf: cpActA, norm: layer.postNorm, outBuf: cpActB, rows: sLen, paramAddr: cpNormBase + (layer.postNorm.isBF16 ? 0 : 64))
+                    engine.encodeRMSNorm(encoder, args, inBuf: cpActB, norm: layer.postNorm, outBuf: cpActA, rows: sLen, paramAddr: cpNormBase + (layer.postNorm.isBF16 ? 0 : 64))
 
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                     if case .q4(let gw, let gs, let gb, let ggs) = layer.gateProj.encoding,
                        case .q4(let uw, let us, let ub, let ugs) = layer.upProj.encoding,
                        ggs == ugs, !layer.gateProj.hasAddBias, !layer.upProj.hasAddBias {
-                        args.setAddress(cpActB.gpuAddress, index: 0)
+                        args.setAddress(cpActA.gpuAddress, index: 0)
                         args.setAddress(gw, index: 1)
                         args.setAddress(gs, index: 2)
                         args.setAddress(gb, index: 3)
@@ -878,21 +871,17 @@ public final class Metal4TalkerBatchSession {
                         encoder.setArgumentTable(args)
                         encoder.dispatchThreadgroups(threadgroupsPerGrid: MTLSize(width: (cfg.cpIntermediateSize + 7) / 8, height: sLen, depth: 1), threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1))
                     } else {
-                        engine.encodeLinear(encoder, args, inAddr: cpActB.gpuAddress, w: layer.gateProj, outBuf: cpGateBuf, rows: sLen, paramAddr: linBase + offs.gate)
-                        engine.encodeLinear(encoder, args, inAddr: cpActB.gpuAddress, w: layer.upProj, outBuf: cpUpBuf, rows: sLen, paramAddr: linBase + offs.up)
+                        engine.encodeLinear(encoder, args, inAddr: cpActA.gpuAddress, w: layer.gateProj, outBuf: cpGateBuf, rows: sLen, paramAddr: linBase + offs.gate)
+                        engine.encodeLinear(encoder, args, inAddr: cpActA.gpuAddress, w: layer.upProj, outBuf: cpUpBuf, rows: sLen, paramAddr: linBase + offs.up)
                         encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                        let total = sLen * cfg.cpIntermediateSize
-                        args.setAddress(cpGateBuf.gpuAddress, index: 0)
-                        args.setAddress(cpUpBuf.gpuAddress, index: 1)
-                        args.setAddress(cpGateBuf.gpuAddress, index: 2)
-                        args.setAddress(pfSwigluBuf.gpuAddress + UInt64((passIdx == 0 ? 1 : 2) * 64), index: 3)
-                        encoder.setComputePipelineState(engine.swigluPipe)
-                        encoder.setArgumentTable(args)
-                        encoder.dispatchThreadgroups(threadgroupsPerGrid: MTLSize(width: (total + 255) / 256, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1))
+                        engine.encodeSwiGLU(
+                            encoder, args, gate: cpGateBuf, up: cpUpBuf, count: sLen * cfg.cpIntermediateSize,
+                            countAddr: pfSwigluBuf.gpuAddress + UInt64((passIdx == 0 ? 1 : 2) * 64)
+                        )
                     }
 
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                    engine.encodeLinear(encoder, args, inAddr: cpGateBuf.gpuAddress, w: layer.downProj, outBuf: cpActA, resBuf: cpActA, rows: sLen, paramAddr: linBase + offs.down)
+                    engine.encodeLinear(encoder, args, inAddr: cpGateBuf.gpuAddress, w: layer.downProj, outBuf: cpActA, resBuf: cpActB, rows: sLen, paramAddr: linBase + offs.down)
                 }
 
                 encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
@@ -1251,20 +1240,20 @@ public final class Metal4TalkerBatchSession {
                     )
 
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                    encodeBatchLinear(encoder, args, inAddr: sdpaBuf.gpuAddress, w: layer.oProj, outBuf: actA, resBuf: actA, rows: activeSpan, paramAddr: tLinBase + offs.o)
+                    encodeBatchLinear(encoder, args, inAddr: sdpaBuf.gpuAddress, w: layer.oProj, outBuf: actB, resBuf: actA, rows: activeSpan, paramAddr: tLinBase + offs.o)
 
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                    engine.encodeRMSNorm(encoder, args, inBuf: actA, norm: layer.postNorm, outBuf: actB, rows: activeSpan, paramAddr: tNormBase + (layer.postNorm.isBF16 ? 0 : 64))
+                    engine.encodeRMSNorm(encoder, args, inBuf: actB, norm: layer.postNorm, outBuf: actA, rows: activeSpan, paramAddr: tNormBase + (layer.postNorm.isBF16 ? 0 : 64))
 
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                     encodeBatchMLP(
-                        encoder, args, inBuf: actB, layer: layer, gateBuf: mlpGateBuf, upBuf: mlpUpBuf,
+                        encoder, args, inBuf: actA, layer: layer, gateBuf: mlpGateBuf, upBuf: mlpUpBuf,
                         rows: activeSpan, gateParamAddr: tLinBase + offs.gate, upParamAddr: tLinBase + offs.up,
                         swigluCountAddr: span.talkerSwigluCntBuf.gpuAddress
                     )
 
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                    encodeBatchLinear(encoder, args, inAddr: mlpGateBuf.gpuAddress, w: layer.downProj, outBuf: actA, resBuf: actA, rows: activeSpan, paramAddr: tLinBase + offs.down)
+                    encodeBatchLinear(encoder, args, inAddr: mlpGateBuf.gpuAddress, w: layer.downProj, outBuf: actA, resBuf: actB, rows: activeSpan, paramAddr: tLinBase + offs.down)
                 }
 
                 // Final Talker RMSNorm -> actB, copy actB[b] -> cpEmbedInBuf[2*b], run codec_head -> logitsBuf
@@ -1412,20 +1401,20 @@ public final class Metal4TalkerBatchSession {
                         }
 
                         encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                        encodeBatchLinear(encoder, args, inAddr: cpSDPABuf.gpuAddress, w: layer.oProj, outBuf: cpActA, resBuf: cpActA, rows: totalRows, paramAddr: cpLinBase + offs.o)
+                        encodeBatchLinear(encoder, args, inAddr: cpSDPABuf.gpuAddress, w: layer.oProj, outBuf: cpActB, resBuf: cpActA, rows: totalRows, paramAddr: cpLinBase + offs.o)
 
                         encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                        engine.encodeRMSNorm(encoder, args, inBuf: cpActA, norm: layer.postNorm, outBuf: cpActB, rows: totalRows, paramAddr: cpNormBase + normRowBase + (layer.postNorm.isBF16 ? 0 : 64))
+                        engine.encodeRMSNorm(encoder, args, inBuf: cpActB, norm: layer.postNorm, outBuf: cpActA, rows: totalRows, paramAddr: cpNormBase + normRowBase + (layer.postNorm.isBF16 ? 0 : 64))
 
                         encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                         encodeBatchMLP(
-                            encoder, args, inBuf: cpActB, layer: layer, gateBuf: cpGateBuf, upBuf: cpUpBuf,
+                            encoder, args, inBuf: cpActA, layer: layer, gateBuf: cpGateBuf, upBuf: cpUpBuf,
                             rows: totalRows, gateParamAddr: cpLinBase + offs.gate, upParamAddr: cpLinBase + offs.up,
                             swigluCountAddr: swigluCntAddr
                         )
 
                         encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                        encodeBatchLinear(encoder, args, inAddr: cpGateBuf.gpuAddress, w: layer.downProj, outBuf: cpActA, resBuf: cpActA, rows: totalRows, paramAddr: cpLinBase + offs.down)
+                        encodeBatchLinear(encoder, args, inAddr: cpGateBuf.gpuAddress, w: layer.downProj, outBuf: cpActA, resBuf: cpActB, rows: totalRows, paramAddr: cpLinBase + offs.down)
                     }
 
                     // Final CP RMSNorm -> cpActB, extract last row per slot (pass 0 only) -> lm_head[passIdx]
@@ -1817,45 +1806,24 @@ public final class Metal4TalkerBatchSession {
         rows: Int,
         paramAddr: UInt64
     ) {
-        let biasAddr = w.hasAddBias ? w.addBiasAddr : outBuf.gpuAddress
-        let resAddr = (resBuf ?? outBuf).gpuAddress
+        engine.bindLinear(inAddr: inAddr, w: w, outBuf: outBuf, resBuf: resBuf, paramAddr: paramAddr) {
+            args.setAddress($0, index: $1)
+        }
         let tile = batchRowTile(for: rows)
         let grid16 = MTLSize(width: (w.outFeatures + 15) / 16, height: (rows + tile - 1) / tile, depth: 1)
         let grid8 = MTLSize(width: (w.outFeatures + 7) / 8, height: (rows + tile - 1) / tile, depth: 1)
         let tg = MTLSize(width: 256, height: 1, depth: 1)
 
         switch w.encoding {
-        case .q4(let wAddr, let sAddr, let bAddr, _):
-            args.setAddress(inAddr, index: 0)
-            args.setAddress(wAddr, index: 1)
-            args.setAddress(sAddr, index: 2)
-            args.setAddress(bAddr, index: 3)
-            args.setAddress(biasAddr, index: 4)
-            args.setAddress(outBuf.gpuAddress, index: 5)
-            args.setAddress(resAddr, index: 6)
-            args.setAddress(paramAddr, index: 7)
+        case .q4:
             encoder.setComputePipelineState(engine.batchQ4GemvPipes[tile - 1])
             encoder.setArgumentTable(args)
             encoder.dispatchThreadgroups(threadgroupsPerGrid: grid16, threadsPerThreadgroup: tg)
-        case .q8(let wAddr, let sAddr, let bAddr, _):
-            args.setAddress(inAddr, index: 0)
-            args.setAddress(wAddr, index: 1)
-            args.setAddress(sAddr, index: 2)
-            args.setAddress(bAddr, index: 3)
-            args.setAddress(biasAddr, index: 4)
-            args.setAddress(outBuf.gpuAddress, index: 5)
-            args.setAddress(resAddr, index: 6)
-            args.setAddress(paramAddr, index: 7)
+        case .q8:
             encoder.setComputePipelineState(engine.batchQ8GemvPipes[tile - 1])
             encoder.setArgumentTable(args)
             encoder.dispatchThreadgroups(threadgroupsPerGrid: grid16, threadsPerThreadgroup: tg)
-        case .dense(let wAddr, _):
-            args.setAddress(inAddr, index: 0)
-            args.setAddress(wAddr, index: 1)
-            args.setAddress(biasAddr, index: 2)
-            args.setAddress(outBuf.gpuAddress, index: 3)
-            args.setAddress(resAddr, index: 4)
-            args.setAddress(paramAddr, index: 5)
+        case .dense:
             encoder.setComputePipelineState(engine.batchDenseGemvPipes[tile - 1])
             encoder.setArgumentTable(args)
             encoder.dispatchThreadgroups(threadgroupsPerGrid: grid8, threadsPerThreadgroup: tg)
@@ -1898,16 +1866,9 @@ public final class Metal4TalkerBatchSession {
             encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
             encodeBatchLinear(encoder, args, inAddr: inBuf.gpuAddress, w: layer.upProj, outBuf: upBuf, rows: rows, paramAddr: upParamAddr)
             encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-            let total = rows * layer.gateProj.outFeatures
-            args.setAddress(gateBuf.gpuAddress, index: 0)
-            args.setAddress(upBuf.gpuAddress, index: 1)
-            args.setAddress(gateBuf.gpuAddress, index: 2)
-            args.setAddress(swigluCountAddr, index: 3)
-            encoder.setComputePipelineState(engine.swigluPipe)
-            encoder.setArgumentTable(args)
-            encoder.dispatchThreadgroups(
-                threadgroupsPerGrid: MTLSize(width: (total + 255) / 256, height: 1, depth: 1),
-                threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
+            engine.encodeSwiGLU(
+                encoder, args, gate: gateBuf, up: upBuf, count: rows * layer.gateProj.outFeatures,
+                countAddr: swigluCountAddr
             )
         }
     }

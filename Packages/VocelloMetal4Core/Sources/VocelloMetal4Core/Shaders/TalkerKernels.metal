@@ -1687,15 +1687,15 @@ kernel void vocello_talker_rmsnorm_f32(
     }
 }
 
-kernel void vocello_talker_swiglu_f32(
-    device const float* gate [[buffer(0)]],
+// Each thread reads and replaces only its own gate element.
+kernel void vocello_talker_swiglu_inplace_f32(
+    device float* gate [[buffer(0)]],
     device const float* up [[buffer(1)]],
-    device float* out [[buffer(2)]],
-    constant uint32_t& count [[buffer(3)]],
+    constant uint32_t& count [[buffer(2)]],
     uint tid [[thread_position_in_grid]]
 ) {
     if (tid >= count) return;
-    out[tid] = talker_silu(gate[tid]) * up[tid];
+    gate[tid] = talker_silu(gate[tid]) * up[tid];
 }
 
 kernel void vocello_talker_vec_add_f32(

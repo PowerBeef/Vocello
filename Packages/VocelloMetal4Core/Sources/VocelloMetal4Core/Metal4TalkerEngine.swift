@@ -448,6 +448,9 @@ public final class Metal4TalkerEngine {
     public var weightFileBytes: Int { mapped.fileByteLength }
     public var weightBufferBytes: Int { mapped.buffer.length }
     private let residencySet: any MTLResidencySet
+    // Masked linear arguments still need distinct, resident bindings.
+    private let unusedBias: any MTLBuffer
+    private let unusedResidual: any MTLBuffer
     /// Pre-coalesced page-aligned byte spans for active Talker + Code Predictor weights
     /// (explicitly excluding the 315 MB `talker.model.text_embedding.*` table and
     /// `speaker_encoder.*` so `wake()` never prefetches cold pages via `MADV_WILLNEED`).
@@ -513,7 +516,7 @@ public final class Metal4TalkerEngine {
     private let q4PromptTails: PromptTails?
     private let q8PromptTails: PromptTails?
     let rmsNormPipe: any MTLComputePipelineState
-    let swigluPipe: any MTLComputePipelineState
+    private let swigluPipe: any MTLComputePipelineState
     let vecAddPipe: any MTLComputePipelineState
     let embedQ8Pipe: any MTLComputePipelineState
     let embedDensePipe: any MTLComputePipelineState
@@ -681,7 +684,7 @@ public final class Metal4TalkerEngine {
             self.q8PromptTails = nil
         }
         self.rmsNormPipe = try runtime.pipeline(named: "vocello_talker_rmsnorm_f32")
-        self.swigluPipe = try runtime.pipeline(named: "vocello_talker_swiglu_f32")
+        self.swigluPipe = try runtime.pipeline(named: "vocello_talker_swiglu_inplace_f32")
         self.vecAddPipe = try runtime.pipeline(named: "vocello_talker_vec_add_f32")
         self.embedQ8Pipe = try runtime.pipeline(named: "vocello_talker_embed_q8_f32")
         self.embedDensePipe = try runtime.pipeline(named: "vocello_talker_embed_dense_f32")
@@ -1089,7 +1092,9 @@ public final class Metal4TalkerEngine {
                 return view.byteOffset ..< (view.byteOffset + view.byteLength)
             }
         )
-        var residentBuffers: [any MTLBuffer] = [mapped.buffer]
+        self.unusedBias = try runtime.makeConstantBuffer(Float.zero, label: "Talker.UnusedBias")
+        self.unusedResidual = try runtime.makeConstantBuffer(Float.zero, label: "Talker.UnusedResidual")
+        var residentBuffers: [any MTLBuffer] = [mapped.buffer, unusedBias, unusedResidual]
         if let ptrsBuf = self.codecEmbedTablePtrsBuf {
             residentBuffers.append(ptrsBuf)
         }
@@ -2482,9 +2487,11 @@ public final class Metal4TalkerEngine {
                 )
             }
 
-            // 5. o_proj + residual into actA (in-place race-free!)
+            // 5. A holds the layer input. Q/K/V have finished reading B, so write
+            // the attention residual there. The MLP can reuse A as scratch
+            // before the down projection adds B and returns the result in A.
             encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-            encodeLinear(encoder, args, inAddr: sdpaBuf.gpuAddress, w: layer.oProj, outBuf: actA, resBuf: actA, rows: seqLen, paramAddr: linBase + offs.o)
+            encodeLinear(encoder, args, inAddr: sdpaBuf.gpuAddress, w: layer.oProj, outBuf: actB, resBuf: actA, rows: seqLen, paramAddr: linBase + offs.o)
 
             // 6 & 7. Post-attention RMSNorm + SwiGLU MLP (fused single-dispatch on M <= 4 Q4 decode!)
             encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
@@ -2492,7 +2499,7 @@ public final class Metal4TalkerEngine {
                case .q4(let gw, let gs, let gb, let ggs) = layer.gateProj.encoding,
                case .q4(let uw, let us, let ub, let ugs) = layer.upProj.encoding,
                ggs == ugs, !layer.gateProj.hasAddBias, !layer.upProj.hasAddBias {
-                args.setAddress(actA.gpuAddress, index: 0)
+                args.setAddress(actB.gpuAddress, index: 0)
                 args.setAddress(layer.postNorm.addr, index: 1)
                 args.setAddress(gw, index: 2)
                 args.setAddress(gs, index: 3)
@@ -2509,13 +2516,13 @@ public final class Metal4TalkerEngine {
                     threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
                 )
             } else {
-                encodeRMSNorm(encoder, args, inBuf: actA, norm: layer.postNorm, outBuf: actB, rows: seqLen, paramAddr: normBase + (layer.postNorm.isBF16 ? 0 : 64))
+                encodeRMSNorm(encoder, args, inBuf: actB, norm: layer.postNorm, outBuf: actA, rows: seqLen, paramAddr: normBase + (layer.postNorm.isBF16 ? 0 : 64))
                 encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                 if seqLen <= 4,
                    case .q4(let gw, let gs, let gb, let ggs) = layer.gateProj.encoding,
                    case .q4(let uw, let us, let ub, let ugs) = layer.upProj.encoding,
                    ggs == ugs, !layer.gateProj.hasAddBias, !layer.upProj.hasAddBias {
-                    args.setAddress(actB.gpuAddress, index: 0)
+                    args.setAddress(actA.gpuAddress, index: 0)
                     args.setAddress(gw, index: 1)
                     args.setAddress(gs, index: 2)
                     args.setAddress(gb, index: 3)
@@ -2531,27 +2538,20 @@ public final class Metal4TalkerEngine {
                         threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
                     )
                 } else {
-                    // gate and up projections read actB and write disjoint buffers concurrently.
-                    encodeLinear(encoder, args, inAddr: actB.gpuAddress, w: layer.gateProj, outBuf: gateBuf, rows: seqLen, paramAddr: linBase + offs.gate)
-                    encodeLinear(encoder, args, inAddr: actB.gpuAddress, w: layer.upProj, outBuf: upBuf, rows: seqLen, paramAddr: linBase + offs.up)
+                    // gate and up projections read actA and write disjoint buffers concurrently.
+                    encodeLinear(encoder, args, inAddr: actA.gpuAddress, w: layer.gateProj, outBuf: gateBuf, rows: seqLen, paramAddr: linBase + offs.gate)
+                    encodeLinear(encoder, args, inAddr: actA.gpuAddress, w: layer.upProj, outBuf: upBuf, rows: seqLen, paramAddr: linBase + offs.up)
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                    let total = seqLen * cfg.intermediateSize
-                    args.setAddress(gateBuf.gpuAddress, index: 0)
-                    args.setAddress(upBuf.gpuAddress, index: 1)
-                    args.setAddress(gateBuf.gpuAddress, index: 2)
-                    args.setAddress(tParams.swigluCountBuf.gpuAddress, index: 3)
-                    encoder.setComputePipelineState(swigluPipe)
-                    encoder.setArgumentTable(args)
-                    encoder.dispatchThreadgroups(
-                        threadgroupsPerGrid: MTLSize(width: (total + 255) / 256, height: 1, depth: 1),
-                        threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
+                    encodeSwiGLU(
+                        encoder, args, gate: gateBuf, up: upBuf, count: seqLen * cfg.intermediateSize,
+                        countAddr: tParams.swigluCountBuf.gpuAddress
                     )
                 }
             }
 
-            // 8. down_proj + residual into actA
+            // 8. down_proj + residual from B into A
             encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-            encodeLinear(encoder, args, inAddr: gateBuf.gpuAddress, w: layer.downProj, outBuf: actA, resBuf: actA, rows: seqLen, paramAddr: linBase + offs.down)
+            encodeLinear(encoder, args, inAddr: gateBuf.gpuAddress, w: layer.downProj, outBuf: actA, resBuf: actB, rows: seqLen, paramAddr: linBase + offs.down)
         }
 
         // Final Talker RMSNorm: actA -> actB
@@ -2996,7 +2996,7 @@ public final class Metal4TalkerEngine {
                 }
 
                 encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                encodeLinear(encoder, args, inAddr: state.cpSDPABuf.gpuAddress, w: layer.oProj, outBuf: state.cpActA, resBuf: state.cpActA, rows: sLen, paramAddr: linBase + offs.o)
+                encodeLinear(encoder, args, inAddr: state.cpSDPABuf.gpuAddress, w: layer.oProj, outBuf: state.cpActB, resBuf: state.cpActA, rows: sLen, paramAddr: linBase + offs.o)
 
                 // 6 & 7. Fused Post-Attention RMSNorm + Q4 Gate + Up + SwiGLU GEMV (weight-sharing R=2 on Pass 0)
                 encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
@@ -3004,7 +3004,7 @@ public final class Metal4TalkerEngine {
                    case .q4(let gw, let gs, let gb, let ggs) = layer.gateProj.encoding,
                    case .q4(let uw, let us, let ub, let ugs) = layer.upProj.encoding,
                    ggs == ugs, !layer.gateProj.hasAddBias, !layer.upProj.hasAddBias {
-                    args.setAddress(state.cpActA.gpuAddress, index: 0)
+                    args.setAddress(state.cpActB.gpuAddress, index: 0)
                     args.setAddress(layer.postNorm.addr, index: 1)
                     args.setAddress(gw, index: 2)
                     args.setAddress(gs, index: 3)
@@ -3022,12 +3022,12 @@ public final class Metal4TalkerEngine {
                         threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
                     )
                 } else {
-                    encodeRMSNorm(encoder, args, inBuf: state.cpActA, norm: layer.postNorm, outBuf: state.cpActB, rows: sLen, paramAddr: normBase + normRowBase + (layer.postNorm.isBF16 ? 0 : 64))
+                    encodeRMSNorm(encoder, args, inBuf: state.cpActB, norm: layer.postNorm, outBuf: state.cpActA, rows: sLen, paramAddr: normBase + normRowBase + (layer.postNorm.isBF16 ? 0 : 64))
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                     if case .q4(let gw, let gs, let gb, let ggs) = layer.gateProj.encoding,
                        case .q4(let uw, let us, let ub, let ugs) = layer.upProj.encoding,
                        ggs == ugs, !layer.gateProj.hasAddBias, !layer.upProj.hasAddBias {
-                        args.setAddress(state.cpActB.gpuAddress, index: 0)
+                        args.setAddress(state.cpActA.gpuAddress, index: 0)
                         args.setAddress(gw, index: 1)
                         args.setAddress(gs, index: 2)
                         args.setAddress(gb, index: 3)
@@ -3043,25 +3043,18 @@ public final class Metal4TalkerEngine {
                             threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
                         )
                     } else {
-                        encodeLinear(encoder, args, inAddr: state.cpActB.gpuAddress, w: layer.gateProj, outBuf: state.cpGateBuf, rows: sLen, paramAddr: linBase + offs.gate)
-                        encodeLinear(encoder, args, inAddr: state.cpActB.gpuAddress, w: layer.upProj, outBuf: state.cpUpBuf, rows: sLen, paramAddr: linBase + offs.up)
+                        encodeLinear(encoder, args, inAddr: state.cpActA.gpuAddress, w: layer.gateProj, outBuf: state.cpGateBuf, rows: sLen, paramAddr: linBase + offs.gate)
+                        encodeLinear(encoder, args, inAddr: state.cpActA.gpuAddress, w: layer.upProj, outBuf: state.cpUpBuf, rows: sLen, paramAddr: linBase + offs.up)
                         encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                        let total = sLen * cfg.cpIntermediateSize
-                        args.setAddress(state.cpGateBuf.gpuAddress, index: 0)
-                        args.setAddress(state.cpUpBuf.gpuAddress, index: 1)
-                        args.setAddress(state.cpGateBuf.gpuAddress, index: 2)
-                        args.setAddress(swigluCntAddr, index: 3)
-                        encoder.setComputePipelineState(swigluPipe)
-                        encoder.setArgumentTable(args)
-                        encoder.dispatchThreadgroups(
-                            threadgroupsPerGrid: MTLSize(width: (total + 255) / 256, height: 1, depth: 1),
-                            threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
+                        encodeSwiGLU(
+                            encoder, args, gate: state.cpGateBuf, up: state.cpUpBuf, count: sLen * cfg.cpIntermediateSize,
+                            countAddr: swigluCntAddr
                         )
                     }
                 }
 
                 encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                encodeLinear(encoder, args, inAddr: state.cpGateBuf.gpuAddress, w: layer.downProj, outBuf: state.cpActA, resBuf: state.cpActA, rows: sLen, paramAddr: linBase + offs.down)
+                encodeLinear(encoder, args, inAddr: state.cpGateBuf.gpuAddress, w: layer.downProj, outBuf: state.cpActA, resBuf: state.cpActB, rows: sLen, paramAddr: linBase + offs.down)
             }
 
             // Final CP RMSNorm + lm_head[passIdx] on last token -> cpLogitsBuf (fused single dispatch for Q4!)
@@ -3204,14 +3197,57 @@ public final class Metal4TalkerEngine {
             )
         }
         if let last {
-            // Same immutable inputs. Only the final partial row group is
-            // written here, even when the residual aliases the destination.
+            // Both dispatches read the same inputs and write disjoint rows.
             encoder.setComputePipelineState(last)
             encoder.setArgumentTable(args)
             encoder.dispatchThreadgroups(
                 threadgroupsPerGrid: MTLSize(width: columnGroups, height: 1, depth: 1), threadsPerThreadgroup: threads
             )
         }
+    }
+
+    // Shared by single, prefill and batch dispatch. Emit the exact argument
+    // slots so tests can check the bindings independently of numerical parity.
+    @inline(__always)
+    func bindLinear(
+        inAddr: UInt64, w: LinearWeights, outBuf: any MTLBuffer, resBuf: (any MTLBuffer)?,
+        paramAddr: UInt64, setAddress: (UInt64, Int) -> Void
+    ) {
+        let output = outBuf.gpuAddress
+        let residual = (resBuf ?? unusedResidual).gpuAddress
+        let bias = w.hasAddBias ? w.addBiasAddr : unusedBias.gpuAddress
+        precondition(output != residual && output != bias && residual != bias)
+        setAddress(inAddr, 0)
+        let slot: Int
+        switch w.encoding {
+        case .q4(let weight, let scales, let biases, _), .q8(let weight, let scales, let biases, _):
+            setAddress(weight, 1)
+            setAddress(scales, 2)
+            setAddress(biases, 3)
+            slot = 4
+        case .dense(let weight, _):
+            setAddress(weight, 1)
+            slot = 2
+        }
+        setAddress(bias, slot)
+        setAddress(output, slot + 1)
+        setAddress(residual, slot + 2)
+        setAddress(paramAddr, slot + 3)
+    }
+
+    func encodeSwiGLU(
+        _ encoder: any MTL4ComputeCommandEncoder, _ args: any MTL4ArgumentTable,
+        gate: any MTLBuffer, up: any MTLBuffer, count: Int, countAddr: UInt64
+    ) {
+        args.setAddress(gate.gpuAddress, index: 0)
+        args.setAddress(up.gpuAddress, index: 1)
+        args.setAddress(countAddr, index: 2)
+        encoder.setComputePipelineState(swigluPipe)
+        encoder.setArgumentTable(args)
+        encoder.dispatchThreadgroups(
+            threadgroupsPerGrid: MTLSize(width: (count + 255) / 256, height: 1, depth: 1),
+            threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
+        )
     }
 
     func encodeLinear(
@@ -3237,20 +3273,13 @@ public final class Metal4TalkerEngine {
         rows: Int,
         paramAddr: UInt64
     ) {
-        let biasAddr = w.hasAddBias ? w.addBiasAddr : outBuf.gpuAddress
-        let resAddr = (resBuf ?? outBuf).gpuAddress
+        bindLinear(inAddr: inAddr, w: w, outBuf: outBuf, resBuf: resBuf, paramAddr: paramAddr) {
+            args.setAddress($0, index: $1)
+        }
         let useGEMV = (rows <= 4)
 
         switch w.encoding {
-        case .q4(let wAddr, let sAddr, let bAddr, _):
-            args.setAddress(inAddr, index: 0)
-            args.setAddress(wAddr, index: 1)
-            args.setAddress(sAddr, index: 2)
-            args.setAddress(bAddr, index: 3)
-            args.setAddress(biasAddr, index: 4)
-            args.setAddress(outBuf.gpuAddress, index: 5)
-            args.setAddress(resAddr, index: 6)
-            args.setAddress(paramAddr, index: 7)
+        case .q4:
             if useGEMV {
                 let pipe = (rows >= 2) ? batchQ4GemvPipes[rows - 1] : q4GemvPipe
                 encoder.setComputePipelineState(pipe)
@@ -3266,15 +3295,7 @@ public final class Metal4TalkerEngine {
                 )
             }
 
-        case .q8(let wAddr, let sAddr, let bAddr, _):
-            args.setAddress(inAddr, index: 0)
-            args.setAddress(wAddr, index: 1)
-            args.setAddress(sAddr, index: 2)
-            args.setAddress(bAddr, index: 3)
-            args.setAddress(biasAddr, index: 4)
-            args.setAddress(outBuf.gpuAddress, index: 5)
-            args.setAddress(resAddr, index: 6)
-            args.setAddress(paramAddr, index: 7)
+        case .q8:
             if useGEMV {
                 let pipe = (rows >= 2) ? batchQ8GemvPipes[rows - 1] : q8GemvPipe
                 encoder.setComputePipelineState(pipe)
@@ -3290,13 +3311,7 @@ public final class Metal4TalkerEngine {
                 )
             }
 
-        case .dense(let wAddr, _):
-            args.setAddress(inAddr, index: 0)
-            args.setAddress(wAddr, index: 1)
-            args.setAddress(biasAddr, index: 2)
-            args.setAddress(outBuf.gpuAddress, index: 3)
-            args.setAddress(resAddr, index: 4)
-            args.setAddress(paramAddr, index: 5)
+        case .dense:
             if useGEMV {
                 let pipe = (rows >= 2) ? batchDenseGemvPipes[rows - 1] : denseGemvPipe
                 encoder.setComputePipelineState(pipe)

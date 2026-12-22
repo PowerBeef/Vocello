@@ -552,7 +552,7 @@ final class TalkerMetal4Tests: XCTestCase {
                                     separate.append(try Pass(runtime, "vocello_talker_q4_gate_up_swiglu_gemv_f32", fields, width: (size + 7) / 8))
                                 } else {
                                     let name = q8 ? "vocello_talker_q8_gemv_f32" : "vocello_talker_q4_gemv_f32"
-                                    let fields: [any MTLBuffer] = [normOut] + matrices[j] + [x, outputs[j], x, params]
+                                    let fields: [any MTLBuffer] = [normOut] + matrices[j] + [x, outputs[j], weight, params]
                                     // Q, K and V read the same normalized input and write disjoint outputs.
                                     separate.append(try Pass(runtime, name, fields, width: (size + 15) / 16, barrierBefore: j == 0))
                                 }
@@ -1235,9 +1235,82 @@ final class TalkerMetal4Tests: XCTestCase {
         }
     }
 
-    func testProductionPromptTailsRetainInPlaceResidualAndFallback() throws {
+    func testLinearBindingsKeepOptionalInputsDisjoint() throws {
+        let runtime = try TestMetal4Runtime.make()
+        let url = try Self.writeSyntheticTalker(withMTP: true, seed: Self.synthASeed)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let engine = try Metal4TalkerEngine(
+            weightsURL: url, runtime: runtime, mropeSection: [4, 2, 2], codecEosTokenId: 50, codecVocabSize: 48
+        )
+        let output = try runtime.makeSharedBuffer(byteCount: 256)
+        let skip = try runtime.makeSharedBuffer(byteCount: 256)
+        // Capture the actual argument slots. No dispatch uses these synthetic weight addresses.
+        let layouts: [(Metal4TalkerEngine.LinearEncoding, [UInt64])] = [
+            (.q4(weightAddr: 2, scalesAddr: 3, biasesAddr: 4, groupSize: 64), [1, 2, 3, 4]),
+            (.q8(weightAddr: 2, scalesAddr: 3, biasesAddr: 4, groupSize: 64), [1, 2, 3, 4]),
+            (.dense(weightAddr: 2, isF32: false), [1, 2])
+        ]
+        for (encoding, prefix) in layouts {
+            for bias in [UInt64(0), 5] {
+                let w = Metal4TalkerEngine.LinearWeights(
+                    encoding: encoding, addBiasAddr: bias, addBiasIsBF16: false, inFeatures: 64, outFeatures: 64
+                )
+                for enabled in [false, true] {
+                    var slots = [UInt64](repeating: 0, count: prefix.count + 4)
+                    engine.bindLinear(inAddr: 1, w: w, outBuf: output, resBuf: enabled ? skip : nil, paramAddr: 6) {
+                        slots[$1] = $0
+                    }
+                    XCTAssertEqual(Array(slots.prefix(prefix.count)), prefix)
+                    XCTAssertFalse(slots.contains(0))
+                    XCTAssertEqual(Set(slots).count, slots.count)
+                    if bias != 0 { XCTAssertEqual(slots[prefix.count], bias) }
+                    XCTAssertEqual(slots[prefix.count + 1], output.gpuAddress)
+                    if enabled { XCTAssertEqual(slots[prefix.count + 2], skip.gpuAddress) }
+                    XCTAssertEqual(slots.last, 6)
+                }
+            }
+        }
+    }
+
+    func testFallbackSwiGLUReplacesOnlyActiveGateValues() throws {
+        let runtime = try TestMetal4Runtime.make()
+        let url = try Self.writeSyntheticTalker(withMTP: true, seed: Self.synthASeed)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let engine = try Metal4TalkerEngine(
+            weightsURL: url, runtime: runtime, mropeSection: [4, 2, 2], codecEosTokenId: 50, codecVocabSize: 48
+        )
+        let active: [Float] = [-3, -0.25, 0, 0.5, 2]
+        let input = active + [Float](repeating: 17, count: 256 - active.count)
+        let factors = input.indices.map { Float($0 - 3) + 0.5 }
+        let gate = try runtime.makeSharedBuffer(copying: input)
+        let up = try runtime.makeSharedBuffer(copying: factors)
+        let count = try runtime.makeConstantBuffer(UInt32(active.count))
+        try runtime.submitAndWait(temporaryBuffers: [gate, up, count]) { encoder, args in
+            engine.encodeSwiGLU(
+                encoder, args, gate: gate, up: up, count: active.count, countAddr: count.gpuAddress
+            )
+        }
+        func read(_ buffer: any MTLBuffer) -> [Float] {
+            let ptr = unsafe buffer.contents().bindMemory(to: Float.self, capacity: input.count)
+            return unsafe Array(UnsafeBufferPointer(start: ptr, count: input.count))
+        }
+        let result = read(gate)
+        for i in active.indices {
+            let expected = active[i] / (1 + exp(-active[i])) * factors[i]
+            XCTAssertEqual(result[i], expected, accuracy: 1e-6)
+        }
+        XCTAssertEqual(result.dropFirst(active.count), input.dropFirst(active.count))
+        XCTAssertEqual(read(up), factors)
+    }
+
+    func testProductionPromptTailsPreserveSeparateResidualAndFallback() throws {
         typealias Tails = Metal4TalkerEngine.PromptTails
         let runtime = try TestMetal4Runtime.make()
+        let url = try Self.writeSyntheticTalker(withMTP: true, seed: Self.synthASeed)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let engine = try Metal4TalkerEngine(
+            weightsURL: url, runtime: runtime, mropeSection: [4, 2, 2], codecEosTokenId: 50, codecVocabSize: 48
+        )
         let width = 1_024, columns = 1_029
         for kind in ["q4", "q8"] {
             let full = try runtime.pipeline(named: "vocello_talker_\(kind)_gemm_tiled_f32")
@@ -1255,6 +1328,12 @@ final class TalkerMetal4Tests: XCTestCase {
             XCTAssertNil(tails.finalGroup(rows: 8, width: 512, columns: columns))
             XCTAssertNil(tails.finalGroup(rows: 9, width: width, columns: 512))
             let matrix = try packedMatrix(runtime, width: width, columns: columns, q8: kind == "q8", seed: 713)
+            let (w, s, b) = (matrix[0].gpuAddress, matrix[1].gpuAddress, matrix[2].gpuAddress)
+            let weights = Metal4TalkerEngine.LinearWeights(
+                encoding: kind == "q8" ? .q8(weightAddr: w, scalesAddr: s, biasesAddr: b, groupSize: 64)
+                    : .q4(weightAddr: w, scalesAddr: s, biasesAddr: b, groupSize: 64),
+                addBiasAddr: 0, addBiasIsBF16: false, inFeatures: width, outFeatures: columns
+            )
             for rows in [5, 9, 32, 33, 40, 41, 48, 49, 100, 129, 200, 263, 272, 273, 289] {
                 let active = tails.finalGroup(rows: rows, width: width, columns: columns)
                 if [5, 33, 40, 100, 129, 200, 263].contains(rows) {
@@ -1265,23 +1344,41 @@ final class TalkerMetal4Tests: XCTestCase {
                     XCTAssertNil(active)
                 }
                 let x = try runtime.makeSharedBuffer(copying: (0..<(width * rows)).map { Float($0 % 199 - 107) / 64 })
-                let params = try runtime.makeConstantBuffer(Metal4TalkerEngine.TalkerLinearParams(
-                    rows: UInt32(rows), inFeatures: UInt32(width), outFeatures: UInt32(columns), groupSize: 64, flags: 8
-                ))
-                func run(_ route: Tails?) throws -> Data {
-                    let y = try runtime.makeSharedBuffer(copying: (0..<(columns * rows)).map { Float($0 % 13) / 128 })
-                    let fields: [any MTLBuffer] = [x] + matrix + [y, y, y, params]
-                    try runtime.submitAndWait(temporaryBuffers: [x] + matrix + [y, params]) { encoder, args in
-                        for (slot, buffer) in fields.enumerated() {
-                            args.setAddress(buffer.gpuAddress, index: slot)
+                let count = columns * rows
+                let values = (0..<count).map { Float($0 % 13 - 6) / 128 }
+                let residual = try runtime.makeSharedBuffer(copying: values)
+                let bias = try runtime.makeConstantBuffer(Float.zero)
+                func run(production: Bool) throws -> [Float] {
+                    let y = try runtime.makeSharedBuffer(copying: [Float](repeating: .nan, count: count))
+                    let params = try runtime.makeConstantBuffer(engine.makeLinearParams(
+                        rows: rows, w: weights, addResidual: production
+                    ))
+                    let fields: [any MTLBuffer] = [x] + matrix + [bias, y, residual, params]
+                    try runtime.submitAndWait(temporaryBuffers: fields) { encoder, args in
+                        if production {
+                            engine.encodeLinear(
+                                encoder, args, inBuf: x, w: weights, outBuf: y, resBuf: residual,
+                                rows: rows, paramAddr: params.gpuAddress
+                            )
+                        } else {
+                            // Force full tiles with residual addition disabled. Add the skip on CPU below.
+                            for (slot, buffer) in fields.enumerated() { args.setAddress(buffer.gpuAddress, index: slot) }
+                            Metal4TalkerEngine.encodeQuantizedTiles(
+                                encoder, args, full, nil, width: width, columns: columns, rows: rows
+                            )
                         }
-                        Metal4TalkerEngine.encodeQuantizedTiles(
-                            encoder, args, full, route, width: width, columns: columns, rows: rows
-                        )
                     }
-                    return unsafe Data(bytes: y.contents(), count: y.length)
+                    let ptr = unsafe y.contents().bindMemory(to: Float.self, capacity: count)
+                    return unsafe Array(UnsafeBufferPointer(start: ptr, count: count))
                 }
-                XCTAssertTrue(try run(nil) == run(tails), "\(kind) \(rows) in-place rows")
+                let base = try run(production: false)
+                let result = try run(production: true)
+                let skip = unsafe residual.contents().bindMemory(to: Float.self, capacity: count)
+                let remaining = unsafe Array(UnsafeBufferPointer(start: skip, count: count))
+                XCTAssertTrue(remaining == values)
+                XCTAssertNil(result.indices.first {
+                    !result[$0].isFinite || result[$0].bitPattern != (base[$0] + values[$0]).bitPattern
+                }, "\(kind) \(rows) rows")
             }
         }
     }

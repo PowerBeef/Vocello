@@ -23,22 +23,21 @@ and energy advantages, especially on iPhone. The reference includes readings
 where 3.2.1 makes mistakes. A different reading with the same transcript still
 falls short of exact reproduction.
 
-**December 23 · [Metal matched the first attention residual](reference/metal4-mlx-audio-comparison.md#first-attention-residual-in-metal)
-in a private BF16 replay.** At `7f27f146` all 15,360 values at 11
+**December 23 · [Metal matched the first predictor layer](reference/metal4-mlx-audio-comparison.md#first-feed-forward-residual-in-metal)
+in a private BF16 replay.** At `0f8640d5` all 21,504 values at 15
 checkpoints matched 3.2.1 bit for bit on the first French Clone,
-frame 0, residual codebook 2. The replay started with the exact
-tagged projection of 536 and the first layer's two cached positions.
-The original Metal control matched 120 of 1,024 residual values after
-BF16 rounding. The new calculation matched all 1,024. It stopped
-before the feed-forward block. Production has not changed.
+frame 0, residual codebook 2. Rounding inside the SwiGLU sigmoid
+reproduced all 3,072 products. The final skip addition matched all
+1,024 values against 94 for the earlier rounded Metal control.
+This replay started with the tagged projection of 536 and two cached
+positions. It stopped at the end of layer 1. Production has not changed.
 
-Next, continue from the GPU-computed state in `r400-10-f0-bf16-dec23-01`.
-Use `r400-10-f0-layers-dec23-01` to check layer 1 post-attention
-normalization, SwiGLU, down projection and the next residual. Stop
-at the first mismatch. Keep production math and sampling unchanged.
-The private build cleanup preserved all ten evidence manifests and
-verified all 1,093 files. The isolated implementation and compiled
-shaders are retained with the replay.
+Next, extend `r400-10-f0-feed-dec23-01` through layers 2–5 in one
+bounded replay. Use the per-layer cache and direct checkpoints in
+`r400-10-f0-layers-dec23-01`. Carry the computed Metal state forward.
+Stop at the first mismatch. If all layers match, verify the final
+state against the saved 3.2.1 readout input. Keep production math,
+sampling and QC unchanged.
 
 The opt-in draw stream stays diagnostic. The bounded comparison at
 `6ecfcca2` matched none of 22 delivered pairs. Both engines refused the

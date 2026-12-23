@@ -46,7 +46,7 @@
         "R400-08",
         "R400-09"
       ],
-      "notes": "At 7f27f146 an isolated Metal BF16 calculation reproduced the first French Clone predictor attention residual on frame 0 book 2 from the tagged projection of 536 and two cached positions. All 15,360 values at 11 checkpoints matched bit for bit, including 1,024 of 1,024 residual values versus 120 in the prior rounded Metal control. No audio or performance test. Next continue from that computed state through the first feed-forward block, checking normalization, SwiGLU, down projection and residual in order. Stop at the first mismatch. Keep production and QC unchanged. The draw experiment matched 0 of 22 delivered pairs. Efficiency remains unverified."
+      "notes": "At 0f8640d5 a private Metal BF16 calculation matched all 21,504 values at 15 checkpoints through predictor layer 1 on the first French Clone, frame 0 book 2, starting with the tagged projection of 536 and two cached positions. All 6,144 feed-forward values matched, including 3,072 SwiGLU products with rounding inside the sigmoid. Next carry the computed state through layers 2–5 in one bounded replay with the saved per-layer history. Stop at the first mismatch. If all layers match, verify the final state entering the 3.2.1 readout. Production and QC unchanged. The draw experiment matched 0 of 22 delivered pairs. Efficiency remains unverified."
     }
   ]
 }

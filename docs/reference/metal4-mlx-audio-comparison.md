@@ -756,10 +756,8 @@ ends before the first feed-forward block. No logits, codes or speech
 were generated. Exact speech and recovery of the Korean and Mandarin
 readings remain unverified.
 
-**Next step.** Continue from the computed residual through the first
-feed-forward block. Compare the saved post-attention normalization,
-SwiGLU result, down projection and residual in order. Stop at the
-first mismatch. Keep production, the sampler and QC unchanged.
+The [first feed-forward replay](#first-feed-forward-residual-in-metal)
+below carries the computed state through the rest of the layer.
 
 Private evidence `r400-10-f0-bf16-dec23-01` includes the source delta,
 optimized executable, compiled shaders, model digest, data offsets,
@@ -767,6 +765,72 @@ optimized executable, compiled shaders, model digest, data offsets,
 from the private QC root. The cleanup retained the replay products
 and removed reproducible compiler intermediates. All 1,093 entries
 across the ten manifests verified afterward.
+
+## First feed-forward residual in Metal
+
+**December 23 · The isolated Metal calculation matched the complete
+first predictor layer on this row.** All 6,144 values at the four
+feed-forward checkpoints matched the tagged 3.2.1 capture bit for bit.
+Including the 11 attention checkpoints, the first native run matched
+21,504 values across 15 checkpoints.
+
+The private optimized build at `0f8640d5` started with the same tagged
+projection of 536 and cached positions 0 and 1. It recomputed attention,
+checked its outputs against both the tagged capture and the previous
+Metal replay, then fed its own GPU residual into the feed-forward block.
+The host stopped progression on any mismatch. Reference vectors
+were used only for comparison.
+
+| Feed-forward checkpoint | Earlier Metal rounded to BF16 | Isolated Metal | Values checked |
+| --- | ---: | ---: | ---: |
+| Post-attention RMS normalization | — | 1,024 | 1,024 |
+| SwiGLU product | 222 | 3,072 | 3,072 |
+| Down projection | 86 | 1,024 | 1,024 |
+| State after skip addition | 94 | 1,024 | 1,024 |
+
+The earlier fused computation did not expose its internal normalization
+directly. The tagged trace did not record the gate and up projections
+separately. Both Metal projections matched all 3,072 values each in
+an independent CPU reconstruction using the verified Q4 weights.
+Those comparisons are excluded from the 21,504 tagged values.
+
+### Rounding inside SwiGLU
+
+We reused the attention replay's RMS and Q4 arithmetic. For gate
+value `g`, up value `u` and BF16 rounding `B`, the Metal kernel used
+the following sequence with FP32 storage.
+
+```text
+e = B(exp(abs(g)))
+y = B(1 / B(1 + e))
+s = y if g < 0 else B(1 - y)
+product = B(B(g * s) * u)
+```
+
+With the same GPU gate and up values, the CPU check matched 1,593
+of 3,072 products when rounding only the final product. Rounding
+the SiLU result as well matched 1,903. Also rounding the sigmoid
+output matched 2,091. Rounding inside the sigmoid as shown above
+matched all 3,072. Metal then applied the Q4 down projection and
+rounded the sum with the attention residual to BF16.
+
+This is one row from the first French cross-language Clone at frame 0,
+residual codebook 2. The replay used separate dispatches and checks.
+It tested no later layer, sampling, speech, performance or device
+behavior. Production and the QC harness remain unchanged.
+
+**Next step.** Carry the computed state through layers 2–5 in one
+bounded replay using each layer's saved two-position history. Compare
+the available tagged checkpoints in order. Stop on the first mismatch.
+If all four layers match, compare the final state to the saved 3.2.1
+readout input before drawing any conclusion about code selection.
+
+Private evidence `r400-10-f0-feed-dec23-01` contains the source delta,
+compiled shaders, executable, CPU checks, native outputs and summary.
+The initial CPU preflight stopped on a stale revision guard before
+reading weights. The corrected preflight pinned the clean checkout.
+Verify `evidence.sha256` from the private QC root. All 1,130 files in
+the eleven manifests verified after removing temporary build products.
 
 ## Historical overview
 

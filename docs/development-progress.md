@@ -23,21 +23,21 @@ and energy advantages, especially on iPhone. The reference includes readings
 where 3.2.1 makes mistakes. A different reading with the same transcript still
 falls short of exact reproduction.
 
-**December 23 · [The five-layer replay](reference/metal4-mlx-audio-comparison.md#five-predictor-layers-on-identical-inputs)
-found differences before the first attention scores.** At `d0667335`
-both optimized observers reproduced their original French Clone audio
-and scores. With the same tagged cache and projection of 536, the first
-query, key and value projections differed. Reconstructing intermediate
-BF16 rounding in the Q4 offsets matched all 4,096 MLX values on the
-tagged normalized input. The same calculation on each recorded branch
-input matched 10,237 of 10,240 MLX output projection values. The shared
-readout still gave 1287 for Metal against 1398 for MLX.
+**December 23 · [The first attention exchange](reference/metal4-mlx-audio-comparison.md#first-attention-replay-and-input-exchange)
+identified the value vector as the largest individual contributor.**
+At `6d0f98dd`, both isolated GPU controls matched the saved first
+French Clone attention, output projection and residual state exactly.
+Giving Metal the MLX value vector reduced the attention gap by 61%.
+All three vectors reduced it by 76%, but only 28% after the residual
+addition. This replay stopped there. The prior full predictor still
+gave 1287 for Metal against 1398 for MLX with the shared readout.
 
-Next, use the saved layer 1 vectors in `r400-10-f0-layers-dec23-01`
-to check attention through the first residual addition. Reproduce
-each engine's original attention output before exchanging query,
-key and value inputs. Keep the cache fixed. Stop if the controls
-fail. Keep production math and sampling unchanged.
+Next, test the 3.2.1 rounding steps in an isolated Metal calculation
+from the exact projection of 536 through the first attention residual.
+Use `r400-10-f0-layers-dec23-01` and `r400-10-f0-attn-dec23-01`
+for the fixed cache, direct GPU controls and arithmetic. Use the
+corrected CPU check `cpu-02.json`. Stop at the first mismatch.
+Keep production math and sampling unchanged.
 
 The opt-in draw stream stays diagnostic. The bounded comparison at
 `6ecfcca2` matched none of 22 delivered pairs. Both engines refused the

@@ -592,16 +592,107 @@ samples) respectively. No forced state fed synthesis. This single
 decision cannot establish speech quality, efficiency or a cause for
 Korean omissions or Mandarin slowdown.
 
-**Next step.** Use the saved first-layer Q, K, V and cache to check
-the attention calculation through the first residual addition. Start
-with each engine's own recorded inputs. Require reproduction of the
-original attention outputs before exchanging Q, K and V to separate
-projection differences from attention arithmetic. Keep production
-and the QC harness unchanged.
+The [first attention replay](#first-attention-replay-and-input-exchange)
+below uses the saved Q, K, V and cache through the first residual addition.
 
 Private evidence `r400-10-f0-layers-dec23-01` contains the plan,
 source changes, control receipts, captured vectors, `math.json` and
 `summary.json`. Verify `evidence.sha256` from the private QC root.
+
+## First attention replay and input exchange
+
+**December 23 · The value vector had the largest individual effect
+in both directions.** Giving Metal all three MLX vectors reduced the
+attention RMS difference by 76.12%. After the output projection and
+residual addition the reduction was only 27.81%. Replacing the inputs
+alone cannot reproduce the first MLX residual state on this example.
+
+### Controls and scope
+
+We used the [saved first layer](#five-predictor-layers-on-identical-inputs)
+from the first French Clone request at frame 0, residual codebook 2.
+The reference and Metal received the same projection of 536 on the
+skip path and the same keys and values for positions 0 and 1. We
+exchanged the raw projections before head normalization and rotation.
+Each engine computed position 2 itself. The check covered all 16 query
+heads, eight key/value heads and 128 dimensions per head.
+
+The private optimized CLI used the tagged 3.2.1 MLX operations in
+eager mode and dispatched the previous compiled Metal shaders separately.
+Before any exchange, **each** reproduced all 2,048 attention values,
+1,024 output projection values and 1,024 residual values bit for bit
+against its earlier full predictor capture. We verified every input,
+both cache prefixes, the new stored value vector and the residual
+sum in every case. No new speech or downstream codes were generated.
+
+### What changed when the inputs moved
+
+Each entry is the RMS difference from the **unchanged donor engine**.
+The first two numerical columns compare attention before output projection.
+The last two compare the state after the residual addition. The skip
+input is identical throughout. The percentages in the text measure
+reductions relative to the original gap. Effects do not add linearly.
+
+| Input replaced | Attention, MLX → Metal | Attention, Metal → MLX | State, MLX → Metal | State, Metal → MLX |
+| --- | ---: | ---: | ---: | ---: |
+| None | 0.0008858 | 0.0008858 | 0.0006086 | 0.0006086 |
+| Query only | 0.0008530 | 0.0008495 | 0.0005830 | 0.0005984 |
+| Key only | 0.0008713 | 0.0008743 | 0.0005979 | 0.0005947 |
+| Value only | 0.0003484 | 0.0003829 | 0.0004739 | 0.0004805 |
+| All three | 0.0002115 | 0.0002735 | 0.0004393 | 0.0005097 |
+
+Exchanging V alone reduced the attention difference by 60.67% into
+Metal and 56.77% into MLX. Changing Q or K alone reduced it by at
+most 4.10%. This identifies sensitivity to V on one row. It does
+not establish a defective value projection.
+
+**Transfer precision matters.** The MLX vectors expand exactly to
+FP32. In the reverse direction, all 4,096 Metal inputs changed on
+conversion to BF16. Rounding those inputs in Metal alone moved its
+attention output by 0.0001806 RMS. With both engines using those same
+rounded Metal inputs the attention gap was 0.0001951 and the residual
+gap was 0.0004897. For both shared input sets all 1,024 newly stored V
+values matched. The newly normalized and rotated K still differed.
+Metal stores that key in FP16 and MLX in BF16.
+
+### Reconstructing the remaining difference
+
+The CPU reconstruction used the verified normalization weights,
+split-half rotation at position 2, three cache entries and two
+query heads per key/value head. With MLX inputs, BF16 rounding before
+and after the normalization gain and after rotation reproduced every
+normalized and rotated Q and K value. Rounding Metal's attention
+output to BF16 matched 1,629 of 2,048 MLX values on those inputs.
+Using the MLX rotated query and stored key in the CPU calculation
+matched 2,047. The last value differed by 0.00000191. A second
+calculation using FP32 partial sums also missed that value. On the
+shared rounded Metal inputs the same reconstruction matched 2,048.
+These approximations do not identify the GPU reduction order.
+
+The CPU check initially read short JSON decimals directly into FP64.
+That hid the one difference on the original MLX row. The corrected
+calculation restores the original FP32 values before widening. Use
+`cpu-02.json`. The native controls and exchange measurements already
+used FP32 round trips and are unchanged.
+
+With the original MLX attention output held fixed, the earlier Q4
+offset rounding calculation again matched all 1,024 MLX output
+projection values. Rounding only at the end matched 171. Matching
+the attention calculation alone therefore leaves a separate projection
+precision issue. This replay stops at the first residual and cannot
+show whether the selected code, Korean reading or Mandarin pace changes.
+
+**Next step.** Try the 3.2.1 rounding sequence in an isolated Metal
+calculation from the saved projection of 536 through this first
+residual. Check the projected Q, K and V, head normalization and
+rotation, attention result, output projection and skip sum against
+the saved MLX values. Stop at the first mismatch. Keep production
+and QC unchanged.
+
+Private evidence `r400-10-f0-attn-dec23-01` includes the plan at
+`6d0f98dd`, diagnostic source, binary and library receipts, controls,
+exchanges, both CPU checks and `summary.json`. Verify `evidence.sha256`
+from the private QC root.
 
 ## Historical overview
 

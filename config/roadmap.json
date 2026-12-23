@@ -46,7 +46,7 @@
         "R400-08",
         "R400-09"
       ],
-      "notes": "At 6ecfcca2 native 3.2.1 draws recovered the first French Clone primary and residual. Frame 0 residual 2 split at 1398 on MLX versus 1380 on Metal. Next inspect the actual GPU draw and score row there using the retained streaming controls. Both engines passed eight repeats. None of 22 delivered pairs matched. The same Korean seed was refused twice, one section earlier on experimental Metal. Keep Philox as default. Efficiency remains unverified."
+      "notes": "On the first French Clone request with native 3.2.1 draws, the GPU capture at 82ba023d reproduced twice. Frame 0 residual 2 consumed the exact MLX draw. Under either top-50 rule MLX scores chose 1398 and Metal scores chose 1380. Final BF16 rounding chose 1287. Next compare the input to final predictor normalization and both head 1 projections on an identical vector. Keep the sampler unchanged. The diagnostic matched 0 of 22 delivered pairs. Efficiency remains unverified."
     }
   ]
 }

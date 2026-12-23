@@ -163,18 +163,89 @@ reciprocal temperature scaling also chose 1398. This rules out a cutoff
 tie or exact-boundary comparison alone **on this row**.
 
 The split precedes feedback from a completed group and waveform decoding.
-We did not read back the Metal scores or the uniform consumed by the GPU at
-that pass. Next, capture just that decision with the same request, primary
-444 and first residual 536. Verify the uniform and compare both score rows
-under both filters before changing arithmetic. Preserve the exact streaming
-control. The result does not establish perceived quality, device efficiency
-or the cause of the Korean and Mandarin failures.
+The [live score capture](#frame-0-residual-2-on-the-gpu) below checks the
+draw and the scores on the Metal side.
 
 Private evidence `r400-10-draws-dec23-01` includes the plan, floor,
 `comparison-02`, `trace-01/decision.json` and `summary.json`. Verify
 `evidence.sha256` from the private QC root. The first attempt stopped
 on a missing telemetry marker. Its two recordings reproduced after the
 writer correction and are excluded from the counts.
+
+## Frame 0 residual 2 on the GPU
+
+**December 23 · The same draw selected different codes because the
+predictor scores differed.** This is the first French cross-language Clone
+request with the diagnostic 3.2.1 draw stream. The primary was 444 and the
+first residual was 536 in both engines. These matching IDs do not establish
+equal hidden states or predictor caches.
+
+An isolated optimized export of `82ba023d` saved the 2,048 raw scores,
+temperature-scaled scores, weights, draw, target and cumulative sums inside
+the ranked GPU sampler, before the next pass reused its buffers. The host
+read the values after the usual frame wait. Both streaming runs reproduced
+all 107,520 samples of the experimental Metal recording and its complete
+first group. Both 24,704-byte GPU captures were identical. The tagged MLX
+streaming observation matched all 96,480 samples of the signed release.
+
+The same key sequence produced **0.698376298** in MLX. Its Float32 bits
+(`0x3f32c8ca`) matched the Swift draw, bound parameter and GPU value.
+Each engine visits retained codes in ascending ID order. The intervals
+below include the lower endpoint and exclude the upper endpoint.
+
+| Score source | Interval for 1380 | Interval for 1398 | Code chosen |
+| --- | --- | --- | ---: |
+| Tagged MLX, reconstructed from filtered scores | 0.691987–0.695238 | 0.695238–0.780250 | 1398 |
+| Metal, measured through 1380 | 0.698183–0.701362 | Starts at 0.701362 | 1380 |
+
+Metal's draw landed 0.000193 above the lower boundary. An independent
+double-precision reconstruction from Metal's raw scores recovered both
+boundaries of 1380 within 0.0000002. The GPU's accumulation error cannot
+account for this switch. Neither choice was an exact boundary hit.
+
+### What moved the boundary
+
+Replaying the captured rows with the same key in local MLX 0.32.3 and
+checking independently on CPU gave these choices. Each rule recomputes
+the retained IDs from its input row. The MLX replay also recovered the
+tagged observer's filtered scores exactly on the reference row.
+
+| Raw scores | Exact 50 after division | Inclusive cutoff after reciprocal scaling |
+| --- | ---: | ---: |
+| MLX | 1398 | 1398 |
+| Metal | 1380 | 1380 |
+
+Both rules kept 50 codes on each row. The rows shared 48 IDs. Both
+ranked 492 first and 1398 second. The score gap between 1398 and 1380
+was close (2.9375 on MLX, 2.9387 on Metal), yet the cumulative probability
+through 1380 shifted by 0.006125 across the full distribution.
+
+Forcing a fixed set of IDs in a double-precision replay separated which
+codes survived from their relative weights. MLX scores selected 1398
+with either set. Metal scores selected 1287 with the MLX set and 1380
+with their own. Changing membership alone cannot recover 1398.
+
+Rounding only the final Metal scores to BF16 matched 292 of 2,048 raw
+MLX scores. It chose 1287 with all four possible tie resolutions for
+the last slot and with the inclusive 53-code set. This leaves earlier
+rounding and quantized projection arithmetic open.
+
+**Next decision.** At the same pass, compare the vectors entering final
+predictor RMS normalization and output head `lm_head[1]`. Apply both
+projection calculations to an identical normalized vector using the
+[existing Q4 work](#residual-bindings-and-q4-rounding). Keep the draw
+fixed. If the choice follows the vector, trace the incoming state. If
+it follows the projection, isolate that arithmetic. Keep the sampler
+unchanged. This one decision does not establish an audible defect or
+explain the Korean and Mandarin failures.
+
+Private evidence `r400-10-f0-b2-dec23-01` contains the source delta,
+build receipt, two streaming captures, fixed-row replay and `summary.json`.
+Verify `evidence.sha256` from the private QC root. The first verification
+stopped because host JSON fields serialized in different orders. Decoded
+objects and canonical digests matched on recheck of the saved files.
+The GPU byte comparison passed on both checks. No speech was regenerated
+to resolve this discrepancy.
 
 ## Historical overview
 

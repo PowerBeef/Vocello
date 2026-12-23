@@ -23,19 +23,23 @@ and energy advantages, especially on iPhone. The reference includes readings
 where 3.2.1 makes mistakes. A different reading with the same transcript still
 falls short of exact reproduction.
 
-**December 23 · [Native 3.2.1 draws](reference/metal4-mlx-audio-comparison.md#native-321-draws-on-the-first-french-clone-request)
-at `6ecfcca2` recovered the first two choices.** On the first French Clone
-request Metal changed its primary from 439 to 444 and matched residual 536.
-The next split is frame 0, residual 2. MLX chose 1398 and Metal chose 1380.
-Both engines passed eight repeat controls. None of 22 delivered pairs
-matched the signed release. Both refused the same Korean seed twice, with
-Metal refusing one section earlier. Keep this option diagnostic only.
+**December 23 · [Frame 0, residual 2](reference/metal4-mlx-audio-comparison.md#frame-0-residual-2-on-the-gpu)
+split on the predictor scores.** The isolated Metal capture at `82ba023d`
+reproduced the first French Clone recording twice. After 444 and 536,
+the GPU consumed the exact MLX draw. Under either top-50 rule the MLX
+row chose 1398 and the Metal row chose 1380. Rounding Metal's final scores
+to BF16 chose 1287. Keep the sampler unchanged.
 
-Next, inspect the Metal predictor scores and actual draw at that one
-decision. Check the filtered cumulative probabilities against the retained
-MLX row in `r400-10-43e079dd-first-01`. Use the verified recordings and
-trace in `r400-10-draws-dec23-01`. Stop if the trace fails to reproduce
-the streaming output. Keep the QC harness unchanged. Preserve
+Next, compare the inputs to final predictor normalization and head 1
+at that pass. Apply both output projections to the same normalized vector.
+Use `r400-10-f0-b2-dec23-01` for the GPU capture, `r400-10-43e079dd-first-01`
+for the tagged MLX observer and `r400-10-draws-dec23-01` for the streaming
+controls. Stop if either trace fails to reproduce its own output.
+
+The opt-in draw stream stays diagnostic. The bounded comparison at
+`6ecfcca2` matched none of 22 delivered pairs. Both engines refused the
+same Korean seed twice, with Metal stopping one section earlier.
+Keep the QC harness unchanged. Preserve
 the [independent comparison](reference/telemetry-and-benchmarking.md#compare-shipped-321-with-current-metal)
 as the output check. Keep the same seeds and follow RF-57 before changing
 samples. No efficiency, quality or device conclusion follows from this run.

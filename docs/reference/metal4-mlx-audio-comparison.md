@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-22
+reviewed: 2026-12-23
 summary: Retained Mac comparisons between Metal 4 and the released MLX engine, including sampling differences, speech regressions and completed experiments.
 sourceOfTruth:
   - Sources/VocelloCLI/CLIBatchExecution.swift
@@ -24,6 +24,8 @@ sourceOfTruth:
   - Tests/VocelloCoreTests/Metal4SpeechTraceTests.swift
   - Tests/VocelloCoreTests/Metal4Qwen3ReferenceTests.swift
   - scripts/qwen3_history.py
+  - scripts/pcm_identity.py
+  - scripts/qc/bridge_render.py
   - scripts/qwen3_full_history.py
   - scripts/qwen3_precision.py
   - scripts/qwen3_reading.py
@@ -40,6 +42,74 @@ sourceOfTruth:
   - scripts/qc/slew_feasibility.py
 ---
 # What changed in Mac speech between MLX and Metal 4
+
+## First decision on the bounded Mac comparison
+
+On December 23, `43e079dd` failed [the independent CLI comparison](telemetry-and-benchmarking.md#compare-shipped-321-with-current-metal)
+against the signed 3.2.1 package (`1d0cd995`). The run verified the receipt,
+installer and executable signatures, payload, model catalog, installed files
+and optimized Metal build with its shader bundle. The candidate used Xcode
+27.3 on macOS 27.3. This run assessed output only.
+
+Eight cases with two seed sets and a repeat of the first set gave 24 attempts
+per engine. All eight repeats on each engine reproduced their original PCM or
+refusal signature. Both engines delivered 22 times and refused twice. The
+refusals were the same Korean request and its repeat, both at the second
+section for QC. Their saved section audio and recovery records differed.
+The other Korean seed delivered the complete join on both engines.
+
+**No delivered pair matched.** The first difference occurred at sample zero
+in 17 pairs and at samples 1–3 in the other five (24 kHz mono, signed 16-bit).
+Lengths differed in 21 pairs. Each engine reproduced all 22 of its own
+delivered recordings from `mac-bridge-dec14-01`. Counts include repeats.
+These comparisons measure exact reproduction. They cannot rate perceptual
+quality or determine which reading is more accurate.
+
+### The first French Clone decision
+
+The first request and its repeat both diverged at sample zero. The existing
+non-streaming batch trace reproduced Metal exactly. On MLX it reproduced the
+length but differed from the signed CLI starting at sample 5. We kept that
+control and checked the original streaming route with isolated diagnostic
+copies. The tagged MLX observer reproduced all 96,480 signed samples. The
+Metal readback after the first GPU submission reproduced all 97,920 candidate
+samples. MLX also matched all 52 groups of the batch trace. Metal matched
+its first batch group. Both prompts had 236 rows. Equal length alone cannot
+establish equal embeddings.
+
+**Frame 0, primary code.** The Talker made a different choice before any
+residual prediction, generated feedback or waveform decoding. Both engines
+ranked code 760 first. Their top 50 shared 49 IDs and their filtered
+distributions differed by 0.02815 in total variation. We verified the first
+16 MLX keys against the observer, reconstructed the first Philox draw and
+reproduced both native selections. Each row holds scores and filtering
+fixed while changing the draw. This is a replay of the first choice only.
+
+| First Talker scores | Top-k filter | MLX draw 0.31106716 | Metal draw 0.01012129 |
+| --- | --- | ---: | ---: |
+| MLX | MLX | 444 | 439 |
+| MLX | Metal | 444 | 439 |
+| Metal | MLX | 444 | 439 |
+| Metal | Metal | 444 | 439 |
+
+The closest draw was still 0.00649 from a cumulative probability boundary.
+For this choice the draw alone explains the split. The differences in scores
+did not change either choice. This finding does not explain the causes of
+the score differences, later choices or the Korean and Mandarin failures.
+
+The next inference change to evaluate is a native implementation of 3.2.1's
+request-local key splitting and uniform draws, preserving the order of the
+Talker and the 15 predictor passes. Use the observed keys and first choice
+as a local check. Keep MLX test-only. Matching this code cannot establish
+final PCM parity, and the two MLX delivery paths show why the streaming
+route matters. No production sampling or QC policy changed.
+
+Private evidence IDs are `r400-10-43e079dd-01` for the independent comparison
+and `r400-10-43e079dd-first-01` for the decision, including the failed batch
+control, exact streaming checks and `choice.json`. Verify the latter's
+`evidence.sha256` from the private QC root.
+
+## Historical overview
 
 The maintainer retired the R400-09 recovery plan on December 22.
 The [roadmap](../ROADMAP.md) now targets exact reproduction of shipped

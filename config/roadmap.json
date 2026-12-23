@@ -33,7 +33,7 @@
         "mac",
         "iphone"
       ],
-      "updated": "2026-12-22",
+      "updated": "2026-12-23",
       "legacyIds": [
         "R400-00",
         "R400-01",
@@ -45,7 +45,8 @@
         "R400-07",
         "R400-08",
         "R400-09"
-      ]
+      ],
+      "notes": "At 43e079dd both engines reproduced all eight repeat controls. They agreed on delivery for 24 Mac attempts, with different refusal details. None of the 22 delivered pairs matched. The first French Clone primary followed the random draw with either score row and either filter. Evaluate native 3.2.1 draw compatibility next. Efficiency remains unverified."
     }
   ]
 }

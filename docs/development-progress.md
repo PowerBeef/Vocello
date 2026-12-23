@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-22
+reviewed: 2026-12-23
 summary: Current resume checkpoint; config/roadmap.json owns open work, config/roadmap-archive.json holds finished work, and older narrative lives in git history.
 sourceOfTruth:
   - config/roadmap.json
@@ -23,14 +23,21 @@ and energy advantages, especially on iPhone. The reference includes readings
 where 3.2.1 makes mistakes. A different reading with the same transcript still
 falls short of exact reproduction.
 
-The validation tooling now checks [independent Mac CLI outputs](reference/telemetry-and-benchmarking.md#compare-shipped-321-with-current-metal),
-the complete synthetic Metal test roster and calibration provenance. The local
-Mac run passed all 91 synthetic tests directly and 2,129 host tests. Eight
-fixture-only host tests were skipped. The generic iOS builds passed. No new
-speech or performance results accompany these changes. The short Mac comparison
-cannot cover every path, language or iPhone. Reuse compatible device baselines.
-Energy efficiency remains unverified. The earlier recovery
-sequence and backlog are retired. Keep 3.2.1 public and 4.0 on hold.
+**December 23 · The [bounded Mac run](reference/metal4-mlx-audio-comparison.md#first-decision-on-the-bounded-mac-comparison)
+at `43e079dd` failed exact parity.** Eight repeat controls passed per engine.
+Both delivered 22 of 24 attempts and refused the same two. No delivered pair
+matched, including the completed Korean join. Refusal details differed.
+The first French Clone request split at frame 0, before the Code Predictor.
+Each streaming diagnostic reproduced its own engine's final samples exactly.
+With either engine's first scores and either filter, the MLX draw chose 444
+and the Metal draw chose 439.
+
+Next, evaluate 3.2.1-compatible random draws in the native sampler. Start
+with the retained first-frame keys and the original streaming route. Preserve
+the [independent comparison](reference/telemetry-and-benchmarking.md#compare-shipped-321-with-current-metal)
+as the output check. Keep the same seeds and follow RF-57 before changing
+samples. No efficiency, quality or device conclusion follows from this run.
+Reuse compatible device baselines. Keep 3.2.1 public and 4.0 on hold.
 The old roadmap is available in Git at `8737ec4b`.
 
 The same seed currently gives the engines [different random draws](reference/metal4-mlx-audio-comparison.md#why-the-audio-codes-diverged).
@@ -40,7 +47,13 @@ generation from the same request can demonstrate end-to-end parity. Where
 
 The [root cause classifications](reference/metal4-speech-root-causes.md)
 and [research review](reference/metal4-speech-diagnosis.md) preserve the evidence
-on Korean omissions and Mandarin slowdown. No operation qualified for a change.
+on Korean omissions and Mandarin slowdown. Their causes remain open.
+
+### December 22, 2026 · Validation at the preceding checkpoint
+
+The local Mac run passed all 91 synthetic Metal tests directly and 2,129
+host tests. Eight fixture-only host tests were skipped. The generic iOS
+builds passed. These results covered the validation tooling and builds.
 
 ## Historical findings from the retired roadmap
 

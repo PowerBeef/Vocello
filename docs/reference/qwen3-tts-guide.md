@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-21
+reviewed: 2026-12-23
 summary: Qwen3-TTS 1.7B architecture, conditioning, numerical checks, timing, memory and engineering decisions for the Metal 4 engine. Includes historical 3.x research.
 sourceOfTruth:
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Config.swift
@@ -301,8 +301,9 @@ they contribute. With the deployed state fixed, then try Q8 for the input
 projection, output heads, attention, feed-forward layers, both layer sets
 and the entire predictor. Use the same rounding as the matched conversion.
 Use a temporary uniform Q8 reconstruction to compare higher Talker
-precision separately and in combination with predictor precision. Allow
-4 GiB of free space. Compare stop probabilities and terminal decisions
+precision separately and in combination with predictor precision. The script
+checks for 4 GiB of temporary space. Plan for that space above the
+[local reserve](privacy-storage.md#local-storage-limits). Compare stop probabilities and terminal decisions
 at the recorded positions. This is a fixed-history check, so changes at
 later positions do not estimate how free-running speech would end.
 Bytes describe the extra weight payload for one model. Resident memory,

@@ -1,10 +1,11 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-12-18
+reviewed: 2026-12-23
 summary: The standing macOS release-QA checklist — deterministic gates, the per-candidate smoke step, release-notes and performance-surface obligations, packaging and verification.
 sourceOfTruth:
   - scripts/release.sh
+  - scripts/lib/storage_preflight.py
   - scripts/lib/release_signing.sh
   - scripts/sparkle_appcast.py
   - scripts/release_build_number.py
@@ -122,10 +123,11 @@ release-readiness and artifact checks.
    installer identity may also come from `APPLE_DEV_ID_INSTALLER`, and one whose name does not end
    in `(<release Team ID>)` is refused before any work starts. Ad-hoc mode leaves the CLI
    installer package unsigned.
-   The release runner requires 20 GiB of host free space before readiness work and checks again
-   before its isolated build. If it stops, inspect `python3 scripts/build_output_policy.py status`
-   and apply only the bounded cleanup it reports; never delete `build/dist/` or the canonical
-   development caches merely to satisfy the release lane.
+   The release runner checks free space before readiness work and again before its
+   isolated build. It requires 44 GiB locally and 20 GiB on GitHub-hosted runners.
+   On a shortfall inspect `scripts/dev.sh storage` and follow
+   [safe cleanup and recovery](privacy-storage.md#safe-cleanup-and-recovery).
+   Preserve `build/dist/`, the development caches and all recorded release evidence.
    Release builds use isolated `build/scratch/derived-data/release-macos/` state and place the
    signed app, metadata, desktop DMG, separate CLI DMG, CLI installer package
    (`<output>-cli.pkg`) and its `cli-pkg-verification.json` under `build/dist/macos/`; they never invalidate the persistent

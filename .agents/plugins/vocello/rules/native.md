@@ -8,6 +8,10 @@ globs: "**/Sources/**, **/Packages/**, **/Tests/**, **/project.yml, **/config/ru
 Before editing Swift sources, packages, tests, `project.yml`, or native runtime/entitlement/control
 contracts, read `docs/reference/native-engineering.md` (the authoritative native engineering rule).
 
+For private Metal or MLX diagnostic builds follow “Private replay builds” in
+`docs/reference/development-workflow.md`. Reuse the two slots and keep each study's
+inputs, outputs, receipts and failures outside the cache.
+
 Non-negotiable invariants enforced here:
 - **Release-only & App Store 2.5.19:** no `#if DEBUG`; diagnostics use
   `VOCELLO_INTERNAL_DIAGNOSTICS`, `QWENVOICE_DEBUG=1`, and knobs registered in

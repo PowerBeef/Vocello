@@ -54,6 +54,11 @@ delegation rules and the lead plus three ceiling. Join all workers before measur
 
 ## QC experiment synthesis
 
+For private build receipts, follow “Private replay builds” in
+`docs/reference/development-workflow.md`. Verify the build checksums and study
+manifest separately. Treat mutable replay slots as caches. Use the recovery
+guide in `docs/reference/privacy-storage.md` if historical inputs are missing.
+
 1. Record the hypothesis, run IDs, lanes and any baseline. Follow vocello-audio-qc for
    each retained run. Inspect `scripts/dev.sh qc report --run RUN --summary` and preserve
    the separate `scripts/dev.sh qc gate --lane LANE --run RUN --json` exit status. Compare

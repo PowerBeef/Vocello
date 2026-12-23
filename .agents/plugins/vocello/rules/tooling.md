@@ -12,8 +12,10 @@ and `docs/reference/development-workflow.md` as relevant.
 Non-negotiable invariants enforced here:
 - **Contract & lint gates:** run `scripts/dev.sh check` locally; push CI on `main` is the gate.
   Update `scripts/lib/contract_gate.py` in the same commit if a validator starts reading a new path.
-- **Owned build output:** `config/build-output-policy.json` owns `build/`; never delete whole caches
-  (use `scripts/clean_build_caches.sh` selectively).
+- **Storage:** inspect `scripts/dev.sh storage` before heavy work. Follow
+  `config/build-output-policy.json` and the safe cleanup procedure in
+  `docs/reference/privacy-storage.md`. Preview specific cache removals, keep sealed
+  studies and verify archives by extraction before retiring originals.
 - **Evidence & privacy:** commit only compact privacy-safe records; never commit raw diagnostics,
   private paths, prompts, transcripts, credentials, WAVs, screenshots, or `.xcresult` bundles;
   preserve failed evidence and assign new run IDs to justified reruns.

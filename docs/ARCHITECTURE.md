@@ -1,10 +1,13 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-21
+reviewed: 2026-12-23
 summary: System architecture — pure Swift 6 + Metal 4 engine core, the in-process request lifecycle on macOS and iOS, model management, telemetry layers, and the engine invariants each surface must preserve.
 sourceOfTruth:
   - project.yml
+  - config/build-output-policy.json
+  - scripts/replay_build.py
+  - scripts/project_storage.py
   - config/runtime-refactor-contract.json
   - Sources/Resources/qwenvoice_contract.json
   - Packages/VocelloMetal4Core/Package.swift
@@ -1133,6 +1136,13 @@ CLI, `scripts/build.sh cli-enhanced-security`, never benchmarked), `build/cache/
 native lock (`hostNativeLock`, outside the checkout so agent worktrees share it). The owned Qwen3 Core runtime uses its separate
 policy-owned SwiftPM scratch cache and must not leave `.build` state in the source tree.
 
+Private [replay builds](reference/development-workflow.md#private-replay-builds) use
+two additional reusable slots under `build/cache/replay/`. Metal starts at committed
+`HEAD` and MLX at the pinned 3.2.1 tag. They share a 5 GiB budget. Each new build
+replaces the working products for its engine. Private patches, build receipts, study
+inputs, outputs and recovery archives live separately under `build/private/qc/`.
+Those files are ignored by Git and may be the only surviving copies.
+
 Release, MobileBuildMCP (`build/scratch/derived-data/xcodebuildmcp/`), package-resolution, CI, and compile-safety DerivedData are isolated below
 `build/scratch/`; no unregistered persistent cache is permitted. Validator-owned telemetry,
 profiles, UI results, crash data, and UUID-matched current dSYMs live below `build/artifacts/`.
@@ -1145,10 +1155,10 @@ Every supported build records an atomic `last-build.json` provenance stamp with 
 scheme, configuration, destination, architecture, optimization, signing class, DerivedData, and
 package store. Local macOS app, CLI, and relevant framework products are arm64-only, apart from
 the arm64e Enhanced Security trial CLI. Preserved
-dSYMs are accepted only when their Mach-O UUIDs match the current app or iOS product. Run
-`python3 scripts/build_output_policy.py status|validate`; use
-`scripts/clean_build_caches.sh --routine --dry-run` before bounded cleanup. The generated owner and
-lifetime table is maintained in [`reference/privacy-storage.md`](reference/privacy-storage.md).
+dSYMs are accepted only when their Mach-O UUIDs match the current app or iOS product.
+Use `scripts/dev.sh storage` for APFS accounting and `python3 scripts/build_output_policy.py status`
+for ownership. The [storage guide](reference/privacy-storage.md#repository-build-output)
+contains the generated retention table and [cleanup procedure](reference/privacy-storage.md#safe-cleanup-and-recovery).
 The website has an independent Vite lifecycle: `website/dist/` is website-owned deployment output,
 not a native DerivedData, evidence, symbol, or distribution path in the build-output manifest.
 

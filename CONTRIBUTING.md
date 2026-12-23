@@ -30,6 +30,7 @@ active engineering guides from dated records by summary.
 
 ```sh
 scripts/dev.sh doctor --json             # discover installed tools without installing anything
+scripts/dev.sh storage                   # inspect private and shared space before heavy work
 scripts/dev.sh build                     # generate the project as needed and build the Mac app
 scripts/dev.sh check --dry-run --json    # review the planned commands and test selection
 scripts/dev.sh check                     # verify the current working changes
@@ -51,6 +52,12 @@ lanes run when a maintainer pushes the change to `main`. Jobs skipped by path ro
 docs-only changes) count as passing, and a red push is fixed forward or reverted.
 
 The Xcode project is generated from [`project.yml`](project.yml). Never edit `QwenVoice.xcodeproj/project.pbxproj` directly. Native output belongs under the paths declared by [`config/build-output-policy.json`](config/build-output-policy.json); do not add another DerivedData root or a `.build` directory inside vendored source.
+
+Local builds need 42 GiB free and most measured lanes need 44 GiB. Aim for 60 GiB.
+Follow [safe cleanup and recovery](docs/reference/privacy-storage.md#safe-cleanup-and-recovery)
+if space is tight. For private inference experiments, [reuse one build per engine](docs/reference/development-workflow.md#private-replay-builds)
+and keep study evidence outside those workspaces. A tagged MLX rebuild is for diagnosis.
+Use the signed 3.2.1 CLI for [independent comparisons](docs/reference/telemetry-and-benchmarking.md#compare-shipped-321-with-current-metal).
 
 For engine changes, start with the [Qwen3 guide](docs/reference/qwen3-tts-guide.md) and
 [short test sequence](docs/reference/testing-runbook.md#keep-the-feedback-loop-short).

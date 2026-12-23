@@ -7,6 +7,10 @@ description: Run or assess a targeted Vocello performance, memory or audio-quali
 
 Apply this procedure to the lane or benchmark ID the user asked for.
 
+Before heavy local runs inspect `scripts/dev.sh storage` and the lane's
+free-space requirement in `docs/reference/privacy-storage.md`. Reuse saved evidence
+first. Keep private replay builds separate from benchmark and release inputs.
+
 For retained records start with `scripts/dev.sh compare RUN [--baseline EARLIER_RUN] --json`.
 Report commit, optimization, classification, memory status, take counts, metric definition and trend.
 A missing or incompatible baseline gives no delta. For local UI probes use `--no-publish` on

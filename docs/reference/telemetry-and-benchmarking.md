@@ -1,9 +1,10 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-12-15
+reviewed: 2026-12-23
 summary: Benchmark lanes, Metal 4 timing fields, per-generation telemetry, memory qualification, retained comparisons and evidence publication.
 sourceOfTruth:
+  - scripts/lib/storage_preflight.py
   - Sources/QwenVoiceCore/NativeTelemetrySampler.swift
   - Sources/QwenVoiceCore/Metal4GenerationBridge.swift
   - Sources/QwenVoiceCore/Metal4SpeechEngineActor.swift
@@ -264,7 +265,7 @@ prints read-only status); bare `xcodebuild` performs no such check.
 | Check | Action |
 |-------|--------|
 | Quiet machine | Timing lanes refuse to start on a busy host (`require_quiet_host` exits 1 before any model loads; [`tooling-and-evidence.md`](tooling-and-evidence.md), Host preflight, owns its thresholds, worker rules and the exploratory override; it guards the `macos_test.sh gate` bench (`QWENVOICE_GATE_BENCH=1`; the deterministic gate alone does not check) and `macos_test.sh profile|memory|lang-bench|qc-takes|telemetry-overhead`, `ios_device.sh bench|lang-bench|memory|gate` and the `ui_test.sh` benchmark and perf lanes). Engine and UI benchmark takes (macOS and iPhone) also keep their own one-minute load (`metrics.loadAverage1M`): publication marks an engine or UI benchmark record exploratory when any take exceeded 1× the core count of its canonical profile, and the gate bench is inconclusive (exit 3) when its busiest warm take exceeded 2×. Quit heavy apps and watch thermals ([§7.5](#75-thermal-and-environment)). |
-| Free disk | Heavy lanes check the floors in `config/build-output-policy.json` before building or launching (`require_build_free_space`, `scripts/lib/storage_preflight.py`): 15 GiB for `ui_test.sh … benchmark`, macOS/iOS `memory`, `lang-bench`, macOS `qc-takes` and iOS `bench`/`gate`; 12 GiB for `telemetry-overhead` and `ui_test.sh … perf`; 8 GiB for `macos_test.sh gate`. A shortfall stops the lane before any work starts. |
+| Free disk | [Local storage limits](privacy-storage.md#local-storage-limits) require 44 GiB for UI benchmarks and perf, telemetry, memory, language, QC takes and iOS bench or gate. The deterministic Mac gate requires 42 GiB. Inspect `scripts/dev.sh storage` before heavy work. |
 | Single Vocello session | Quit any separately installed Vocello first. The XCUITest runner verifies exact executable paths and signals only its own Release products. |
 | Debug data dir | `QWENVOICE_DEBUG=1` → `~/Library/Application Support/QwenVoice-Debug/` (written `QwenVoice-Debug/` below), so real data is never polluted. |
 
@@ -1090,10 +1091,9 @@ tables, so the trace is their primary evidence. The same complete
 retention validation applies to schema-v2 records and quality-bearing
 schema-v3 records; neither a schema downgrade nor omission of quality evidence is allowed to repair
 a failed publication. Verify a source repair in a new run while preserving the original failure.
-The tracer stage requires at least 5 GiB free for CPU and witness profiles and 15 GiB for memory
-and Metal profiles. The prerequisite macOS CLI build has an 8 GiB floor, so the complete CPU-profile
-command effectively requires 8 GiB; memory and Metal remain 15 GiB because Allocations and Metal
-System Trace can emit tens of megabytes per second.
+The prerequisite local macOS CLI build requires 42 GiB free. The tracer separately checks
+for 5 GiB for CPU and witness profiles or 15 GiB for memory and Metal profiles.
+Allow extra room for Allocations and Metal System Trace, which can write tens of megabytes per second.
 
 ### 4.9 UI-driven generation (macOS app)
 
@@ -1370,6 +1370,10 @@ each platform's status, bounds and run ID. An uncalibrated platform's record rep
 no bound and no verdict, and v1 alone decides publication.
 
 #### Compare shipped 3.2.1 with current Metal
+
+Use the [private replay slots](development-workflow.md#private-replay-builds) to isolate
+individual calculations. Their diagnostic binaries cannot substitute for either independent
+comparison input below.
 
 For R400-10 first inspect retained evidence. When new generation is warranted,
 use a clean committed Mac checkpoint, its optimized CLI and shader bundle,

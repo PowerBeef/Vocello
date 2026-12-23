@@ -12,6 +12,12 @@ Read R400-10 in `docs/development-progress.md`. Use
 Compare independent final outputs against shipped 3.2.1. Do not restart completed experiments or add QC detectors.
 Use vocello-audio-qc to interpret audio.
 
+For a private build, read “Private replay builds” in `docs/reference/development-workflow.md`.
+Check `scripts/dev.sh storage`, then plan with `scripts/dev.sh replay-build metal --study example-01 --plan`
+or use the pinned MLX slot and matching package seed. Preserve the reviewed patch and
+verify the build checksums. Record inputs, outputs and failures before reusing a slot.
+Never copy a full build into the study or replace the signed 3.2.1 reference with a rebuild.
+
 1. Identify the earliest wrong output. Missing generated groups point upstream
    of Mimi. For a waveform change hold codes, decoder history and chunks fixed,
    then compare raw PCM, limiting, marking and assembly separately.

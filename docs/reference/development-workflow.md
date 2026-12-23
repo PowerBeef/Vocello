@@ -167,9 +167,11 @@ scripts/dev.sh check                                            # first run: reg
 scripts/dev.sh build && scripts/dev.sh run
 ```
 
-The first `check` resolves the Swift packages over the network and compiles everything cold, which
-takes a while; later runs reuse the owned caches under `build/` ([`config/build-output-policy.json`](../../config/build-output-policy.json)).
-Never copy `build/` from another machine; rebuild it.
+`check` selects work from changed paths. The first native build can require network access
+for Swift packages. Later builds reuse the caches under `build/`. Allow 42 GiB free for
+local builds and aim for 60 GiB before a long session. Rebuild caches on a new machine.
+The private studies and archives under `build/private/qc/` need separate preservation.
+See [safe cleanup and recovery](privacy-storage.md#safe-cleanup-and-recovery).
 
 ### 7. Signing, permissions, models and devices
 
@@ -239,7 +241,12 @@ and CLIs) is assistance, never a CI dependency; see the unified routing table an
 
 ## Daily loop
 
+Before a private inference experiment, inspect the [current checkpoint](../development-progress.md#resume-now)
+and [reuse the two replay slots](#private-replay-builds). A normal source edit uses the
+ordinary development commands below.
+
 ```sh
+scripts/dev.sh storage --json         # on demand, scans this checkout and reports free volume space
 scripts/dev.sh check --dry-run       # what the dirty tree needs
 scripts/dev.sh check                 # lint, contracts, selected Python tests, native lanes touched
 scripts/dev.sh check --since origin/main  # the same over an unpushed batch of commits
@@ -603,30 +610,58 @@ Keep two reusable optimized CLI builds under `build/cache/replay/`, one per engi
 Avoid copying a build tree into every study. Keep the inputs, output vectors, summaries,
 failures and final evidence manifest under the unique study ID in `build/private/qc/`.
 
-Use a reviewed unified patch against committed Metal HEAD or the original 3.2.1 tag for MLX.
-Only edits to existing Swift and Metal sources are accepted. Select a different ID for every
-attempt. A study can contain one build of each engine before sealing.
+Use these slots for diagnosis. For [fresh output comparisons](telemetry-and-benchmarking.md#compare-shipped-321-with-current-metal)
+the reference is the signed 3.2.1 CLI. A local MLX build cannot replace it.
+
+1. Start from the last verified study. Choose a new ID of 1–100 characters starting
+   with a lowercase letter or digit. Use only lowercase letters, digits, underscores
+   and hyphens. One unsealed study can contain one build per engine. Use a new ID
+   and record the reason after a failure.
+2. Metal uses committed `HEAD` and MLX uses the pinned `v3.2.1` commit. Uncommitted
+   edits are excluded. To change an experiment, prepare a reviewed unified patch
+   against that exact revision. Only existing Swift and Metal sources can change.
+   Keep the patch in private storage.
+3. Inspect the plan for the engine you need. These examples assume a local patch
+   and the retained MLX package seed described in the checkpoint. Use the
+   saved patch to inspect the previous experiment. For new work, substitute
+   the new ID and the reviewed patch that implements the intended change.
 
 ```sh
-scripts/dev.sh replay-build metal --study STUDY --patch SOURCE.patch --plan
-scripts/dev.sh replay-build mlx --study STUDY --packages-from RETAINED_MLX_ROOT --plan
+scripts/dev.sh replay-build metal --study example-01 \
+  --patch build/private/qc/r400-10-f0-feed-dec23-01/replay-source.patch --plan
+scripts/dev.sh replay-build mlx --study example-01 \
+  --packages-from build/private/qc/r400-10-f0-layers-dec23-01/mlx --plan
 ```
 
-Replace placeholders, using a lowercase study ID. The initial MLX seed is a retained private
-source snapshot containing its original lockfile and local Xcode package store. Metal uses
-the main checkout by default. The plan checks pins, scope and available space. Remove
-`--plan` only when ready to build. Each build uses the existing native-locked
-`scripts/build.sh cli-optimized` from a temporary source snapshot. Run
-`build/cache/replay/ENGINE/build/vocello` before reusing that slot. Keep the shader
-bundles adjacent. Use `--retain-products` only for an executable needed by a later replay.
-Seal the study separately after recording outputs. The build checksums cover only the build.
+4. A cold slot needs a matching lockfile and populated Xcode package store.
+   Point `--packages-from` at the source root containing the project lockfile.
+   The default is the main checkout. A warm slot uses its own store. If the
+   seed is absent or pins differ, locate a compatible retained source snapshot.
+   Never change pins or fetch missing dependencies as part of cleanup.
+5. Check the revision, patch digest, source list, pins and space. `--plan` does
+   not apply the patch or build. Remove it to run the native-locked
+   `scripts/build.sh cli-optimized` in a temporary source snapshot. Finish the
+   replay using `build/cache/replay/metal/build/vocello` or
+   `build/cache/replay/mlx/build/vocello` before reusing that slot. If another
+   study needs this exact binary, specify `--retain-products` at build time.
+   Keep its adjacent bundles with it.
+6. Each build records its plan, patch, log, provenance and product hashes under
+   `build/private/qc/STUDY/metal-build/` or `mlx-build/`. From that directory
+   verify `shasum -a 256 -c SHA256SUMS`. A successful build receipt covers
+   only the build. Record the inputs, outputs, failures and summary separately.
+   Seal the study with `evidence.sha256` before citing it. Never seal mutable
+   slot paths or edit a sealed study.
 
 The builder checks the combined 5 GiB private cache budget before and after each build.
-Allow up to 3 GiB above the 40 GiB reserve for a cold start. It removes staged source and
+Budget 43 GiB free for a cold start. The initial check requires at least 256 MiB
+of unused budget and adds the smaller of 3 GiB and the unused budget to the 40 GiB
+reserve. The native build can also enforce its own floor. The builder removes staged source and
 successful resolver scratch, then trims the verified slot's compiler intermediates when
 less than 512 MiB of budget remains. The admission check cannot cap peak Xcode writes.
-Inspect any interruption, changed pins or budget refusal before reuse. Keep the failure
-log and the last verified study. Never erase private evidence to make a build pass.
+On interruption, inspect the build log, any leftover `work/` directory and the host
+lock. Preserve the failure and the last verified study. A missing final checksum
+list leaves the build unverified. Follow [safe cleanup and recovery](privacy-storage.md#safe-cleanup-and-recovery)
+before reclaiming space. The 5 GiB budget excludes retained study files.
 
 ## Operating defaults
 
@@ -873,7 +908,8 @@ For any multi-file feature, runtime optimization or debt wave, run one determini
 metal --lead-only` (over wired USB on iPhone — Wi-Fi
 CoreDevice disconnects Instruments immediately), with zero active workers, to capture a bounded
 Metal System Trace + `os_signpost` `.trace` bundle (1 cold + 1 warm medium take, 120 s default cap,
-15 GiB disk floor, kept by default for history), then inspect it offline via `axiom_xcprof_analyze`
+15 GiB tracer floor after the [local build preflight](privacy-storage.md#local-storage-limits),
+kept by default for history), then inspect it offline via `axiom_xcprof_analyze`
 / `axiom_xcprof_compare` or `.agents/workflows/qc_experiment_synthesizer.py`.
 
 **Toolchain groups.** Native build, test and release lanes use `native` in

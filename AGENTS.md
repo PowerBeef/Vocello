@@ -1,17 +1,17 @@
 # AGENTS.md
 
-Codex implements, verifies and integrates on local `main`. Run the smallest meaningful checks,
-fix failures and commit scoped changes. Pushes need an explicit request, including queued commits.
-Preserve unrelated edits and prior commits. Stage explicit paths. Never stash or broadly stage.
+Work on local `main`. Run focused checks, fix failures and commit scoped changes.
+Push only on explicit request, including queued commits. Preserve unrelated edits and prior commits.
+Stage explicit paths. Never stash or broadly stage.
 
 ## Start here
 
 1. Read [Codex setup and tool routing](docs/reference/development-workflow.md#codex-setup-and-tool-routing)
-   and the [current checkpoint](docs/development-progress.md#resume-now). The Codex
-   `SessionStart` hook supplies context when active. Without it run `git status --short --branch`,
+   and the [current checkpoint](docs/development-progress.md#resume-now).
+   Without `SessionStart` context run `git status --short --branch`,
    `git rev-parse HEAD`, `git worktree list`, `scripts/dev.sh status` and
    `python3 scripts/roadmap.py status`. Check `scripts/dev.sh doctor --json` for prerequisites.
-   Verify hook trust and live connectors separately.
+   Verify hook trust and live connectors.
 2. In Codex open the applicable rules explicitly. Antigravity uses `.agents/plugins/vocello/rules/`.
    Read [native engineering](docs/reference/native-engineering.md)
    for Swift, Metal, Xcode and runtime changes, [tooling and evidence](docs/reference/tooling-and-evidence.md)
@@ -30,12 +30,10 @@ Preserve unrelated edits and prior commits. Stage explicit paths. Never stash or
 
 ## Codex in this checkout
 
-- Follow session delegation rules. The lead edits serially. Shared reviewers stay read-only.
-  `.codex/config.toml` allows three additional threads. The profiles in `.codex/agents/`
-  cover Swift review and retained XCTest evidence.
-- `.codex/hooks.json` routes lifecycle and tool events through `scripts/hooks/codex_hook.py`.
-  The hook can deny forbidden actions. An approval notice does **not** pause the tool.
-  Check authorization first. All boundaries below apply even without hooks.
+- Follow session delegation rules. The lead edits serially. Swift and XCTest reviewers
+  in `.codex/agents/` stay read-only.
+- `.codex/hooks.json` routes events through `scripts/hooks/codex_hook.py`.
+  Check authority first. Approval notices do not pause tools. Rules apply without hooks.
 - `.agents/skills/` exposes seven shared skills plus
   [`vocello-workflows`](.agents/skills/vocello-workflows/SKILL.md). If discovery fails,
   open the relevant `SKILL.md`. Python workflows in `.agents/workflows/` require Antigravity.
@@ -135,6 +133,7 @@ Run from the repository root. The first block is read-only.
 ```sh
 scripts/dev.sh doctor --json
 scripts/dev.sh status
+scripts/dev.sh storage --json            # on demand before heavy experiments or cleanup
 scripts/dev.sh check --dry-run --json
 scripts/dev.sh release-tools             # check the dedicated release CLI, no release action
 scripts/dev.sh qc runtimes verify        # installed evaluator environments only
@@ -158,10 +157,10 @@ scripts/dev.sh ios --diagnostics         # separate unsigned diagnostic runner a
 scripts/dev.sh regen                     # refresh generated files when inputs change
 ```
 
-See [lane prerequisites](docs/reference/testing-runbook.md). Use retained IDs, the QC lane
-and a native run directory below. [Mac audio comparisons](docs/reference/telemetry-and-benchmarking.md#recheck-saved-mac-audio)
-need two runs of the same kind (11 memory or 29 engine takes). For new independent
-generations against the signed 3.2.1 CLI see the [bounded Mac comparison](docs/reference/telemetry-and-benchmarking.md#compare-shipped-321-with-current-metal).
+See [lane prerequisites](docs/reference/testing-runbook.md).
+[Saved Mac audio](docs/reference/telemetry-and-benchmarking.md#recheck-saved-mac-audio)
+needs two matching runs (11 memory or 29 engine takes).
+[Compare fresh takes against signed 3.2.1](docs/reference/telemetry-and-benchmarking.md#compare-shipped-321-with-current-metal).
 
 ```sh
 scripts/dev.sh compare RUN --json                     # optional --baseline EARLIER_RUN
@@ -293,9 +292,12 @@ Lane notes:
   (`docs/reference/tooling-and-evidence.md`).
 - **Privacy:** no PII, private paths, prompts, transcripts, credentials or raw diagnostics in Git;
   failure summaries go through `DiagnosticPrivacy`. Raw failures stay untracked.
-- **Storage.** `scripts/dev.sh storage` checks `config/build-output-policy.json`.
-  Reserve 40 GiB. Use [two replay slots](docs/reference/development-workflow.md#private-replay-builds)
-  within 5 GiB. Never clear whole caches for contention.
+- **Storage.** `config/build-output-policy.json` reserves 40 GiB locally, prefers 60.
+  Plan private builds with `scripts/dev.sh replay-build metal --study example-01 --plan`.
+  [Reuse Metal and MLX slots](docs/reference/development-workflow.md#private-replay-builds) within
+  5 GiB combined. Keep evidence outside caches. Never copy a build tree per study.
+  [Verify archives](docs/reference/privacy-storage.md#safe-cleanup-and-recovery) before
+  retiring originals. Never clear caches for contention or use `scripts/build.sh clean` for space.
 - **Specific authorization:** large downloads, model installs, dependency repins, global settings,
   releases, signing/publication, App Store/Vercel deploys and external writes need explicit request.
   Local validation lanes are authorized; tool availability is not authorization.

@@ -1,7 +1,7 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-12-21
+reviewed: 2026-12-23
 summary: Offline QC v2 coverage and calibration, RF-57 paired and exact Metal 4 screens, and separate RF-72 advisory evidence.
 sourceOfTruth:
   - scripts/qc.py
@@ -341,6 +341,12 @@ All commands go through `python3 scripts/qc.py`.
 | `listen --study korean --slot a` | [Open one private listening ballot](#private-listening-player) on the Mac. Append `--check` to verify it without a server or playback. |
 
 ## Models and runtimes
+
+Keep the study, its manifests and any failed evidence in `build/private/qc/`.
+Compile private changes in the [reusable replay slots](development-workflow.md#private-replay-builds).
+After [cache cleanup](privacy-storage.md#safe-cleanup-and-recovery), a missing result
+may need recomputation. Verify local runtimes and model pins first. Report missing
+inputs on a cache-only pass. Preserve historical gate outcomes and failed receipts.
 
 `config/qc/models.json` is the registry:
 

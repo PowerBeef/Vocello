@@ -2,7 +2,7 @@
 status: active
 owner: release-qa
 summary: Repository checks, CI, release tooling, offline audio QC, benchmark and evidence rules for Codex and Antigravity.
-reviewed: 2026-12-13
+reviewed: 2026-12-23
 sourceOfTruth:
   - scripts/development_workflow.py
   - scripts/lib/contract_gate.py
@@ -14,6 +14,8 @@ sourceOfTruth:
   - scripts/quality_promotion.py
   - config/toolchain.json
   - config/build-output-policy.json
+  - scripts/replay_build.py
+  - scripts/lib/storage_preflight.py
   - config/memory-qualification-policy.json
   - .github/workflows/ci.yml
   - .github/workflows/release.yml
@@ -77,10 +79,12 @@ rules they enforce:
   `release.sh` and `build.sh cli-optimized` compile optimized. No Debug configuration or `DEBUG` symbol.
 - **Generated project.** `project.yml` is the source; `scripts/generate_cli_scheme.py` and
   `scripts/generate_ios_logic_scheme.py` render the two schemes XcodeGen cannot.
-- **Build outputs have one owner.** `config/build-output-policy.json` registers the macOS, macOS TSan and
-  iOS device caches, scratch trees, artifacts and `build/dist`. No ad hoc DerivedData; prefer one
-  selective `clean_build_caches.sh --cache` over `--aggressive`; routine cleanup never removes
-  distribution outputs.
+- **Build outputs have one owner.** Follow `config/build-output-policy.json`.
+  Check `scripts/dev.sh storage` before heavy experiments and [preview selective cleanup](privacy-storage.md#safe-cleanup-and-recovery).
+  Preserve failures, model stores, package seeds and archive sets. Avoid ad hoc DerivedData.
+- **Private inference builds.** Use the [two reusable slots](development-workflow.md#private-replay-builds).
+  Keep the study's evidence outside the cache and verify both build and study checksums.
+  A replay diagnoses a calculation. Independent comparisons require the signed reference.
 - **Action and toolchain identities are pinned.** Every action uses the full SHA in
   `config/toolchain.json`; xcodegen, ripgrep, xcbeautify and shellcheck install from SHA-pinned release
   artifacts (gh, swiftlint, ruff, periphery and Sparkle's `sign_update` on demand, the last only

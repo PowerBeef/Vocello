@@ -7,6 +7,8 @@ sourceOfTruth:
   - config/build-output-policy.json
   - scripts/lib/storage_preflight.py
   - scripts/project_storage.py
+  - scripts/build_cleanup.py
+  - scripts/replay_build.py
   - Sources/SharedSupport
   - Sources/iOSSupport/Services/IOSStorageProtectionPolicy.swift
   - config/ios-storage-protection-policy.json
@@ -608,9 +610,10 @@ block byte-for-byte, so a manifest change cannot silently leave documentation st
 
 ### External Xcode components are not repository cache
 
-Repository inventory and cleanup own only the paths declared by
-`config/build-output-policy.json`. They never delete, download, install, or manage Xcode Platform
-Support, CoreSimulator runtime components, or global Xcode DerivedData. Removing all compatible iOS
+Use [local storage limits](#local-storage-limits) to plan work and
+[safe cleanup and recovery](#safe-cleanup-and-recovery) to reclaim space.
+Repository cleanup owns only the paths declared by `config/build-output-policy.json`.
+It leaves Xcode Platform Support and CoreSimulator runtime components alone. Removing all compatible iOS
 runtime components can make the `-destination generic/platform=iOS` build destination unavailable on current Xcode toolchains even
 while `xcodebuild -showsdks` still lists `iphoneos`. That state is an external toolchain issue, not
 reclaimable repository output. Use `scripts/lib/ios_platform_preflight.py check`, then make any
@@ -642,13 +645,18 @@ run. Review retained traces before any manual pruning. Use
 `scripts/clean_build_caches.sh` for a read-only inventory and `--routine --dry-run` for the bounded
 cleanup preview. Inventory reports filesystem free space, automatically eligible bytes, blocked
 evidence, and failed-profile bytes that require explicit acknowledgement. `--routine` removes
-eligible scratch while preserving
-source, tracked benchmark history, persistent caches, current UUID-matched dSYMs, distribution
-outputs, publication-repair evidence, and model stores. `--aggressive` additionally removes
-persistent compilation/package caches and the public aliases. `--prune-ui-results` and `--dist`
+eligible scratch and applies UI and profile retention rules. It preserves persistent caches,
+current UUID-matched dSYMs, distribution outputs and publication-repair evidence.
+
+**Avoid `--aggressive` and its alias `scripts/build.sh clean` for disk pressure.**
+They also remove the registered compilation and package caches, their public aliases,
+delivery analysis data, QC models, locked evaluator runtimes, cached scores and corpora.
+Some legacy corpus extractions have no remaining automated rebuild path. The two
+replay slots and private study tree have separate preservation rules.
+`--prune-ui-results` and `--dist`
 target only their named class; `--quick`, valid only with `--prune-ui-results` and what the UI lanes
 run after each run, skips the inventory and the before/after tree walks and reports only the planned
-reclaim (about 1 s instead of 27 s); `--clobber --yes` removes ignored repository-local generated state.
+reclaim. **`--clobber --yes` removes the entire build tree, including private studies and archives.**
 `--prune-confirmation-caches` removes leftover per-panel confirmation roots of the retired v1 audio
 QC, `build/cache/delivery-analysis/confirmation/<name>` (`childRetention.analysisConfirmation`), and
 nothing else of that cache: a root goes only while the cleanup holds the host analysis lock
@@ -667,8 +675,7 @@ open file and, among the evidence runs, the `qc-takes-*` and `variation-experime
 anything created on or after 2026-10-01. It refuses while a `qc.py` run holds `build/cache/qc/run.lock` or a v1 analyzer holds
 the host analysis lock, and a removal holds both. Its summary counts a hard-linked file once, and
 only when all its links go.
-`./scripts/build.sh clean` delegates to bounded aggressive cleanup rather than deleting the whole
-tree. Model deletion remains a separate explicit `--models` action. UI pruning includes smoke,
+`--models` separately targets the debug app's model store. UI pruning includes smoke,
 benchmark, and model-download lanes: it keeps the latest pass, preserves matching benchmark
 publication-repair evidence, and reduces resolved failures or unrepairable unpublished results to
 small lifecycle summaries. Legacy/malformed or explicitly pinned results stay blocked. A failed
@@ -687,6 +694,8 @@ scripts/clean_build_caches.sh --cache packages --dry-run
 scripts/clean_build_caches.sh --cache runtime --dry-run
 ```
 
+### Local storage limits
+
 Use `scripts/dev.sh storage` for a read-only checkout inventory. It counts regular files on this
 volume once per inode and skips symbolic links. APFS private bytes exclude shared blocks. A shared
 extent can appear under many files, even if all its copies are inside this project. Unknown bytes
@@ -699,3 +708,56 @@ larger lanes. GitHub-hosted runners use the original per-lane floors. These are 
 They cannot reserve blocks against concurrent writes. Tracer stages keep separate 5 GiB CPU/witness
 and 15 GiB memory/Metal checks. No runner applies global cleanup on success. See
 [replay builds](development-workflow.md#private-replay-builds) for the two bounded workspaces.
+
+| Local work | Free space to plan for |
+| --- | ---: |
+| Mac build, generic iOS build, runtime tests, deterministic Mac gate | 42 GiB |
+| Cold Metal or MLX diagnostic slot | 43 GiB |
+| UI, telemetry, language, memory, physical iOS gate and release lanes | 44 GiB |
+| Preferred before sustained work | 60 GiB |
+
+The storage report compares free space with the reserve and preferred level.
+Check a specific lane without starting it, for example with
+`python3 scripts/lib/storage_preflight.py check --root . --lane development-build --json`.
+The lane can refuse a build even when free space exceeds the reserve.
+
+### Safe cleanup and recovery
+
+1. Use `scripts/dev.sh storage --json` to record free space and private bytes.
+   Inspect `python3 scripts/build_output_policy.py status` for ownership. Confirm
+   the affected builds, replays and QC jobs are idle. Never clear a lock or cache
+   to get around a busy host.
+2. Protect the [resume checkpoint](../development-progress.md#resume-now), the signed
+   3.2.1 reference, matching package seeds, model receipts, recordings, failed runs,
+   study inputs and outputs, and both archive sets. A rebuildable cache may still
+   be needed for offline work. Check links and pins before selecting anything.
+3. Preview the smallest relevant operation. For example,
+   `scripts/clean_build_caches.sh --cache ios --dry-run` targets the device compiler
+   cache. Review every proposed path before an authorized removal. Keep application
+   data, unrelated projects, system components and shared developer caches out of scope.
+4. Before retiring historical originals, record their manifest, create a lossless archive,
+   verify its checksum and extract it in scratch. Compare every path, file digest, link
+   target, permission and modification time with the originals. Recheck the originals
+   before removal. On a discrepancy, keep both copies and stop. Keep the manifest,
+   checksums, instructions and restore helper with the archive. Git cannot recover them.
+5. Verify the working evidence against its recorded hashes and rerun the storage report.
+   Record what changed, measured free space and how to resume. Rebuilding a cache can
+   consume space again. A same-volume archive provides no protection against disk failure.
+
+The maintainer's current parity work requires **no extraction**. For an older study,
+read the relevant local archive README. These commands verify both sets from the
+checkout root without restoring files.
+
+```sh
+(cd build/private/qc/archives/43e079dd && shasum -a 256 -c SHA256SUMS)
+(cd build/private/qc/archives/6d3a7b64 && shasum -a 256 -c SHA256SUMS)
+```
+
+The first set holds `build-support` and `bf16-parents`. The second holds
+`old-static`, `recent-static` and `symbols`. After checksum verification,
+allow room for the full unpacked group above the reserve. For example,
+`bash build/private/qc/archives/6d3a7b64/restore.sh test recent-static`
+checks a temporary extraction under the native and QC locks. Use `restore` in
+place of `test` only when the original paths are needed and vacant. Never
+overwrite a current study. The phoneme metadata backup is an audit record.
+Its missing posterior arrays must be recomputed by the pinned evaluator when needed.

@@ -2,7 +2,7 @@
 status: active
 owner: backend-and-platform
 summary: Native engineering rules for the Metal 4 runtime, macOS, iOS, Swift isolation and the separate synthetic and product test lanes.
-reviewed: 2026-12-21
+reviewed: 2026-12-23
 sourceOfTruth:
   - project.yml
   - Packages/VocelloMetal4Core/Package.swift
@@ -16,6 +16,7 @@ sourceOfTruth:
   - Sources/SharedSupport/Services/GenerationPersistence.swift
   - config/concurrency-safety.json
   - config/swift-dependency-update-policy.json
+  - scripts/replay_build.py
 ---
 # Native rule — engine, macOS app, iOS app
 
@@ -29,6 +30,11 @@ Verification uses `scripts/dev.sh test --all` (Mac unit and Qwen3 facade tests),
 change, compile the XCUITest bundles but never run them (routing:
 `docs/reference/development-workflow.md`, Daily loop). Use the smallest relevant
 physical-device or macOS XCUITest lane at a coherent checkpoint.
+
+For private arithmetic experiments, start with the saved vectors and
+[replay build procedure](development-workflow.md#private-replay-builds).
+Reuse one slot per engine. Preserve new inputs and outputs in the study before reusing
+the slot. Keep MLX out of the product and use signed 3.2.1 for independent comparisons.
 
 ## Engine and runtime (`Packages/VocelloMetal4Core`, `Packages/VocelloQwen3Core`, `Sources/QwenVoiceCore`)
 

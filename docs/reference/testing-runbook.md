@@ -1,10 +1,11 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-12-20
+reviewed: 2026-12-23
 summary: Choose local, CI and release checks, read retained results in Codex and distinguish synthetic kernel tests, evaluator verification and product evidence.
 sourceOfTruth:
   - scripts/check_project_inputs.sh
+  - scripts/lib/storage_preflight.py
   - scripts/macos_test.sh
   - config/metal4-synthetic-tests.json
   - scripts/lib/metal_test_evidence.py
@@ -677,9 +678,12 @@ never an implicit smoke/benchmark bootstrap. Restart the affected lane after rep
 
 ## Storage and concurrency
 
-`config/build-output-policy.json` owns free-space floors, caches, artifact lifetimes and cleanup.
-Use `scripts/clean_build_caches.sh --routine --dry-run` before bounded cleanup; never assume all
-artifacts or caches are disposable. Multi-run evidence is pinned before launch.
+Check `scripts/dev.sh storage` before heavy work. The [local limits](privacy-storage.md#local-storage-limits)
+include a 40 GiB reserve plus working room. If a lane refuses, follow
+[safe cleanup and recovery](privacy-storage.md#safe-cleanup-and-recovery).
+Use [private replay slots](development-workflow.md#private-replay-builds) for diagnostic builds.
+Keep evidence under a fresh study ID and pin multi-run evidence before launch.
+
 Native Xcode/SwiftPM commands are serialized by the host-wide native lock across every checkout and
 agent worktree. Generation and heavy analyzers run in the lead session, and no evaluator runs beside
 a resident generator: neural evaluators start only after the TTS process exits, and the canonical

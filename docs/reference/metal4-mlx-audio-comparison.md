@@ -43,6 +43,11 @@ sourceOfTruth:
 ---
 # What changed in Mac speech between MLX and Metal 4
 
+For current work start with the [resume checkpoint](../development-progress.md#resume-now).
+Use [reusable builds](development-workflow.md#private-replay-builds) for new diagnostic
+patches. Keep the older study directories intact. The [recovery guide](privacy-storage.md#safe-cleanup-and-recovery)
+identifies the archived build products and how to verify them.
+
 ## First decision on the bounded Mac comparison
 
 On December 23, `43e079dd` failed [the independent CLI comparison](telemetry-and-benchmarking.md#compare-shipped-321-with-current-metal)

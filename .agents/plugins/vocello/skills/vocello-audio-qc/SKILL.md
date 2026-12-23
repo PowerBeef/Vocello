@@ -11,6 +11,10 @@ replay in `docs/reference/qc.md`. For Metal versus shipped 3.2.1 MLX follow
 outcomes and exact final PCM for delivered pairs, including joins. A historical
 replay, score or matching transcript cannot prove independent output parity.
 
+Preserve sealed studies, failed runs and local archives. If cleanup removed a
+cached evaluation, report the gap on a cache-only run. Never infer a pass from
+missing arrays. Follow “Safe cleanup and recovery” in `docs/reference/privacy-storage.md`.
+
 For a retained QC run start with
 `scripts/dev.sh qc report --run RUN --summary` and `scripts/dev.sh qc gate --lane LANE --run RUN --json`.
 Report execution, coverage, scoring identity and detected defects separately. Preserve exit 4

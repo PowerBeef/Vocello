@@ -23,21 +23,21 @@ and energy advantages, especially on iPhone. The reference includes readings
 where 3.2.1 makes mistakes. A different reading with the same transcript still
 falls short of exact reproduction.
 
-**December 23 · [Frame 0, residual 2](reference/metal4-mlx-audio-comparison.md#frame-0-residual-2-normalization-and-projection)
-depends on both the incoming state and output arithmetic.** The first
-French Clone request matched through 444 and 536 with the same draw at
-residual 2. At `2b90090c` both engines selected 1380 on all eight common
-FP32 vectors. The shipped BF16 head selected 1398 on the MLX normalized
-vector. Applying MLX normalization and projection to the BF16-rounded
-Metal state selected 1287. Keep the production math and sampler unchanged.
+**December 23 · [Exchanging Talker states](reference/metal4-mlx-audio-comparison.md#frame-0-talker-state-exchange)
+left the first French Clone mismatch unresolved.** Both optimized
+observers reproduced their recordings at `dc1184dd`. With 444 and 536
+fixed, fresh caches and the same 3.2.1 BF16 readout, the MLX predictor
+selected 1398 on both shared inputs. The Metal predictor selected 1380
+on the MLX input and 1287 on the BF16-rounded Metal input. The incoming
+Talker state alone cannot explain this frame 0 residual 2 difference.
 
-Next, exchange the Talker state entering predictor pass 0. Hold the two
-codes fixed, rebuild each first-pass cache and compare the pass 1 state
-before final normalization using the same verified MLX readout. Use
-`r400-10-f0-head-dec23-01` for the vectors and projection, `r400-10-f0-b2-dec23-01`
-for the GPU decision, `r400-10-43e079dd-first-01` for the tagged observer
-and `r400-10-draws-dec23-01` for streaming controls. Stop if either
-observer fails to reproduce its own recording.
+Next, keep the MLX Talker input fixed. Exchange only the first two
+cached key and value positions in each predictor layer. Recompute pass 1
+on 536 with the same readout and draw. Check the cache layout and
+precision conversion. Stop if either engine fails its own round trip.
+Use `r400-10-f0-input-dec23-01` for the exchange controls,
+`r400-10-f0-head-dec23-01` for the readout and `r400-10-f0-b2-dec23-01`
+for the live GPU decision. Keep production math and sampling unchanged.
 
 The opt-in draw stream stays diagnostic. The bounded comparison at
 `6ecfcca2` matched none of 22 delivered pairs. Both engines refused the

@@ -307,13 +307,8 @@ MLX run sampled directly. Both cutoff policies agreed on the choices.
   a sufficient calculation for these rows. It does not establish a
   unique hardware reduction order.
 
-**Next step.** Hold 444 and 536 fixed. Exchange the Talker state entering
-the first predictor pass, with an explicit common input precision.
-Rebuild the first pass's key and value cache for each input. Compare the
-second pass's state before final normalization, using the verified MLX
-head as a common readout. This separates differences inherited from the
-Talker from those introduced inside the predictor. Keep the production
-math and sampler unchanged.
+The [Talker state exchange](#frame-0-talker-state-exchange) below tests
+whether the state entering the predictor explains the remaining difference.
 
 Private evidence `r400-10-f0-head-dec23-01` includes the observer
 receipts, fixed inputs, native rows, arithmetic and `summary.json`.
@@ -321,6 +316,71 @@ Verify `evidence.sha256` from the private QC root. The initial fixed
 invocation stopped before computation because the CLI target lacked the
 engine diagnostics flag. The gated engine replay used the same input
 digest. This work changed no shipping code or QC harness.
+
+## Frame 0 Talker state exchange
+
+**December 23 · The incoming Talker state alone cannot explain residual 2.**
+On the first French cross-language Clone request the two predictors
+selected different codes even when they received identical inputs and
+used the same final normalization, projection, filter and draw. The
+incoming state still matters. Swapping it changed Metal's choice under
+the common readout.
+
+| Talker state entering pass 0 | MLX predictor | Metal predictor | RMS difference before final normalization |
+| --- | ---: | ---: | ---: |
+| Original MLX BF16 | 1398 | 1380 | 0.02310 |
+| Metal rounded once to BF16 | 1398 | 1287 | 0.02522 |
+| Original Metal FP32 control | — | 1287 | — |
+
+Both columns use the **tagged MLX BF16 readout**. Metal consumed the
+common inputs expanded exactly to FP32. At the output we rounded Metal's
+1,024 values to BF16 before comparing states and applying the tagged
+normalization and Q4 head. The last row keeps Metal's original Talker
+precision. The dash marks an untested combination. Metal's own live
+FP32 readout still selected **1380** on that control.
+
+### Controls and interpretation
+
+- Optimized private observers at `dc1184dd` (same engine as `2b90090c`)
+  and the 3.2.1 tag used the original streaming request. Both tagged runs
+  matched all 96,480 signed PCM samples and the earlier trace. Metal
+  matched all 107,520 samples from the draw experiment and its saved
+  frame-zero GPU rows. No replay fed back into either recording.
+- Pass 0 consumed the Talker state and the embedding of 444. Each replay
+  rebuilt all five layers' key and value caches from scratch. We supplied
+  residual 536 to pass 1 and checked both 2,048-value embeddings exactly.
+  Each engine reproduced its own pre-normalization state, normalized
+  vector and all 2,048 original scores. The common readout reproduced
+  the prior 1398 and 1287 controls exactly.
+- The two BF16 Talker inputs matched at 176 of 2,048 positions. With
+  the same MLX input the two predictors matched at 83 of 1,024 positions
+  before final normalization and 433 of 2,048 scores afterward. With the
+  rounded Metal input the counts were 66 and 377. MLX choosing 1398
+  twice does not imply that the underlying distributions matched.
+- The tagged sampler used the original key for draw 0.698376298.
+  All five rows ranked 492 first. An independent CPU calculation tried
+  every way to resolve cutoff ties for exactly 50 codes and reproduced
+  each selection. Holding the original MLX set of 50 IDs fixed instead
+  changed Metal's 1380 to 1287 on the MLX input. The Metal predictor
+  missed 1398 on all three inputs under that constraint.
+
+The difference persists inside the predictor path before the shared
+readout, including conversion at its input. This experiment cannot
+identify a faulty operation, measure audible quality or explain other
+languages. The opt-in MLX draw stream remains diagnostic.
+
+**Next step.** Hold the tagged Talker input and both embeddings fixed.
+Exchange just the two cached positions from pass 0 across the five
+layers, then recompute pass 1 on 536. Verify layout, precision conversion
+and each engine's own cache round trip before interpreting the same
+readout. This separates the effect of the two-token history from the
+calculation on the current token. Stop if the controls fail.
+
+Private evidence `r400-10-f0-input-dec23-01` contains the source deltas,
+build logs, controls, five replays, arithmetic and `summary.json`.
+Verify `evidence.sha256` from the private QC root. The first Metal build
+stopped at Swift's safety check on the diagnostic byte copy. The only
+change for the successful build was the explicit safety annotation.
 
 ## Historical overview
 

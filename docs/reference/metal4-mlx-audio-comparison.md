@@ -504,12 +504,8 @@ projection reproduced the earlier cache exchange byte for byte.
 We disabled only the learned linear bias to measure the Metal product.
 Adding the bias back reproduced every native projection value.
 
-**Next step.** Hold the cache and projection fixed. Compare the states
-after attention and after the feed-forward block in all five layers
-in one pass. Use the first reproducible divergence to select an
-operation for inspection. Keep production unchanged. This one forced
-decision cannot establish audible quality or explain the Korean and
-Mandarin regressions.
+The [five-layer replay](#five-predictor-layers-on-identical-inputs)
+below holds the cache and projection fixed.
 
 Private evidence `r400-10-f0-536-dec23-01` includes the arithmetic,
 source deltas, controls and `summary.json`. The first Metal run stopped
@@ -517,6 +513,95 @@ when an output name collided with an input. The guard preserved the
 input. Only the directory and input filename changed for the repeat.
 All completed projections and comparable rows matched. Verify
 `evidence.sha256` from the private QC root.
+
+## Five predictor layers on identical inputs
+
+**December 23 · The first attention layer already differs before
+attention scores are calculated.** With identical inputs, the first
+directly observed differences were in the query, key and value projections
+(Q, K and V). A CPU reconstruction of the 3.2.1 rounding steps matched
+all 4,096 of those projection values.
+
+For the first French cross-language Clone request, we replayed frame 0,
+residual codebook 2 once per engine. Both started from primary 444,
+residual 536, the same 20,480 tagged cache values and the exact 1,024
+values of the tagged projection of 536. Each engine then ran its five
+layers continuously. No intermediate state was corrected between layers.
+
+### Where the difference grows
+
+Layers are numbered 1 to 5 here (source indices 0 to 4). Each entry
+is the RMS of Metal FP32 minus the tagged MLX BF16 values expanded to
+FP32. The percentages divide that difference by the RMS of the
+corresponding MLX vector. Branch columns measure the output projection
+before the skip addition. State columns include the skip addition.
+
+| Layer | Attention branch | State after attention | Feed-forward branch | State after feed-forward |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 0.000619 (0.79%) | 0.000609 (0.73%) | 0.000911 (1.18%) | 0.001047 (0.73%) |
+| 2 | 0.001192 (1.28%) | 0.001635 (1.04%) | 0.002127 (1.26%) | 0.002249 (0.77%) |
+| 3 | 0.001012 (0.79%) | 0.002418 (1.14%) | 0.002867 (2.65%) | 0.003213 (1.39%) |
+| 4 | 0.001925 (2.18%) | 0.003298 (1.35%) | 0.004398 (2.46%) | 0.005062 (1.58%) |
+| 5 | 0.004809 (2.44%) | 0.006879 (1.85%) | 0.020776 (1.83%) | 0.022238 (1.87%) |
+
+The largest absolute branch difference was in the last feed-forward
+block. Relative to the branch magnitude the largest was in layer 3.
+Later layers receive different states, so neither peak isolates a
+fault in that layer. Rounding the last Metal state to BF16 gave
+0.02256 RMS difference at the shared readout, as in the projection
+experiment. Only 80 of 1,024 state values and 450 of 2,048 scores
+matched. With the same tagged normalization, head, top-50 filter and
+draw 0.698376298, MLX chose 1398 and Metal's replay gave 1287.
+
+### What the arithmetic explains
+
+- **First normalization.** Rounding the scaled input to BF16 before
+  multiplying by the learned gain and again afterward reproduced all
+  1,024 MLX values. Rounding only after the gain matched 738. The
+  FP32 calculation matched all 1,024 values of a separate Metal
+  normalization. The live Metal kernel fuses normalization with
+  projection, so its internal normalized vector remains unobserved.
+- **First Q, K and V.** Against the same recorded MLX normalized input
+  and verified weights, high-precision Q4 accumulation rounded through
+  FP32 to BF16 matched 792 of 4,096 MLX values. Also rounding each
+  left-to-right addition in the four-input sums for the Q4 offsets
+  matched all 4,096. The FP32 reconstruction on the separate Metal
+  normalization agreed with the direct Metal projections within
+  0.00000044. The difference therefore has a concrete arithmetic
+  explanation even with the history and projection of 536 held fixed.
+- **Ten branch projections.** Using the recorded MLX attention and
+  SwiGLU outputs as inputs, the same intermediate rounding improved
+  agreement from 1,856 to 10,237 of 10,240 values across the five
+  attention output and five feed-forward down projections. One value
+  each remained different in layer 4 feed-forward and both layer 5
+  branches. With their own recorded inputs, the Metal projections
+  agreed with the wide calculation within 0.00000191. These checks
+  isolate the output projections only. They do not reproduce the
+  intervening attention or SwiGLU calculations end to end.
+
+**Controls and limits.** The private optimized observers at `d0667335`
+and the 3.2.1 tag each recorded 55 vectors. Metal captured Q, K, V,
+attention before output projection, SwiGLU and both residual states
+directly. It recomputed both normalizations and the two branch projections
+separately because of fusion. Adding each branch back to its input
+reproduced all ten recorded states exactly in each engine with the
+engine's own precision. Both original score rows and replay endpoints
+matched the prior controls. Unmodified requests reproduced the signed
+MLX recording (96,480 samples) and the Metal draw experiment (107,520
+samples) respectively. No forced state fed synthesis. This single
+decision cannot establish speech quality, efficiency or a cause for
+Korean omissions or Mandarin slowdown.
+
+**Next step.** Use the saved first-layer Q, K, V and cache to check
+the attention calculation through the first residual addition. Start
+with each engine's own recorded inputs. Require reproduction of the
+original attention outputs before exchanging Q, K and V to separate
+projection differences from attention arithmetic. Keep production
+and the QC harness unchanged.
+
+Private evidence `r400-10-f0-layers-dec23-01` contains the plan,
+source changes, control receipts, captured vectors, `math.json` and
+`summary.json`. Verify `evidence.sha256` from the private QC root.
 
 ## Historical overview
 

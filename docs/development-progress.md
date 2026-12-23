@@ -23,21 +23,21 @@ and energy advantages, especially on iPhone. The reference includes readings
 where 3.2.1 makes mistakes. A different reading with the same transcript still
 falls short of exact reproduction.
 
-**December 23 · [The exact projection of 536](reference/metal4-mlx-audio-comparison.md#predictor-input-projection-of-code-536)
-still left a mismatch in predictor pass 1.** Both optimized observers
-reproduced the first French Clone recording for their engine at
-`e482de67`. Rounding the four-input sums in the Q4 offset term, then
-rounding before and after the linear bias, reproduced all 1,024 MLX
-projection values. Given the exact MLX cache and projection, the Metal
-layers still produced 1287 against 1398 with the shared 3.2.1 readout.
-Only 450 of 2,048 scores matched.
+**December 23 · [The five-layer replay](reference/metal4-mlx-audio-comparison.md#five-predictor-layers-on-identical-inputs)
+found differences before the first attention scores.** At `d0667335`
+both optimized observers reproduced their original French Clone audio
+and scores. With the same tagged cache and projection of 536, the first
+query, key and value projections differed. Reconstructing intermediate
+BF16 rounding in the Q4 offsets matched all 4,096 MLX values on the
+tagged normalized input. The same calculation on each recorded branch
+input matched 10,237 of 10,240 MLX output projection values. The shared
+readout still gave 1287 for Metal against 1398 for MLX.
 
-Next, keep those inputs fixed. In one pass compare the attention and
-feed-forward residuals across all five predictor layers. Locate the first
-reproducible difference and stop if the original controls fail. Use
-`r400-10-f0-536-dec23-01` for the projection and downstream controls,
-`r400-10-f0-kv-dec23-01` for the cache and `r400-10-f0-head-dec23-01`
-for the readout. Keep production math and sampling unchanged.
+Next, use the saved layer 1 vectors in `r400-10-f0-layers-dec23-01`
+to check attention through the first residual addition. Reproduce
+each engine's original attention output before exchanging query,
+key and value inputs. Keep the cache fixed. Stop if the controls
+fail. Keep production math and sampling unchanged.
 
 The opt-in draw stream stays diagnostic. The bounded comparison at
 `6ecfcca2` matched none of 22 delivered pairs. Both engines refused the

@@ -46,7 +46,7 @@
         "R400-08",
         "R400-09"
       ],
-      "notes": "At e482de67 both observers reproduced the first French Clone recording for their engine. The Q4 offset calculation and rounding before and after the linear bias reproduced all 1,024 MLX projection values for code 536. With the exact MLX cache and projected vector, Metal still selected 1287 against 1398 under the same 3.2.1 readout. Only 450 of 2,048 scores matched. Next compare attention and feed-forward residuals across the five predictor layers in one pass on those fixed inputs. Keep production and QC unchanged. The draw experiment matched 0 of 22 delivered pairs. Efficiency remains unverified."
+      "notes": "At d0667335 both observers reproduced their original French Clone recordings and scores. One pass per engine on the exact MLX cache and projection of 536 found differences in the first query, key and value projections. Reconstructing BF16 rounding in the Q4 offsets on recorded MLX inputs matched all 4,096 first projections and 10,237 of 10,240 branch output values. The shared readout still gave 1287 against 1398. Next use saved layer 1 vectors to reproduce attention through the first residual addition before exchanging query, key and value inputs. Keep production and QC unchanged. The draw experiment matched 0 of 22 delivered pairs. Efficiency remains unverified."
     }
   ]
 }

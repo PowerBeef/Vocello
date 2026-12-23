@@ -230,14 +230,10 @@ MLX scores. It chose 1287 with all four possible tie resolutions for
 the last slot and with the inclusive 53-code set. This leaves earlier
 rounding and quantized projection arithmetic open.
 
-**Next decision.** At the same pass, compare the vectors entering final
-predictor RMS normalization and output head `lm_head[1]`. Apply both
-projection calculations to an identical normalized vector using the
-[existing Q4 work](#residual-bindings-and-q4-rounding). Keep the draw
-fixed. If the choice follows the vector, trace the incoming state. If
-it follows the projection, isolate that arithmetic. Keep the sampler
-unchanged. This one decision does not establish an audible defect or
-explain the Korean and Mandarin failures.
+The [matched projection comparison](#frame-0-residual-2-normalization-and-projection)
+below separates the two final predictor operations from the incoming state.
+This one decision does not establish an audible defect or explain the
+Korean and Mandarin failures.
 
 Private evidence `r400-10-f0-b2-dec23-01` contains the source delta,
 build receipt, two streaming captures, fixed-row replay and `summary.json`.
@@ -246,6 +242,85 @@ stopped because host JSON fields serialized in different orders. Decoded
 objects and canonical digests matched on recheck of the saved files.
 The GPU byte comparison passed on both checks. No speech was regenerated
 to resolve this discrepancy.
+
+## Frame 0 residual 2 normalization and projection
+
+**December 23 · Output precision changes the choice on identical inputs.
+The incoming state also matters.** With the reference normalized vector,
+Metal's Q4 head chose 1380 and the shipped MLX arithmetic chose 1398.
+Starting instead from Metal's actual state before final normalization,
+converting to BF16 and running both 3.2.1 operations chose 1287. A change
+confined to the final normalization and projection would miss the target.
+
+We used the same French Clone request, primary 444, first residual 536 and
+draw 0.698376298. Isolated optimized observers at `2b90090c` and the tagged
+3.2.1 source each generated one recording. The tagged observer again
+matched the 96,480 signed samples and the entire earlier trace. Metal
+matched all 107,520 experimental samples, the first code group and all
+2,048 saved scores. Extra GPU calculations wrote to separate storage.
+Only the original row fed synthesis.
+
+### Identical inputs to the output head
+
+We captured the vector before and after final RMS normalization on
+predictor pass 1, the second residual pass. Each row below gives the
+same 1,024 normalized values to each applicable projection. We checked
+the actual input values after conversion. The FP32 MLX control promoted
+the original BF16 scales and biases exactly. The BF16 column uses the
+3.2.1 Swift MLX dependency and original Q4 tensors. It only applies to
+vectors already representable in BF16.
+
+| Normalized vector supplied to both engines | Metal FP32 | MLX FP32 control | MLX BF16 |
+| --- | ---: | ---: | ---: |
+| Original MLX | 1380 | 1380 | 1398 |
+| Original Metal | 1380 | 1380 | — |
+| Metal, rounded once to BF16 after normalization | 1380 | 1380 | 1287 |
+| Metal state rounded to BF16, then MLX normalization | 1380 | 1380 | 1287 |
+
+The table shows four of eight distinct inputs. Both FP32 projections
+selected 1380 on all eight. The largest absolute score difference was
+0.00000382. The fixed MLX replay reproduced every reference normalization
+value, all 2,048 scores and the actual selection. Each Metal column uses
+the native GPU scores and a replay of its selection rule. The tagged
+MLX run sampled directly. Both cutoff policies agreed on the choices.
+
+### Which operations matter
+
+- **Incoming state.** Before normalization, rounding Metal to BF16 matched
+  54 of 1,024 reference values. The root mean square difference was 0.03004.
+  Applying MLX normalization to both BF16 states left 67 matching values
+  and a root mean square difference of 0.08828. The exact-match counts
+  describe this one vector. They do not measure speech quality.
+- **RMS normalization.** Rounding before and after multiplication by
+  the learned gain in the Metal calculation reproduced all 1,024 tagged
+  normalization values on each common BF16 input. On Metal's state that
+  normalized vector still chose 1380 with the native Metal projection.
+  Changing normalization alone did not recover 1398.
+- **Q4 projection.** On the reference normalized vector, rounding only
+  the final Metal scores to BF16 selected 1398 but matched just 1,016
+  of 2,048 reference scores. On Metal's own normalized vector the same
+  rounding selected 1287. The [four-value bias sum](#residual-bindings-and-q4-rounding)
+  and final BF16 rounding with higher-precision accumulation matched
+  2,047 reference scores. The remaining value was outside the top 50.
+  A CPU reconstruction with grouped FP32 accumulation reproduced all
+  10,240 native MLX BF16 scores across five distinct inputs. This shows
+  a sufficient calculation for these rows. It does not establish a
+  unique hardware reduction order.
+
+**Next step.** Hold 444 and 536 fixed. Exchange the Talker state entering
+the first predictor pass, with an explicit common input precision.
+Rebuild the first pass's key and value cache for each input. Compare the
+second pass's state before final normalization, using the verified MLX
+head as a common readout. This separates differences inherited from the
+Talker from those introduced inside the predictor. Keep the production
+math and sampler unchanged.
+
+Private evidence `r400-10-f0-head-dec23-01` includes the observer
+receipts, fixed inputs, native rows, arithmetic and `summary.json`.
+Verify `evidence.sha256` from the private QC root. The initial fixed
+invocation stopped before computation because the CLI target lacked the
+engine diagnostics flag. The gated engine replay used the same input
+digest. This work changed no shipping code or QC harness.
 
 ## Historical overview
 

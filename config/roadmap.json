@@ -46,7 +46,7 @@
         "R400-08",
         "R400-09"
       ],
-      "notes": "On the first French Clone request with native 3.2.1 draws, the GPU capture at 82ba023d reproduced twice. Frame 0 residual 2 consumed the exact MLX draw. Under either top-50 rule MLX scores chose 1398 and Metal scores chose 1380. Final BF16 rounding chose 1287. Next compare the input to final predictor normalization and both head 1 projections on an identical vector. Keep the sampler unchanged. The diagnostic matched 0 of 22 delivered pairs. Efficiency remains unverified."
+      "notes": "At 2b90090c the first French Clone request reproduced on both engines. Frame 0 residual 2 selected 1380 on eight matched FP32 vectors. The 3.2.1 BF16 head selected 1398 on the reference vector. MLX normalization and projection on the rounded Metal state selected 1287. Next exchange the incoming Talker state with 444 and 536 fixed, rebuild the predictor cache and compare the state before final normalization using a common MLX readout. Keep production unchanged. The diagnostic matched 0 of 22 delivered pairs. Efficiency remains unverified."
     }
   ]
 }

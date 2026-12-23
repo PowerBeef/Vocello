@@ -23,18 +23,21 @@ and energy advantages, especially on iPhone. The reference includes readings
 where 3.2.1 makes mistakes. A different reading with the same transcript still
 falls short of exact reproduction.
 
-**December 23 · [Frame 0, residual 2](reference/metal4-mlx-audio-comparison.md#frame-0-residual-2-on-the-gpu)
-split on the predictor scores.** The isolated Metal capture at `82ba023d`
-reproduced the first French Clone recording twice. After 444 and 536,
-the GPU consumed the exact MLX draw. Under either top-50 rule the MLX
-row chose 1398 and the Metal row chose 1380. Rounding Metal's final scores
-to BF16 chose 1287. Keep the sampler unchanged.
+**December 23 · [Frame 0, residual 2](reference/metal4-mlx-audio-comparison.md#frame-0-residual-2-normalization-and-projection)
+depends on both the incoming state and output arithmetic.** The first
+French Clone request matched through 444 and 536 with the same draw at
+residual 2. At `2b90090c` both engines selected 1380 on all eight common
+FP32 vectors. The shipped BF16 head selected 1398 on the MLX normalized
+vector. Applying MLX normalization and projection to the BF16-rounded
+Metal state selected 1287. Keep the production math and sampler unchanged.
 
-Next, compare the inputs to final predictor normalization and head 1
-at that pass. Apply both output projections to the same normalized vector.
-Use `r400-10-f0-b2-dec23-01` for the GPU capture, `r400-10-43e079dd-first-01`
-for the tagged MLX observer and `r400-10-draws-dec23-01` for the streaming
-controls. Stop if either trace fails to reproduce its own output.
+Next, exchange the Talker state entering predictor pass 0. Hold the two
+codes fixed, rebuild each first-pass cache and compare the pass 1 state
+before final normalization using the same verified MLX readout. Use
+`r400-10-f0-head-dec23-01` for the vectors and projection, `r400-10-f0-b2-dec23-01`
+for the GPU decision, `r400-10-43e079dd-first-01` for the tagged observer
+and `r400-10-draws-dec23-01` for streaming controls. Stop if either
+observer fails to reproduce its own recording.
 
 The opt-in draw stream stays diagnostic. The bounded comparison at
 `6ecfcca2` matched none of 22 delivered pairs. Both engines refused the

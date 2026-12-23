@@ -2552,6 +2552,11 @@ enum Metal4GenerationBridge {
             .merging(currentProcessSchedulingNotes()) { current, _ in current }
             .merging(BenchRunContext.telemetryNotes(intendedWarmState: item.telemetry.warmState.rawValue)) { current, _ in current }
 
+        #if VOCELLO_INTERNAL_DIAGNOSTICS && os(macOS)
+        if item.synthesisRequest.useMLX321Draws {
+            notesWithTier["metal4_draw_sequence"] = "mlx321"
+        }
+        #endif
         if let uptime = item.telemetry.observations?.firstEventUptimeNS {
             notesWithTier["firstStreamEventUptimeNS"] = String(uptime)
         }

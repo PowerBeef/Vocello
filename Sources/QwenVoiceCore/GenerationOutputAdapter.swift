@@ -2874,11 +2874,6 @@ struct StreamingExecutionContext: Sendable {
         if let subtalkerTopK = effectiveStringFlags["sampling_subtalker_top_k"] {
             tierNotes["samplingSubtalkerTopK"] = subtalkerTopK
         }
-        #if VOCELLO_INTERNAL_DIAGNOSTICS && os(macOS)
-        if effectiveStringFlags["metal4_draw_sequence"] == "mlx321" {
-            tierNotes["metal4_draw_sequence"] = "mlx321"
-        }
-        #endif
         if let simLimit = IOSMemorySnapshot.simulatedProcessLimitBytes {
             // Restriction-simulation rows must self-identify — a simulated
             // iPhone-15-Pro run must never read as a real-device proof.

@@ -46,7 +46,7 @@
         "R400-08",
         "R400-09"
       ],
-      "notes": "At cad89eb1 both observers reproduced their first French Clone recording. With the tagged Talker input, 444 and 536 fixed and the same MLX BF16 readout, MLX chose 1398 and Metal 1380 on their own histories. Both predictor cache swaps chose 1287. All 20,480 MLX cache values reached Metal exactly. Next hold that cache fixed and compare the single-row projection of 536, separating the Q4 product from bias addition. Test only the projected vector and compare states and scores. Keep production and QC unchanged. The draw experiment matched 0 of 22 delivered pairs. Efficiency remains unverified."
+      "notes": "At e482de67 both observers reproduced the first French Clone recording for their engine. The Q4 offset calculation and rounding before and after the linear bias reproduced all 1,024 MLX projection values for code 536. With the exact MLX cache and projected vector, Metal still selected 1287 against 1398 under the same 3.2.1 readout. Only 450 of 2,048 scores matched. Next compare attention and feed-forward residuals across the five predictor layers in one pass on those fixed inputs. Keep production and QC unchanged. The draw experiment matched 0 of 22 delivered pairs. Efficiency remains unverified."
     }
   ]
 }

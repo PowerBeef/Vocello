@@ -432,17 +432,91 @@ differed despite choosing the same code. This result neither identifies
 a defective kernel nor establishes a cause for the Korean or Mandarin
 regressions.
 
-**Next step.** Keep the exact MLX cache and compare the single-row
-`small_to_mtp_projection` of embedding 536 before the first attention
-layer. Check the Q4 product and the bias addition separately. Substitute
-only the tagged projection into Metal and compare the state and scores
-under the same readout. The [earlier two-row result](#why-reading-7-chose-193-or-229)
-used a different operation shape. A code match alone would be insufficient.
+The [projection comparison](#predictor-input-projection-of-code-536)
+below uses the exact MLX cache and the same embedding of 536.
 
 The private optimized observers used `cad89eb1` and the 3.2.1 tag.
 Evidence `r400-10-f0-kv-dec23-01` contains the source deltas, original
 controls, cache contents, replays, arithmetic and `summary.json`.
 Verify `evidence.sha256` from the private QC root.
+
+## Predictor input projection of code 536
+
+**December 23 · Replacing the entire projection still gave 1287.**
+For the first French Clone request, pass 1 of frame 0 started with
+the same 20,480 cached values and the same embedding of 536. Even
+after supplying Metal with all 1,024 values from the 3.2.1 projection,
+only 450 of 2,048 final scores matched under the shared MLX readout.
+The reference selected 1398. The remaining state difference arises
+between the projection and final normalization, including conversion
+to BF16 at the readout boundary.
+
+### Separating two sources of rounding
+
+The single-row `small_to_mtp_projection` maps 2,048 inputs to 1,024
+outputs. Its Q4 product includes a scale and offset per group of 64
+weights. A separate learned bias is then added to each output.
+The [earlier Mandarin calculation](#why-reading-7-chose-193-or-229)
+used two input rows and a different matrix kernel.
+
+1. **Inside the Q4 product**, Metal and the tagged MLX FP32 control
+   differed by at most 0.000000030. Their products matched at all
+   1,024 positions after rounding to BF16, but only 227 of those
+   values matched the original MLX BF16 product. Reconstructing the
+   [four-input sums for the group offsets](#residual-bindings-and-q4-rounding)
+   with left-to-right BF16 rounding after each addition, then using
+   high-precision accumulation and rounding the product through FP32
+   to BF16, matched all 1,024. Rounding once per four inputs matched
+   221 and pairwise rounding matched 252. This reconstruction suffices
+   for this vector. It does not establish a unique GPU reduction order.
+2. **At the linear bias**, the same reconstruction matched 756 outputs
+   when rounded only after the bias and 1,024 when rounded both before
+   and after. The tagged compiled projection, direct linear call and
+   separately evaluated Q4 product plus bias agreed exactly. On Metal's
+   own product, adding the extra rounding step changed 249 outputs.
+
+### Effect on the remaining predictor layers
+
+The experiment changed only the vector entering the first attention
+layer. Each row used the tagged final normalization, Q4 head, top-50
+filter and original draw 0.698376298. State RMS compares the 1,024
+BF16 inputs to that readout against the tagged reference.
+
+| Input to the five Metal layers | Exact projection values | State RMS difference | Exact scores | Code |
+| --- | ---: | ---: | ---: | ---: |
+| Native Metal FP32 | 0 | 0.02197 | 442 | 1287 |
+| Round after bias | 214 | 0.02217 | 397 | 1380 |
+| Round product only | 23 | 0.02218 | 446 | 1287 |
+| Round product and biased output | 250 | 0.02233 | 449 | 1287 |
+| Tagged BF16 product, add bias in FP32 | 157 | 0.02191 | 450 | 1380 |
+| Exact tagged projection | 1,024 | 0.02256 | 450 | 1287 |
+
+All resolutions of the cutoff ties for exactly 50 IDs reproduced
+these choices on CPU. Fixing the original MLX set of 50 IDs gave
+1287 in every Metal row. Separately, a CPU replay of Metal's own FP32
+scores changed from 1380 to 1287 with the exact projected vector.
+Neither readout recovered 1398. No substituted vector fed synthesis.
+
+**Controls.** Private optimized observers at `e482de67` and the 3.2.1 tag
+matched the original Metal draw experiment (107,520 samples) and signed
+MLX recording (96,480 samples). Splitting the GPU submission at the
+projection reproduced the earlier cache exchange byte for byte.
+We disabled only the learned linear bias to measure the Metal product.
+Adding the bias back reproduced every native projection value.
+
+**Next step.** Hold the cache and projection fixed. Compare the states
+after attention and after the feed-forward block in all five layers
+in one pass. Use the first reproducible divergence to select an
+operation for inspection. Keep production unchanged. This one forced
+decision cannot establish audible quality or explain the Korean and
+Mandarin regressions.
+
+Private evidence `r400-10-f0-536-dec23-01` includes the arithmetic,
+source deltas, controls and `summary.json`. The first Metal run stopped
+when an output name collided with an input. The guard preserved the
+input. Only the directory and input filename changed for the repeat.
+All completed projections and comparable rows matched. Verify
+`evidence.sha256` from the private QC root.
 
 ## Historical overview
 

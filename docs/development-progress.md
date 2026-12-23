@@ -23,21 +23,21 @@ and energy advantages, especially on iPhone. The reference includes readings
 where 3.2.1 makes mistakes. A different reading with the same transcript still
 falls short of exact reproduction.
 
-**December 23 · [The first-pass cache exchange](reference/metal4-mlx-audio-comparison.md#frame-0-predictor-cache-exchange)
-shows a difference during pass 1 even with identical history.** Both
-observers reproduced the first French Clone recording for their engine
-at `cad89eb1`. With the tagged Talker input, codes 444 and 536 and a
-common 3.2.1 BF16 readout, MLX chose 1398 and Metal 1380 on their own
-histories. Both swaps chose 1287. All 20,480 MLX cache values reached
-Metal exactly. Rounding Metal's own history to BF16 kept its choice.
+**December 23 · [The exact projection of 536](reference/metal4-mlx-audio-comparison.md#predictor-input-projection-of-code-536)
+still left a mismatch in predictor pass 1.** Both optimized observers
+reproduced the first French Clone recording for their engine at
+`e482de67`. Rounding the four-input sums in the Q4 offset term, then
+rounding before and after the linear bias, reproduced all 1,024 MLX
+projection values. Given the exact MLX cache and projection, the Metal
+layers still produced 1287 against 1398 with the shared 3.2.1 readout.
+Only 450 of 2,048 scores matched.
 
-Next, hold that exact MLX history fixed and compare the single-row
-predictor input projection of 536. Separate the Q4 product from bias
-addition. Swap only the projected vector and compare the state and
-scores through the same readout. Stop if the controls fail. Use
-`r400-10-f0-kv-dec23-01` for both histories, `r400-10-f0-input-dec23-01`
-for the incoming vector and `r400-10-f0-head-dec23-01` for the readout.
-Keep production math and sampling unchanged.
+Next, keep those inputs fixed. In one pass compare the attention and
+feed-forward residuals across all five predictor layers. Locate the first
+reproducible difference and stop if the original controls fail. Use
+`r400-10-f0-536-dec23-01` for the projection and downstream controls,
+`r400-10-f0-kv-dec23-01` for the cache and `r400-10-f0-head-dec23-01`
+for the readout. Keep production math and sampling unchanged.
 
 The opt-in draw stream stays diagnostic. The bounded comparison at
 `6ecfcca2` matched none of 22 delivered pairs. Both engines refused the

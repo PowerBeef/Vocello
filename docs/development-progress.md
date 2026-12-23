@@ -23,21 +23,21 @@ and energy advantages, especially on iPhone. The reference includes readings
 where 3.2.1 makes mistakes. A different reading with the same transcript still
 falls short of exact reproduction.
 
-**December 23 · [Exchanging Talker states](reference/metal4-mlx-audio-comparison.md#frame-0-talker-state-exchange)
-left the first French Clone mismatch unresolved.** Both optimized
-observers reproduced their recordings at `dc1184dd`. With 444 and 536
-fixed, fresh caches and the same 3.2.1 BF16 readout, the MLX predictor
-selected 1398 on both shared inputs. The Metal predictor selected 1380
-on the MLX input and 1287 on the BF16-rounded Metal input. The incoming
-Talker state alone cannot explain this frame 0 residual 2 difference.
+**December 23 · [The first-pass cache exchange](reference/metal4-mlx-audio-comparison.md#frame-0-predictor-cache-exchange)
+shows a difference during pass 1 even with identical history.** Both
+observers reproduced the first French Clone recording for their engine
+at `cad89eb1`. With the tagged Talker input, codes 444 and 536 and a
+common 3.2.1 BF16 readout, MLX chose 1398 and Metal 1380 on their own
+histories. Both swaps chose 1287. All 20,480 MLX cache values reached
+Metal exactly. Rounding Metal's own history to BF16 kept its choice.
 
-Next, keep the MLX Talker input fixed. Exchange only the first two
-cached key and value positions in each predictor layer. Recompute pass 1
-on 536 with the same readout and draw. Check the cache layout and
-precision conversion. Stop if either engine fails its own round trip.
-Use `r400-10-f0-input-dec23-01` for the exchange controls,
-`r400-10-f0-head-dec23-01` for the readout and `r400-10-f0-b2-dec23-01`
-for the live GPU decision. Keep production math and sampling unchanged.
+Next, hold that exact MLX history fixed and compare the single-row
+predictor input projection of 536. Separate the Q4 product from bias
+addition. Swap only the projected vector and compare the state and
+scores through the same readout. Stop if the controls fail. Use
+`r400-10-f0-kv-dec23-01` for both histories, `r400-10-f0-input-dec23-01`
+for the incoming vector and `r400-10-f0-head-dec23-01` for the readout.
+Keep production math and sampling unchanged.
 
 The opt-in draw stream stays diagnostic. The bounded comparison at
 `6ecfcca2` matched none of 22 delivered pairs. Both engines refused the

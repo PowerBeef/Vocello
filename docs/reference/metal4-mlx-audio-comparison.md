@@ -369,18 +369,80 @@ readout, including conversion at its input. This experiment cannot
 identify a faulty operation, measure audible quality or explain other
 languages. The opt-in MLX draw stream remains diagnostic.
 
-**Next step.** Hold the tagged Talker input and both embeddings fixed.
-Exchange just the two cached positions from pass 0 across the five
-layers, then recompute pass 1 on 536. Verify layout, precision conversion
-and each engine's own cache round trip before interpreting the same
-readout. This separates the effect of the two-token history from the
-calculation on the current token. Stop if the controls fail.
+The [cache exchange](#frame-0-predictor-cache-exchange) below holds the
+tagged Talker input fixed and separates pass 0 history from pass 1.
 
 Private evidence `r400-10-f0-input-dec23-01` contains the source deltas,
 build logs, controls, five replays, arithmetic and `summary.json`.
 Verify `evidence.sha256` from the private QC root. The first Metal build
 stopped at Swift's safety check on the diagnostic byte copy. The only
 change for the successful build was the explicit safety annotation.
+
+## Frame 0 predictor cache exchange
+
+**December 23 · Neither the cached history nor the engine processing
+code 536 alone determines this choice.** Only the MLX predictor using
+its own history recovered 1398. Both swaps selected 1287. Giving
+Metal the exact MLX cache still left a difference during pass 1.
+
+| History from pass 0 | Pass 1 in MLX | Pass 1 in Metal | Matching final scores out of 2,048 |
+| --- | ---: | ---: | ---: |
+| Original MLX, unchanged in both engines | 1398 | 1287 | 442 |
+| Metal rounded to BF16 for both engines | 1287 | 1380 | 442 |
+
+Every cell uses the same tagged 3.2.1 BF16 normalization, Q4 output
+projection, top-50 sampler and draw 0.698376298. Metal's state was rounded
+to BF16 at that boundary. The original, unrounded Metal cache also gave
+1380 on Metal with this readout. Separately, a CPU replay of the native
+Metal FP32 scores gave 1380 on all three histories. The table describes
+a forced decision on the tagged Talker input. None of the swapped
+states entered the recordings.
+
+### What crossed between engines
+
+Pass 0 processed the same Talker vector and embedding of 444. We exchanged
+only positions 0 and 1 of the post-rotation keys and corresponding values
+across five layers, eight heads and 128 channels. MLX stores heads before
+positions. Metal stores positions before heads. We verified the actual
+values after loading the two positions and checked that pass 1 preserved
+them. Each engine computed position 2 itself from the same embedding of
+536.
+
+- All 20,480 MLX BF16 values survived conversion to Metal FP16 exactly.
+  With this common history the two states entering the shared readout
+  differed by 0.02197 RMS. With the common Metal history the difference
+  was 0.02157 RMS.
+- Converting the Metal cache to BF16 changed 17,915 values. Repeating
+  pass 1 in Metal with that rounded history changed the scores but kept
+  1380. Even with identical stored values the two engines disagreed.
+- The original 3.2.1 PCM matched on both tagged runs (96,480 samples).
+  The Metal recording matched the draw experiment (107,520 samples).
+  Reloading each engine's own cache reproduced its earlier states and
+  all 2,048 scores. Metal also reproduced the continuous run after
+  splitting the GPU submission between passes.
+
+### Why the two swaps both chose 1287
+
+The cumulative probability through 1287 reached 0.699840 on MLX with
+Metal history and 0.699928 on Metal with MLX history. Both exceeded
+the draw. Metal using its own rounded history reached 0.698323, just
+0.000053 below the draw. Every way of resolving the cutoff ties for
+exactly 50 IDs reproduced the table on CPU. The two swapped distributions
+differed despite choosing the same code. This result neither identifies
+a defective kernel nor establishes a cause for the Korean or Mandarin
+regressions.
+
+**Next step.** Keep the exact MLX cache and compare the single-row
+`small_to_mtp_projection` of embedding 536 before the first attention
+layer. Check the Q4 product and the bias addition separately. Substitute
+only the tagged projection into Metal and compare the state and scores
+under the same readout. The [earlier two-row result](#why-reading-7-chose-193-or-229)
+used a different operation shape. A code match alone would be insufficient.
+
+The private optimized observers used `cad89eb1` and the 3.2.1 tag.
+Evidence `r400-10-f0-kv-dec23-01` contains the source deltas, original
+controls, cache contents, replays, arithmetic and `summary.json`.
+Verify `evidence.sha256` from the private QC root.
 
 ## Historical overview
 

@@ -97,17 +97,84 @@ For this choice the draw alone explains the split. The differences in scores
 did not change either choice. This finding does not explain the causes of
 the score differences, later choices or the Korean and Mandarin failures.
 
-The next inference change to evaluate is a native implementation of 3.2.1's
-request-local key splitting and uniform draws, preserving the order of the
-Talker and the 15 predictor passes. Use the observed keys and first choice
-as a local check. Keep MLX test-only. Matching this code cannot establish
-final PCM parity, and the two MLX delivery paths show why the streaming
-route matters. No production sampling or QC policy changed.
+This predicted that matching the 3.2.1 draws would recover the first
+primary code. The two MLX delivery paths show why the streaming control
+matters when testing that prediction.
 
 Private evidence IDs are `r400-10-43e079dd-01` for the independent comparison
 and `r400-10-43e079dd-first-01` for the decision, including the failed batch
 control, exact streaming checks and `choice.json`. Verify the latter's
 `evidence.sha256` from the private QC root.
+
+## Native 3.2.1 draws on the first French Clone request
+
+On December 23 the Mac diagnostic at `6ecfcca2` recovered the first primary
+code and first residual. **The next split is the second residual of frame
+zero.** The independent recordings still failed exact parity.
+
+The opt-in [Mac diagnostic](telemetry-and-benchmarking.md#runtime-knobs)
+computes a request-local Threefry stream in Swift from the Talker seed and
+supplies one uniform per codebook to the existing GPU samplers. It also
+uses a strict cumulative probability comparison at exact boundaries.
+Production continues to use Philox. No model, QC threshold, delivery policy
+or shipping sampler default changed. The preregistered check used the
+existing repeat and distinct-seed controls. The GPU tests covered key order,
+probability boundaries and 32 choices over two synthetic frames.
+
+### Independent output check
+
+We reverified and reran the signed 3.2.1 CLI and the optimized Metal CLI
+on the same Mac, weights and 24 attempts as above. The diagnostic used
+the existing requests and comparison functions with explicit Mac settings
+on the candidate only. The ordinary comparison clears these overrides.
+The default control had no draw marker and reproduced all 97,920 prior
+Metal samples. All 25 experimental section records carried the marker.
+For a refusal this identifies only the selected mode.
+
+- All eight repeat controls passed on each engine. The signed release
+  reproduced all 22 previous recordings and both refusal signatures.
+- **0 of 22 delivered pairs matched.** All lengths differed. The first
+  difference was sample zero in 18 pairs and sample 1–3 in the other four.
+  Counts include repeats and the complete joined Korean reading.
+- On the other Korean seed and its repeat, both engines refused for QC.
+  Metal refused in section one and 3.2.1 in section two. Default Metal
+  previously reached section two. Do not promote this option.
+
+### First mismatched choice
+
+The retained tagged MLX streaming observation still matched all 96,480
+signed samples. The new Metal batch trace matched all 107,520 samples
+of both independent streaming outputs on Metal. Its complete trace digest
+matched the engine record. The traces contained 52 and 59 groups respectively.
+Recomputing the first 16 MLX keys from the seed matched the saved observer.
+The uniforms below are reconstructed from those keys.
+
+| Frame 0 choice | Uniform | Tagged MLX trace | Diagnostic Metal trace |
+| --- | ---: | ---: | ---: |
+| Talker primary | 0.31106716 | 444 | 444 |
+| Predictor residual 1 | 0.39402330 | 536 | 536 |
+| Predictor residual 2 | 0.69837630 | 1398 | 1380 |
+
+On the retained MLX row, 1380 and 1398 are adjacent in the filtered
+cumulative distribution. Their boundary is about 0.695238. The draw
+lies 0.003139 inside 1398. Applying the inclusive cutoff to the MLX row
+kept the same 50 IDs as the exact cutoff. A CPU Float32 replay with
+reciprocal temperature scaling also chose 1398. This rules out a cutoff
+tie or exact-boundary comparison alone **on this row**.
+
+The split precedes feedback from a completed group and waveform decoding.
+We did not read back the Metal scores or the uniform consumed by the GPU at
+that pass. Next, capture just that decision with the same request, primary
+444 and first residual 536. Verify the uniform and compare both score rows
+under both filters before changing arithmetic. Preserve the exact streaming
+control. The result does not establish perceived quality, device efficiency
+or the cause of the Korean and Mandarin failures.
+
+Private evidence `r400-10-draws-dec23-01` includes the plan, floor,
+`comparison-02`, `trace-01/decision.json` and `summary.json`. Verify
+`evidence.sha256` from the private QC root. The first attempt stopped
+on a missing telemetry marker. Its two recordings reproduced after the
+writer correction and are excluded from the counts.
 
 ## Historical overview
 

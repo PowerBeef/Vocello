@@ -23,24 +23,26 @@ and energy advantages, especially on iPhone. The reference includes readings
 where 3.2.1 makes mistakes. A different reading with the same transcript still
 falls short of exact reproduction.
 
-**December 23 · The [bounded Mac run](reference/metal4-mlx-audio-comparison.md#first-decision-on-the-bounded-mac-comparison)
-at `43e079dd` failed exact parity.** Eight repeat controls passed per engine.
-Both delivered 22 of 24 attempts and refused the same two. No delivered pair
-matched, including the completed Korean join. Refusal details differed.
-The first French Clone request split at frame 0, before the Code Predictor.
-Each streaming diagnostic reproduced its own engine's final samples exactly.
-With either engine's first scores and either filter, the MLX draw chose 444
-and the Metal draw chose 439.
+**December 23 · [Native 3.2.1 draws](reference/metal4-mlx-audio-comparison.md#native-321-draws-on-the-first-french-clone-request)
+at `6ecfcca2` recovered the first two choices.** On the first French Clone
+request Metal changed its primary from 439 to 444 and matched residual 536.
+The next split is frame 0, residual 2. MLX chose 1398 and Metal chose 1380.
+Both engines passed eight repeat controls. None of 22 delivered pairs
+matched the signed release. Both refused the same Korean seed twice, with
+Metal refusing one section earlier. Keep this option diagnostic only.
 
-Next, evaluate 3.2.1-compatible random draws in the native sampler. Start
-with the retained first-frame keys and the original streaming route. Preserve
+Next, inspect the Metal predictor scores and actual draw at that one
+decision. Check the filtered cumulative probabilities against the retained
+MLX row in `r400-10-43e079dd-first-01`. Use the verified recordings and
+trace in `r400-10-draws-dec23-01`. Stop if the trace fails to reproduce
+the streaming output. Keep the QC harness unchanged. Preserve
 the [independent comparison](reference/telemetry-and-benchmarking.md#compare-shipped-321-with-current-metal)
 as the output check. Keep the same seeds and follow RF-57 before changing
 samples. No efficiency, quality or device conclusion follows from this run.
 Reuse compatible device baselines. Keep 3.2.1 public and 4.0 on hold.
 The old roadmap is available in Git at `8737ec4b`.
 
-The same seed currently gives the engines [different random draws](reference/metal4-mlx-audio-comparison.md#why-the-audio-codes-diverged).
+The same seed still gives the default engines [different random draws](reference/metal4-mlx-audio-comparison.md#why-the-audio-codes-diverged).
 Replaying a shared history can explain a difference, but only independent
 generation from the same request can demonstrate end-to-end parity. Where
 3.2.1 itself varies under matched conditions, report that uncertainty.

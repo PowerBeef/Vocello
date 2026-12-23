@@ -46,7 +46,7 @@
         "R400-08",
         "R400-09"
       ],
-      "notes": "At 43e079dd both engines reproduced all eight repeat controls. They agreed on delivery for 24 Mac attempts, with different refusal details. None of the 22 delivered pairs matched. The first French Clone primary followed the random draw with either score row and either filter. Evaluate native 3.2.1 draw compatibility next. Efficiency remains unverified."
+      "notes": "At 6ecfcca2 native 3.2.1 draws recovered the first French Clone primary and residual. Frame 0 residual 2 split at 1398 on MLX versus 1380 on Metal. Next inspect the actual GPU draw and score row there using the retained streaming controls. Both engines passed eight repeats. None of 22 delivered pairs matched. The same Korean seed was refused twice, one section earlier on experimental Metal. Keep Philox as default. Efficiency remains unverified."
     }
   ]
 }

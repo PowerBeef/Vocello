@@ -682,17 +682,91 @@ the attention calculation alone therefore leaves a separate projection
 precision issue. This replay stops at the first residual and cannot
 show whether the selected code, Korean reading or Mandarin pace changes.
 
-**Next step.** Try the 3.2.1 rounding sequence in an isolated Metal
-calculation from the saved projection of 536 through this first
-residual. Check the projected Q, K and V, head normalization and
-rotation, attention result, output projection and skip sum against
-the saved MLX values. Stop at the first mismatch. Keep production
-and QC unchanged.
+The [isolated BF16 replay](#first-attention-residual-in-metal)
+below follows the calculation through the first residual addition.
 
 Private evidence `r400-10-f0-attn-dec23-01` includes the plan at
 `6d0f98dd`, diagnostic source, binary and library receipts, controls,
 exchanges, both CPU checks and `summary.json`. Verify `evidence.sha256`
 from the private QC root.
+
+## First attention residual in Metal
+
+**December 23 · Metal reproduced all 1,024 values of the first MLX
+attention residual bit for bit.** All 15,360 values across 11
+checkpoints matched on the first run. This covers one predictor
+row in a private optimized Mac build at `7f27f146`. Production
+continues to use its original kernels.
+
+The starting inputs were the exact tagged projection of 536, the
+first layer's tagged cache for positions 0 and 1, and the verified
+hybrid weights. This is position 2 of the first French cross-language
+Clone at frame 0, residual codebook 2. Each Metal dispatch consumed
+the previous GPU result. The host compared each result with the saved
+3.2.1 values and would stop on the first differing bit. Reference
+outputs never entered a shader.
+
+| Checkpoint | Earlier Metal rounded to BF16 | Isolated Metal | Values checked |
+| --- | ---: | ---: | ---: |
+| Input RMS normalization | — | 1,024 | 1,024 |
+| Query projection | 335 | 2,048 | 2,048 |
+| Key projection | 264 | 1,024 | 1,024 |
+| Value projection | 149 | 1,024 | 1,024 |
+| Query head normalization | — | 2,048 | 2,048 |
+| Key head normalization | — | 1,024 | 1,024 |
+| Rotated query | — | 2,048 | 2,048 |
+| Rotated key | — | 1,024 | 1,024 |
+| Attention before output projection | 429 | 2,048 | 2,048 |
+| Output projection | 119 | 1,024 | 1,024 |
+| State after skip addition | 120 | 1,024 | 1,024 |
+
+The earlier column counts equal values after rounding each saved
+Metal vector independently. Dashes omit intermediates without a
+direct capture at the equivalent precision boundary. The new column
+compares the actual FP32 bit patterns encoding BF16 results. The
+[previous CPU approximation](#reconstructing-the-remaining-difference)
+still missed one attention value with these same rotated vectors.
+
+### Arithmetic that reproduced this row
+
+1. **RMS normalization.** Sum squares in FP32 with four components
+   per thread and a second reduction over SIMD groups. Use the
+   precise reciprocal square root with epsilon 1e-6. Round the
+   scaled input to BF16 before multiplying by the learned gain and
+   round the output again. Repeat for each 128-component Q and K head.
+2. **Q4 products.** Each lane handles 16 components per 512-wide
+   block. For each set of four inputs, round each left-to-right
+   addition to BF16 for the group offset. Accumulate the offset
+   sums and four-bit dot products in FP32. Apply each group's scale
+   and offset, reduce across lanes and round the product to BF16.
+   Use this sequence for Q, K, V and the attention output projection.
+3. **Rotation and attention.** Rotate split halves at position 2 and
+   round Q and K to BF16. Keep the current K and V at BF16 precision.
+   Scale Q before the dot product. Reduce the three position scores
+   with a common maximum, use FP32 weights and reduce the weighted
+   values across positions. Divide by the total and round to BF16.
+4. **Skip addition.** Add the BF16 output projection to the original
+   projected input and round the sum to BF16.
+
+This sequence suffices for this row. The run changed several arithmetic
+steps together and cannot identify a unique reduction order. The
+diagnostic used separate dispatches, FP32 storage and host checks between
+steps. It did not measure throughput, memory or energy. The calculation
+ends before the first feed-forward block. No logits, codes or speech
+were generated. Exact speech and recovery of the Korean and Mandarin
+readings remain unverified.
+
+**Next step.** Continue from the computed residual through the first
+feed-forward block. Compare the saved post-attention normalization,
+SwiGLU result, down projection and residual in order. Stop at the
+first mismatch. Keep production, the sampler and QC unchanged.
+
+Private evidence `r400-10-f0-bf16-dec23-01` includes the source delta,
+optimized executable, compiled shaders, model digest, data offsets,
+11 outputs, `arithmetic.txt` and `summary.json`. Verify `evidence.sha256`
+from the private QC root. The cleanup retained the replay products
+and removed reproducible compiler intermediates. All 1,093 entries
+across the ten manifests verified afterward.
 
 ## Historical overview
 

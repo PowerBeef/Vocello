@@ -46,7 +46,7 @@
         "R400-08",
         "R400-09"
       ],
-      "notes": "At 6d0f98dd isolated MLX and Metal GPU controls matched the saved attention, output projection and first residual exactly. On frame 0 book 2 of the first French Clone, giving Metal the MLX value alone reduced the attention difference by 61%. All three inputs reduced it by 76% before output projection and 28% after the residual addition. The reverse exchange also showed the largest individual effect from V. Next test the 3.2.1 rounding steps in isolation on Metal from the saved projection of 536 through this first residual. Stop at the first mismatch. Keep production and QC unchanged. The draw experiment matched 0 of 22 delivered pairs. Efficiency remains unverified."
+      "notes": "At 7f27f146 an isolated Metal BF16 calculation reproduced the first French Clone predictor attention residual on frame 0 book 2 from the tagged projection of 536 and two cached positions. All 15,360 values at 11 checkpoints matched bit for bit, including 1,024 of 1,024 residual values versus 120 in the prior rounded Metal control. No audio or performance test. Next continue from that computed state through the first feed-forward block, checking normalization, SwiGLU, down projection and residual in order. Stop at the first mismatch. Keep production and QC unchanged. The draw experiment matched 0 of 22 delivered pairs. Efficiency remains unverified."
     }
   ]
 }

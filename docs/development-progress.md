@@ -23,21 +23,22 @@ and energy advantages, especially on iPhone. The reference includes readings
 where 3.2.1 makes mistakes. A different reading with the same transcript still
 falls short of exact reproduction.
 
-**December 23 · [The first attention exchange](reference/metal4-mlx-audio-comparison.md#first-attention-replay-and-input-exchange)
-identified the value vector as the largest individual contributor.**
-At `6d0f98dd`, both isolated GPU controls matched the saved first
-French Clone attention, output projection and residual state exactly.
-Giving Metal the MLX value vector reduced the attention gap by 61%.
-All three vectors reduced it by 76%, but only 28% after the residual
-addition. This replay stopped there. The prior full predictor still
-gave 1287 for Metal against 1398 for MLX with the shared readout.
+**December 23 · [Metal matched the first attention residual](reference/metal4-mlx-audio-comparison.md#first-attention-residual-in-metal)
+in a private BF16 replay.** At `7f27f146` all 15,360 values at 11
+checkpoints matched 3.2.1 bit for bit on the first French Clone,
+frame 0, residual codebook 2. The replay started with the exact
+tagged projection of 536 and the first layer's two cached positions.
+The original Metal control matched 120 of 1,024 residual values after
+BF16 rounding. The new calculation matched all 1,024. It stopped
+before the feed-forward block. Production has not changed.
 
-Next, test the 3.2.1 rounding steps in an isolated Metal calculation
-from the exact projection of 536 through the first attention residual.
-Use `r400-10-f0-layers-dec23-01` and `r400-10-f0-attn-dec23-01`
-for the fixed cache, direct GPU controls and arithmetic. Use the
-corrected CPU check `cpu-02.json`. Stop at the first mismatch.
-Keep production math and sampling unchanged.
+Next, continue from the GPU-computed state in `r400-10-f0-bf16-dec23-01`.
+Use `r400-10-f0-layers-dec23-01` to check layer 1 post-attention
+normalization, SwiGLU, down projection and the next residual. Stop
+at the first mismatch. Keep production math and sampling unchanged.
+The private build cleanup preserved all ten evidence manifests and
+verified all 1,093 files. The isolated implementation and compiled
+shaders are retained with the replay.
 
 The opt-in draw stream stays diagnostic. The bounded comparison at
 `6ecfcca2` matched none of 22 delivered pairs. Both engines refused the

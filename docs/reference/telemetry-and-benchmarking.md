@@ -351,6 +351,7 @@ and artifacts stand, and the run stays local.
 
 | Env | Effect |
 |---|---|
+| `QWENVOICE_METAL4_MLX321_DRAWS=1` | Internal Mac diagnostics only. Derives all 16 uniforms per frame from the Talker seed using the 3.2.1 split order. Forces sequential synthesis. Requires stochastic sampling with no EOS redraw. Check `metal4_draw_sequence=mlx321` in successful generation telemetry. Keep results private and separate from default comparisons and performance records. |
 | `QWENVOICE_SUPPRESS_WARMUP=1` | Skips proactive prewarm/clone-priming so the first generation records its own **cold** load (`MacGenerationWarmupCoordinator`); use it for accurate Custom/Design cold rows in UI runs. App-process only. |
 | `QWENVOICE_METAL4_TIMING=feedback` or `counters` | Internal, gated single-take analysis. Collects submission spans, with optional sampled frame timestamps ([§6.7](#67-per-chunk-timeline-chunktimeline-streaming-only)). Excluded from history. |
 | `QWENVOICE_FORCE_MEMORY_CLASS=floor_8gb_mac` | Forces the device-memory tier (`NativeDeviceClassGate`), read in-process by whichever host runs the engine (the app or `vocello bench --force-class`), so constrained-tier code paths run for diagnostic comparison ([§7.6](#76-memory-and-pressure-interpretation)). Accepts the `NativeDeviceMemoryClass` raw values (`floor_8gb_mac`, `mid_16gb_mac`, `high_memory_mac`, `iphone_pro`) or the aliases `8gb`/`16gb`/`high`/`iphone`. Exploratory only. |

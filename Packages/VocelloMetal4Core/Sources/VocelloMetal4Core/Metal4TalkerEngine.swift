@@ -2,6 +2,80 @@ import Darwin
 import Foundation
 import Metal
 
+/// The scalar categorical draws used by the shipped 3.2.1 request-local MLX state.
+/// Advance one value-type stream per request. Never restart it at chunk boundaries.
+public struct MLX321DrawStream: Sendable {
+    public struct Frame: Sendable {
+        fileprivate let seed: UInt64
+        fileprivate let step: Int
+        let uniforms: SIMD16<Float>
+    }
+
+    private let seed: UInt64
+    private var state: SIMD2<UInt32>
+    private var step = 0
+
+    public init(seed: UInt64) {
+        self.seed = seed
+        state = SIMD2(UInt32(seed >> 32), UInt32(truncatingIfNeeded: seed))
+    }
+
+    // Threefry2x32-20. MLX lays out the two output words in separate halves
+    // of the result. A split of shape [2, 2] therefore uses counters (0,2)
+    // and (1,3), then keeps the first row and draws with the second.
+    private static func threefry(_ key: SIMD2<UInt32>, _ a: UInt32, _ b: UInt32) -> SIMD2<UInt32> {
+        var x = key.x &+ a
+        var y = key.y &+ b
+        let parity: UInt32 = key.x ^ key.y ^ 0x1BD1_1BDA
+        func mix(_ rotation: Int) {
+            x &+= y
+            y = ((y << rotation) | (y >> (32 - rotation))) ^ x
+        }
+        func inject(_ first: UInt32, _ second: UInt32, _ round: UInt32) {
+            x &+= first
+            y &+= second &+ round
+        }
+        for round: UInt32 in 1...5 {
+            if round.isMultiple(of: 2) {
+                mix(17)
+                mix(29)
+                mix(16)
+                mix(24)
+            } else {
+                mix(13)
+                mix(15)
+                mix(26)
+                mix(6)
+            }
+            switch round % 3 {
+            case 1: inject(key.y, parity, round)
+            case 2: inject(parity, key.x, round)
+            default: inject(key.x, key.y, round)
+            }
+        }
+        return SIMD2(x, y)
+    }
+
+    mutating func nextKey() -> SIMD2<UInt32> {
+        let a = Self.threefry(state, 0, 2)
+        let b = Self.threefry(state, 1, 3)
+        state = SIMD2(a.x, b.x)
+        return SIMD2(a.y, b.y)
+    }
+
+    /// Split once for the Talker, then once per predictor pass. The one-element
+    /// MLX uniform uses counter (0,0) and caps Float32 rounding below one.
+    public mutating func nextFrame() -> Frame {
+        var draws = SIMD16<Float>()
+        for book in 0..<16 {
+            let bits = Self.threefry(nextKey(), 0, 0).x
+            draws[book] = min(Float(bits) / Float(UInt32.max), Float(1).nextDown)
+        }
+        defer { step += 1 }
+        return Frame(seed: seed, step: step, uniforms: draws)
+    }
+}
+
 /// Native Metal 4 implementation of the Qwen3-TTS 12Hz Talker (28L hybrid Q8-attn / Q4-MLP)
 /// and CodePredictor (5L Q4, 15 residual codebooks).
 ///
@@ -1630,7 +1704,8 @@ public final class Metal4TalkerEngine {
         subtalkerSampling: SamplingConfig = .greedy(),
         stepIndex: Int = 0,
         allowsEOS: Bool = true,
-        suppressFirstEOS: Bool = false
+        suppressFirstEOS: Bool = false,
+        mlx321Frame: MLX321DrawStream.Frame? = nil
     ) throws -> FrameResult {
         // Drain temporary Objective-C owners between frames. The runtime retains
         // submitted buffers until both the event and command feedback complete.
@@ -1639,7 +1714,7 @@ public final class Metal4TalkerEngine {
                 inputEmbeddings: inputEmbeddings, seqLen: seqLen, nextTextEmbed: nextTextEmbed,
                 positionIDs3D: positionIDs3D, cacheMode: cacheMode, talkerSampling: talkerSampling,
                 subtalkerSampling: subtalkerSampling, stepIndex: stepIndex, allowsEOS: allowsEOS,
-                suppressFirstEOS: suppressFirstEOS
+                suppressFirstEOS: suppressFirstEOS, mlx321Frame: mlx321Frame
             )
         }
     }
@@ -1647,12 +1722,20 @@ public final class Metal4TalkerEngine {
     private func generateFrameInPool(
         inputEmbeddings: [Float]?, seqLen: Int, nextTextEmbed: [Float]?, positionIDs3D: [Int32]?,
         cacheMode: KVCacheMode, talkerSampling: SamplingConfig, subtalkerSampling: SamplingConfig,
-        stepIndex: Int, allowsEOS: Bool, suppressFirstEOS: Bool
+        stepIndex: Int, allowsEOS: Bool, suppressFirstEOS: Bool,
+        mlx321Frame: MLX321DrawStream.Frame?
     ) throws -> FrameResult {
         let cfg = configuration
         try validateSampling(talkerSampling)
         try validateSampling(subtalkerSampling)
         try validateCacheMode(cacheMode)
+        if let mlx321Frame {
+            guard mlx321Frame.seed == talkerSampling.seed, mlx321Frame.step == stepIndex,
+                  cfg.numCodeGroups == 16, !suppressFirstEOS,
+                  talkerSampling.temperature > 0, subtalkerSampling.temperature > 0 else {
+                throw Metal4Error.invalidInput("3.2.1 draws require the matching stochastic frame without EOS redraw.")
+            }
+        }
         guard stepIndex >= 0 && stepIndex <= Int(UInt32.max) else {
             throw Metal4Error.invalidInput("stepIndex must be in 0...UInt32.max.")
         }
@@ -1801,14 +1884,17 @@ public final class Metal4TalkerEngine {
                 updateSeenMask: false,
                 computeIntrospect: true,
                 stepCounter: UInt32(stepIndex),
-                codebookIndex: 0
+                codebookIndex: 0, uniform: mlx321Frame?.uniforms[0]
             )
             withUnsafeBytes(of: &tSampleP) { src in
                 if let base = src.baseAddress {
                     _ = unsafe memcpy(state.talkerSampleParamBuf.contents(), base, src.count)
                 }
             }
-            updateCodePredictorSampleParams(into: state.cpParams.sampleBuf, sampling: subtalkerSampling, stepIndex: stepIndex)
+            updateCodePredictorSampleParams(
+                into: state.cpParams.sampleBuf, sampling: subtalkerSampling,
+                stepIndex: stepIndex, mlx321Frame: mlx321Frame
+            )
 
             let lastHiddenByteOffset = (seqLen - 1) * cfg.hiddenSize * 4
             let readCodecBuf = state.nextCodecEmbedBufs[state.activeNextCodecSlot]
@@ -2232,7 +2318,10 @@ public final class Metal4TalkerEngine {
         }
     }
 
-    private func updateCodePredictorSampleParams(into sampleBuf: any MTLBuffer, sampling: SamplingConfig, stepIndex: Int) {
+    private func updateCodePredictorSampleParams(
+        into sampleBuf: any MTLBuffer, sampling: SamplingConfig, stepIndex: Int,
+        mlx321Frame: MLX321DrawStream.Frame? = nil
+    ) {
         let cfg = configuration
         let passCount = cfg.numCodeGroups - 1
         let base = unsafe sampleBuf.contents()
@@ -2257,7 +2346,7 @@ public final class Metal4TalkerEngine {
                 updateSeenMask: false,
                 computeIntrospect: false,
                 stepCounter: UInt32(stepIndex),
-                codebookIndex: UInt32(1 + passIdx)
+                codebookIndex: UInt32(1 + passIdx), uniform: mlx321Frame?.uniforms[1 + passIdx]
             )
             withUnsafeBytes(of: &sp) { src in
                 if let srcBase = src.baseAddress {
@@ -3509,7 +3598,8 @@ public final class Metal4TalkerEngine {
         updateSeenMask: Bool,
         computeIntrospect: Bool,
         stepCounter: UInt32,
-        codebookIndex: UInt32
+        codebookIndex: UInt32,
+        uniform: Float? = nil
     ) -> TalkerSampleParams {
         var flags: UInt32 = 0
         if allowsEOS { flags |= 1 }
@@ -3517,6 +3607,8 @@ public final class Metal4TalkerEngine {
         if sampling.reinsertsEOSAfterFiltering { flags |= 4 }
         if updateSeenMask { flags |= 8 }
         if computeIntrospect { flags |= 16 }
+        // Reuse the inactive Philox low word to keep the 56-byte shader ABI.
+        if uniform != nil { flags |= 32 }
         return TalkerSampleParams(
             vocabSize: UInt32(vocabSize),
             codecVocabSize: UInt32(codecVocabSize),
@@ -3528,7 +3620,7 @@ public final class Metal4TalkerEngine {
             minP: sampling.minP,
             repetitionPenalty: sampling.repetitionPenalty,
             outCodeOffset: outCodeOffset,
-            seedLo: UInt32(truncatingIfNeeded: sampling.seed),
+            seedLo: uniform?.bitPattern ?? UInt32(truncatingIfNeeded: sampling.seed),
             seedHi: UInt32(truncatingIfNeeded: sampling.seed >> 32),
             stepCounter: stepCounter,
             codebookIndex: codebookIndex

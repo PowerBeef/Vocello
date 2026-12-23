@@ -110,7 +110,7 @@ struct TalkerSampleParams {
     float minP;                 // > 0: min-P filter; <= 0: disabled
     float repetitionPenalty;    // != 1.0: apply via seenMask
     uint32_t outCodeOffset;     // index in outCodes to write sampled Int32 token
-    uint32_t seedLo;
+    uint32_t seedLo;            // bit 5 of flags selects a supplied Float32 draw instead
     uint32_t seedHi;
     uint32_t stepCounter;
     uint32_t codebookIndex;
@@ -243,6 +243,22 @@ inline uint4 talker_philox4x32_10(uint4 counter, uint2 key) {
         k.y += W1;
     }
     return c;
+}
+
+// Both the general sampler and the ranked predictor use the same draw contract.
+constant uint kSuppliedDraw = 32u;
+
+inline float talker_uniform(TalkerSampleParams p) {
+    if (p.flags & kSuppliedDraw) return as_type<float>(p.seedLo);
+    uint4 rnd = talker_philox4x32_10(
+        uint4(p.stepCounter, p.codebookIndex, 0u, 0u), uint2(p.seedLo, p.seedHi)
+    );
+    return (float(rnd.x >> 9) + 0.5f) * (1.0f / 8388608.0f);
+}
+
+inline bool talker_crossed_target(TalkerSampleParams p, float cumulative, float target) {
+    // MLX searches the exclusive prefix sums with side="right".
+    return (p.flags & kSuppliedDraw) ? cumulative > target : cumulative >= target;
 }
 
 inline float load_bias_val(device const void* addBias, uint col, uint flags) {
@@ -2609,13 +2625,7 @@ inline void talker_sample_and_introspect_body(
         if (!(totalW > 0.0f) || !isfinite(totalW)) {
             outCodes[p.outCodeOffset] = -1;
         } else {
-            uint4 rnd = talker_philox4x32_10(
-                uint4(p.stepCounter, p.codebookIndex, 0u, 0u),
-                uint2(p.seedLo, p.seedHi)
-            );
-            // Strictly open-interval uniform in (0, 1) with exact 23-bit mantissa spacing.
-            float u = (float(rnd.x >> 9) + 0.5f) * (1.0f / 8388608.0f);
-            float target = u * totalW;
+            float target = talker_uniform(p) * totalW;
             float acc = 0.0f;
             int32_t chosen = -1;
             int32_t lastPositive = -1;
@@ -2624,7 +2634,7 @@ inline void talker_sample_and_introspect_body(
                 if (w > 0.0f) {
                     lastPositive = int32_t(i);
                     acc += w;
-                    if (acc >= target) {
+                    if (talker_crossed_target(p, acc, target)) {
                         chosen = int32_t(i);
                         break;
                     }
@@ -4097,7 +4107,7 @@ inline uint talker_cp_top50(
     threadgroup uint* positiveMasks,
     uint tid, uint sgid, uint lane
 ) {
-    if (p.vocabSize != 2048u || p.codecVocabSize != 2048u || p.flags != 0u ||
+    if (p.vocabSize != 2048u || p.codecVocabSize != 2048u || (p.flags & ~kSuppliedDraw) != 0u ||
         p.eosTokenId != 0xffffffffu || p.topK != 50u || !(p.temperature > 0.0f) ||
         p.topP != 1.0f || p.minP != 0.0f || p.repetitionPenalty != 1.0f) {
         if (tid == 0u) outCodes[p.outCodeOffset] = -1;
@@ -4201,11 +4211,7 @@ inline uint talker_cp_top50(
         for (uint i = 0; i < 8u; ++i) total += reductions[i];
         int32_t chosen = -1;
         if (total > 0.0f && isfinite(total)) {
-            uint4 rnd = talker_philox4x32_10(
-                uint4(p.stepCounter, p.codebookIndex, 0u, 0u), uint2(p.seedLo, p.seedHi)
-            );
-            float u = (float(rnd.x >> 9) + 0.5f) * (1.0f / 8388608.0f);
-            float target = u * total;
+            float target = talker_uniform(p) * total;
             float acc = 0.0f;
             int32_t last = -1;
             for (uint word = 0u; word < 64u && chosen < 0; ++word) {
@@ -4214,7 +4220,7 @@ inline uint talker_cp_top50(
                     uint i = 32u * word + ctz(bits);
                     last = int32_t(i);
                     acc += weights[i];
-                    if (acc >= target) {
+                    if (talker_crossed_target(p, acc, target)) {
                         chosen = last;
                         break;
                     }

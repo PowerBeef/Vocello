@@ -1008,11 +1008,13 @@ enum Metal4GenerationBridge {
             ? .fullTextNonStreaming
             : .streamingTrailingText
 
-        // Metal 4 Talker/CodePredictor sampling uses Philox4x32-10 GPU RNG:
-        // deterministic per seed and bit-identical between B = 1 and B = 2..4
-        // (verified by `VocelloMetal4CoreTests` batch-identity and greedy
-        // parity suites). The intentional seed-sequence transition from 3.x
-        // MLX Threefry2x32 is gated by the pre-registered RF-57 screen in R400-06.
+        // Shipping requests retain Philox. Only the isolated diagnostic uses
+        // the Talker seed for one continuous stream across all 16 books.
+        #if VOCELLO_INTERNAL_DIAGNOSTICS && os(macOS)
+        let useMLX321Draws = RuntimeDebugGate.value(for: "QWENVOICE_METAL4_MLX321_DRAWS") == "1"
+        #else
+        let useMLX321Draws = false
+        #endif
         let talkerSampling = Metal4TalkerEngine.SamplingConfig(
             temperature: samplingConfiguration.talker.temperature,
             topP: samplingConfiguration.talker.topP,
@@ -1053,6 +1055,7 @@ enum Metal4GenerationBridge {
             textConditioningMode: textConditioningMode,
             talkerSampling: talkerSampling,
             subtalkerSampling: subtalkerSampling,
+            useMLX321Draws: useMLX321Draws,
             maxNewTokens: samplingConfiguration.maxNewTokens,
             minimumFramesBeforeEOS: 2,
             eosSuppressionFrames: samplingConfiguration.eosSuppressionFrames,
@@ -1938,6 +1941,9 @@ enum Metal4GenerationBridge {
             "sampling_subtalker_top_k": String(item.samplingConfiguration.subtalker.topK),
         ]
         stringFlags.merge(Self.makeRequestReceiptStringFlags(from: item.requestReceipt)) { _, receipt in receipt }
+        if item.synthesisRequest.useMLX321Draws {
+            stringFlags["metal4_draw_sequence"] = "mlx321"
+        }
         if let promptDigest = item.telemetry.resolvedPromptAssemblyDigest {
             stringFlags["resolved_prompt_assembly_digest"] = promptDigest
         }

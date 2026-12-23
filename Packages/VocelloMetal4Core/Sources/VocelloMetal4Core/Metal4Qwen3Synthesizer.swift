@@ -130,6 +130,8 @@ public final class Metal4Qwen3Synthesizer {
         public let textConditioningMode: Metal4Qwen3TextConditioningMode
         public let talkerSampling: Metal4TalkerEngine.SamplingConfig
         public let subtalkerSampling: Metal4TalkerEngine.SamplingConfig
+        /// Use a shared 3.2.1 key sequence for the Talker and all 15 predictor passes.
+        public let useMLX321Draws: Bool
         public let maxNewTokens: Int
         public let minimumFramesBeforeEOS: Int
         /// Diagnostics-only post-first-EOS watch-and-hold window (`nil` in production).
@@ -151,6 +153,7 @@ public final class Metal4Qwen3Synthesizer {
             textConditioningMode: Metal4Qwen3TextConditioningMode = .fullTextNonStreaming,
             talkerSampling: Metal4TalkerEngine.SamplingConfig = .greedy(),
             subtalkerSampling: Metal4TalkerEngine.SamplingConfig = .greedy(),
+            useMLX321Draws: Bool = false,
             maxNewTokens: Int = 2_048,
             minimumFramesBeforeEOS: Int = 2,
             eosSuppressionFrames: Int? = nil,
@@ -168,6 +171,7 @@ public final class Metal4Qwen3Synthesizer {
             self.textConditioningMode = textConditioningMode
             self.talkerSampling = talkerSampling
             self.subtalkerSampling = subtalkerSampling
+            self.useMLX321Draws = useMLX321Draws
             self.maxNewTokens = maxNewTokens
             self.minimumFramesBeforeEOS = minimumFramesBeforeEOS
             self.eosSuppressionFrames = eosSuppressionFrames
@@ -750,6 +754,7 @@ public final class Metal4Qwen3Synthesizer {
         var decodeDuration = Duration.zero
         var finishReason: FinishReason = .maximumTokens
         var eosSuppression = request.eosSuppressionFrames.map(EOSSuppressionWindow.init(frames:))
+        var drawStream = request.useMLX321Draws ? MLX321DrawStream(seed: request.talkerSampling.seed) : nil
 
         func finalizePendingMimiIfNeeded() throws {
             guard let pending = pendingMimi else { return }
@@ -772,6 +777,7 @@ public final class Metal4Qwen3Synthesizer {
             ) ?? (codes.count >= request.minimumFramesBeforeEOS)
             let watchesForFirstEOS = eosSuppression?.watchesForFirstEOS(allowsEOS: allowsEOS) ?? false
             let stepStart = ContinuousClock.now
+            let draws = drawStream?.nextFrame()
             let frame: Metal4TalkerEngine.FrameResult
             if step == 0 {
                 runtime.markStartup(.prefillBegin)
@@ -784,7 +790,7 @@ public final class Metal4Qwen3Synthesizer {
                         subtalkerSampling: request.subtalkerSampling,
                         stepIndex: 0,
                         allowsEOS: allowsEOS,
-                        suppressFirstEOS: watchesForFirstEOS
+                        suppressFirstEOS: watchesForFirstEOS, mlx321Frame: draws
                     )
                 }
                 prefillDuration = stepStart.elapsed
@@ -796,7 +802,7 @@ public final class Metal4Qwen3Synthesizer {
                         subtalkerSampling: request.subtalkerSampling,
                         stepIndex: step,
                         allowsEOS: allowsEOS,
-                        suppressFirstEOS: watchesForFirstEOS
+                        suppressFirstEOS: watchesForFirstEOS, mlx321Frame: draws
                     )
                 }
                 decodeDuration += stepStart.elapsed
@@ -954,7 +960,7 @@ public final class Metal4Qwen3Synthesizer {
         let effectiveBatch = min(batchSize, requests.count)
         let anyRotating = requests.contains { $0.kvWindow != nil }
         let anyEOSSuppression = requests.contains { ($0.eosSuppressionFrames ?? 0) > 0 }
-        if effectiveBatch == 1 || anyRotating || anyEOSSuppression {
+        if effectiveBatch == 1 || anyRotating || anyEOSSuppression || requests.contains(where: \.useMLX321Draws) {
             var results: [SynthesisResult] = []
             results.reserveCapacity(requests.count)
             for (idx, req) in requests.enumerated() {
@@ -1303,6 +1309,12 @@ public final class Metal4Qwen3Synthesizer {
     // MARK: - Internal Helpers
 
     private func validateRequest(_ request: SynthesisRequest) throws {
+        if request.useMLX321Draws {
+            guard request.talkerSampling.temperature > 0, request.subtalkerSampling.temperature > 0,
+                  request.eosSuppressionFrames == nil else {
+                throw Metal4Error.invalidInput("3.2.1 draws require stochastic sampling without EOS redraw.")
+            }
+        }
         guard request.maxNewTokens > 0 else {
             throw Metal4Error.invalidInput("SynthesisRequest.maxNewTokens must be > 0.")
         }

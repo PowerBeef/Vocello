@@ -472,6 +472,12 @@ sides of inserted silence for the [continuity advisory](reference/long-form-gene
 to separate Talker and Code Predictor parameters, with a request-local effective seed and a
 distinct derived predictor seed. The GPU uses Philox4x32-10. Each batch row has independent
 state. The text layout depends on `fullTextConditioning`, independently of the preview toggle.
+The opt-in macOS [3.2.1 draw experiment](reference/telemetry-and-benchmarking.md#runtime-knobs)
+uses a request-local Swift Threefry2x32 stream. Each frame fills the existing
+sampler parameters with one Talker draw and 15 predictor draws before submission.
+Both GPU selection kernels consume them in codebook order. The experiment
+uses sequential synthesis and rejects greedy decoding and EOS redraws.
+Production keeps Philox and the package has no MLX dependency.
 See [Qwen3 generation](reference/qwen3-tts-guide.md) for the current source map.
 `GenerationSemantics` and `Qwen3TTSRuntimeProfile` check Built-in Voice delivery instructions
 and Voice Design conditioning for prohibited imitation intent. `.disallowedVoiceImitation`

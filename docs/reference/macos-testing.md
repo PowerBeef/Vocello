@@ -1,7 +1,7 @@
 ---
 status: active
 owner: macos
-reviewed: 2026-12-16
+reviewed: 2026-12-23
 summary: macOS test lanes — deterministic development verification, the platform gate, model fixtures, explicit XCUITest smoke/benchmark/perf acceptance with the ui-perf baseline protocol (copy reports out between runs; discard-and-replace on concurrent use), and crash/profile evidence.
 sourceOfTruth:
   - scripts/lib/ui_lane_data.py
@@ -627,9 +627,8 @@ The memory lane enables verbose per-sample telemetry and remains PASS-only. Head
 report the owning engine process; UI benchmarks merge the app and engine samples of their one
 process into one series.
 The tracer stage requires at least 5 GiB free for CPU and witness profiles and 15 GiB for memory and
-Metal profiles before it launches the target. The prerequisite CLI build uses the shared 8 GiB
-development-build floor, so a complete CPU or witness profile command effectively requires 8 GiB;
-memory and Metal remain 15 GiB. After successful trace validation and history publication, a CPU or
+Metal profiles before it launches the target. The prerequisite local CLI build requires
+42 GiB including the developer reserve. After successful trace validation and history publication, a CPU or
 witness profile's raw trace is deleted by default; the record retains its digest, capture settings,
 extracted summary, original ephemeral path, and retention status. `--keep-trace` is the explicit
 diagnostic exception. Memory and Metal profiles keep their raw traces by default (`keptByDefault`,
@@ -637,10 +636,9 @@ several GB; prune by hand), because xctrace cannot export allocation/VM tables o
 tables and the trace is their only evidence. A failure retains only the newest raw failure for that
 platform/profile kind. Sidecars and retained diagnostics remain under `build/` and untracked.
 
-Other heavy macOS lanes also use the manifest-owned build-storage preflight before creating output:
-8 GiB for deterministic/runtime builds, 12 GiB for telemetry-overhead and UI smoke, and 15 GiB for
-language, memory, and UI benchmark work. These are working-space floors, not cache quotas. Inspect
-`python3 scripts/build_output_policy.py status` before applying its suggested bounded cleanup.
+Other heavy macOS lanes also check the [local storage reserve](privacy-storage.md#repository-build-output).
+Allow 42 GiB for deterministic and runtime builds and 44 GiB for telemetry, UI smoke, language,
+memory and UI benchmarks. Inspect `scripts/dev.sh storage` before selecting any cleanup.
 
 Retained-memory qualification is a distinct non-Instruments lane:
 

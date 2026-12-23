@@ -1,10 +1,12 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-12-18
+reviewed: 2026-12-23
 summary: Codex setup, day-to-day commands, dependency policy, testing, CI, reviewer roles and the separate Antigravity integration.
 sourceOfTruth:
   - scripts/dev.sh
+  - scripts/replay_build.py
+  - scripts/project_storage.py
   - scripts/development_workflow.py
   - scripts/workflow_diagnostics.py
   - scripts/lib/ui_lane_data.py
@@ -592,6 +594,39 @@ selects its image's newest Xcode 27 instead.
   (`hostNativeLock` in `config/build-output-policy.json`, `~/Library/Caches/Vocello/native-build.lock`)
   across every checkout and worktree, and a waiter prints the holder each minute. Never clear caches to
   evade contention. `config/build-output-policy.json` owns every path under `build/`.
+
+### Private replay builds
+
+Run `scripts/dev.sh storage` when planning a heavy experiment. Its regular-file inventory
+can take a minute. See the [local reserve and APFS accounting](privacy-storage.md#repository-build-output).
+Keep two reusable optimized CLI builds under `build/cache/replay/`, one per engine.
+Avoid copying a build tree into every study. Keep the inputs, output vectors, summaries,
+failures and final evidence manifest under the unique study ID in `build/private/qc/`.
+
+Use a reviewed unified patch against committed Metal HEAD or the original 3.2.1 tag for MLX.
+Only edits to existing Swift and Metal sources are accepted. Select a different ID for every
+attempt. A study can contain one build of each engine before sealing.
+
+```sh
+scripts/dev.sh replay-build metal --study STUDY --patch SOURCE.patch --plan
+scripts/dev.sh replay-build mlx --study STUDY --packages-from RETAINED_MLX_ROOT --plan
+```
+
+Replace placeholders, using a lowercase study ID. The initial MLX seed is a retained private
+source snapshot containing its original lockfile and local Xcode package store. Metal uses
+the main checkout by default. The plan checks pins, scope and available space. Remove
+`--plan` only when ready to build. Each build uses the existing native-locked
+`scripts/build.sh cli-optimized` from a temporary source snapshot. Run
+`build/cache/replay/ENGINE/build/vocello` before reusing that slot. Keep the shader
+bundles adjacent. Use `--retain-products` only for an executable needed by a later replay.
+Seal the study separately after recording outputs. The build checksums cover only the build.
+
+The builder checks the combined 5 GiB private cache budget before and after each build.
+Allow up to 3 GiB above the 40 GiB reserve for a cold start. It removes staged source and
+successful resolver scratch, then trims the verified slot's compiler intermediates when
+less than 512 MiB of budget remains. The admission check cannot cap peak Xcode writes.
+Inspect any interruption, changed pins or budget refusal before reuse. Keep the failure
+log and the last verified study. Never erase private evidence to make a build pass.
 
 ## Operating defaults
 

@@ -29,6 +29,7 @@ if str(LIB_DIRECTORY) not in sys.path:
     sys.path.insert(0, str(LIB_DIRECTORY))
 
 from build_artifact_retention import analyze_ui_artifacts, summarize_decisions
+from storage_preflight import PreflightError, developer_limits
 from profile_trace_retention import (
     RetentionError,
     failed_profile_payload_candidates,
@@ -405,6 +406,10 @@ def _validate_policy_document(document: Any) -> tuple[tuple[dict[str, Any], ...]
     if not isinstance(confirmation.get("retention"), str) or not confirmation["retention"].strip():
         raise PolicyError("childRetention.analysisConfirmation.retention must be a non-empty string")
 
+    try:
+        developer_limits(document)
+    except PreflightError as error:
+        raise PolicyError(str(error)) from error
     heavy_preflight = document.get("heavyLanePreflight")
     if not isinstance(heavy_preflight, dict) or heavy_preflight.get("schemaVersion") != 1:
         raise PolicyError("heavyLanePreflight must be a schema-v1 object")

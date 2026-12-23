@@ -3,6 +3,12 @@
   "buildRoot": "build",
   "buildRootEnv": "QVOICE_BUILD_ROOT",
   "producerMetadataFilename": "last-build.json",
+  "developerStorage": {
+    "minimumFreeGiB": 40,
+    "preferredFreeGiB": 60,
+    "replayBudgetGiB": 5,
+    "privateTargetGiB": [50, 65]
+  },
   "childRetention": {
     "schemaVersion": 1,
     "uiResults": {
@@ -160,6 +166,15 @@
     "purpose": "Host-wide lock root of the retired v1 delivery analysis (delivery-analysis-supervisor.lock). Since the v1 harness was deleted on 2026-10-01, only build_cleanup.py takes it, exclusively, for --qc-v1 and --prune-confirmation-caches."
   },
   "entries": [
+    {
+      "id": "replay-cache",
+      "path": "build/cache/replay",
+      "class": "cache",
+      "owner": "scripts/replay_build.py",
+      "cleanup": "preserve",
+      "retention": "One incremental CLI build per engine. The replay builder owns temporary source cleanup. Preserve both caches during general cleanup to avoid racing a replay.",
+      "env": "QVOICE_REPLAY_CACHE"
+    },
     {
       "id": "xcode-macos-derived-data",
       "path": "build/cache/xcode/macos",

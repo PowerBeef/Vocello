@@ -293,8 +293,9 @@ Lane notes:
   (`docs/reference/tooling-and-evidence.md`).
 - **Privacy:** no PII, private paths, prompts, transcripts, credentials or raw diagnostics in Git;
   failure summaries go through `DiagnosticPrivacy`. Raw failures stay untracked.
-- **Owned output:** `config/build-output-policy.json` owns `build/`; never clear whole caches for
-  contention (`scripts/clean_build_caches.sh` is selective).
+- **Storage.** `scripts/dev.sh storage` checks `config/build-output-policy.json`.
+  Reserve 40 GiB. Use [two replay slots](docs/reference/development-workflow.md#private-replay-builds)
+  within 5 GiB. Never clear whole caches for contention.
 - **Specific authorization:** large downloads, model installs, dependency repins, global settings,
   releases, signing/publication, App Store/Vercel deploys and external writes need explicit request.
   Local validation lanes are authorized; tool availability is not authorization.

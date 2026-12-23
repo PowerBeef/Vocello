@@ -46,6 +46,15 @@ Keep the QC harness unchanged. Preserve
 the [independent comparison](reference/telemetry-and-benchmarking.md#compare-shipped-321-with-current-metal)
 as the output check. Keep the same seeds and follow RF-57 before changing
 samples. No efficiency, quality or device conclusion follows from this run.
+
+**December 23 · Local recovery.** All 1,130 active files verified across 11 parity
+studies after cleanup. The 54 original evidence lists were unchanged. No extraction
+is needed to continue. Keep both local archive sets. The recovery instructions and
+checksums for the latest set are in `build/private/qc/archives/6d3a7b64/`.
+For the next [replay build](reference/development-workflow.md#private-replay-builds)
+use the source patch from `r400-10-f0-feed-dec23-01`. If a tagged rebuild is needed,
+seed it from `build/private/qc/r400-10-f0-layers-dec23-01/mlx`.
+
 Reuse compatible device baselines. Keep 3.2.1 public and 4.0 on hold.
 The old roadmap is available in Git at `8737ec4b`.
 

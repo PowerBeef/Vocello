@@ -1,9 +1,12 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-13
+reviewed: 2026-12-23
 summary: Local-first privacy and on-disk storage layout on both platforms — app transfers, operating-system backups, deletion semantics, diagnostics, and the repository's build-output ownership.
 sourceOfTruth:
+  - config/build-output-policy.json
+  - scripts/lib/storage_preflight.py
+  - scripts/project_storage.py
   - Sources/SharedSupport
   - Sources/iOSSupport/Services/IOSStorageProtectionPolicy.swift
   - config/ios-storage-protection-policy.json
@@ -566,6 +569,7 @@ block byte-for-byte, so a manifest change cannot silently leave documentation st
 <!-- BEGIN GENERATED BUILD OUTPUT POLICY TABLE -->
 | Path | Owner | Class | Cleanup | Retention |
 | --- | --- | --- | --- | --- |
+| `build/cache/replay/` | scripts/replay_build.py | `cache` | `preserve` | One incremental CLI build per engine. The replay builder owns temporary source cleanup. Preserve both caches during general cleanup to avoid racing a replay. |
 | `build/cache/xcode/macos/` | macOS -Onone builds: development app, CLI and deterministic test bundles | `cache` | `aggressive` | Persistent incremental macOS Xcode cache |
 | `build/cache/xcode/macos-optimized/` | Optimized (-O) macOS builds: benchmark CLI and macOS XCUITest lanes | `cache` | `aggressive` | Persistent incremental optimized macOS Xcode cache; keeps the -Onone arena from recompiling after every optimized build |
 | `build/cache/xcode/macos-enhanced-security/` | The Enhanced Security trial CLI (arm64e, ENABLE_ENHANCED_SECURITY; workflow audit P3-3) | `cache` | `aggressive` | Trial-only optimized arm64e macOS Xcode cache; kept apart so the -Onone and benchmark arenas never build arm64e |
@@ -683,10 +687,15 @@ scripts/clean_build_caches.sh --cache packages --dry-run
 scripts/clean_build_caches.sh --cache runtime --dry-run
 ```
 
-Heavy local lanes read their minimum free-space requirement and cleanup hint from the same manifest.
-They fail before regeneration, compilation, target launch, or evidence creation when the floor is
-not met. Profile tracer stages retain their 5 GiB CPU/witness and 15 GiB memory/metal checks; their prerequisite
-macOS/iOS builds still require 8 GiB and 10 GiB respectively, making those the effective full CPU
-command floors. No runner
-automatically applies a global routine or cache cleanup after success; UI/profile runners only apply
-their own validator-safe retention transaction.
+Use `scripts/dev.sh storage` for a read-only checkout inventory. It counts regular files on this
+volume once per inode and skips symbolic links. APFS private bytes exclude shared blocks. A shared
+extent can appear under many files, even if all its copies are inside this project. Unknown bytes
+count in full against the replay budget. The private target of 50–65 GiB guides review. It never
+authorizes removal. Compare free volume space before and after cleanup to measure actual relief.
+
+The manifest reserves 40 GiB locally, with 60 GiB preferred. Governed lanes require the greater
+of their own floor and the reserve plus 2 GiB for lanes with floors up to 10 GiB or 4 GiB for
+larger lanes. GitHub-hosted runners use the original per-lane floors. These are admission checks.
+They cannot reserve blocks against concurrent writes. Tracer stages keep separate 5 GiB CPU/witness
+and 15 GiB memory/Metal checks. No runner applies global cleanup on success. See
+[replay builds](development-workflow.md#private-replay-builds) for the two bounded workspaces.

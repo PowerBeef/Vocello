@@ -47,6 +47,14 @@ case "${1:-}" in
     export PATH="$HOME/.qwenvoice-pinned-tools/release/bin:$PATH"
     exec python3 "$ROOT_DIR/scripts/supply_chain_contract.py" --installed release
     ;;
+  storage)
+    shift
+    exec python3 "$ROOT_DIR/scripts/project_storage.py" "$@"
+    ;;
+  replay-build)
+    shift
+    exec python3 "$ROOT_DIR/scripts/replay_build.py" "$@"
+    ;;
   compare)
     shift
     exec python3 "$ROOT_DIR/scripts/benchmark_history.py" compare "$@"
@@ -67,6 +75,9 @@ usage: scripts/dev.sh <command>
   contracts                product and repository contracts
   py [--all | --lane product|research | tests...]
                            Python tests via pytest (changed consumers by default)
+  storage [--json]         read-only checkout usage, shared blocks and available space
+  replay-build metal|mlx --help
+                           reuse one optimized CLI workspace per engine for private diagnostics
   compare RUN [--baseline RUN] [--json]
                            read compatible benchmark medians without publishing
   qc <args...>             QC v2 audio quality harness (scripts/qc.py) on the selected Python

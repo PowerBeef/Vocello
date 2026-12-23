@@ -638,30 +638,20 @@ _storage_warn_dir() {
     if [ "$kb" -gt "$limit_kb" ]; then
         gb=$(( kb / 1048576 ))
         echo "==> [storage] ${label} is ~${gb} GB (>${limit_gb} GB)" >&2
-        [[ "$label" != "build/" ]] \
-            || echo "==> [storage] inspect governed ownership: python3 scripts/build_output_policy.py status" >&2
-        [[ -z "$flag" ]] \
-            || echo "==> [storage] bounded reclaim: scripts/clean_build_caches.sh ${flag}" >&2
-        # `--routine` is deliberately non-destructive: caches are aggressive-class
-        # and artifacts are governed or preserved, so it reclaims almost nothing at
-        # exactly the moment this warning fires. On 2026-08-02 it planned 692 KB
-        # against a 20.8 GB tree. Name the modes that actually free space, or the
-        # advice sends the reader to the one option that cannot help.
         if [[ "$label" == "build/" ]]; then
-            echo "==> [storage] most of build/ is rebuildable Xcode/SwiftPM cache; free it with:" >&2
-            echo "==>           scripts/clean_build_caches.sh --cache macos|ios   (one cache, keeps the other)" >&2
-            echo "==>           scripts/clean_build_caches.sh --aggressive        (every cache)" >&2
-            echo "==>           both rebuild on the next build; --routine will not touch them" >&2
+            echo "==> [storage] includes shared files and preserved evidence. Inspect with scripts/dev.sh storage" >&2
+        elif [[ -n "$flag" ]]; then
+            echo "==> [storage] bounded reclaim: scripts/clean_build_caches.sh ${flag}" >&2
         fi
     fi
 }
 
-# Non-fatal advisory called after every build: warn when reclaimable storage crosses
-# a soft threshold (the project build/ tree, or the dev model cache). NEVER deletes,
-# NEVER blocks. Thresholds (GB) overridable via env: QWENVOICE_BUILD_WARN_GB,
-# QWENVOICE_MODELS_WARN_GB.
+# Constant-time disk check by default. Only scan the entire build tree on opt-in.
 warn_if_storage_bloated() {
-    _storage_warn_dir "$ROOT_DIR/build" "${QWENVOICE_BUILD_WARN_GB:-12}" "build/" "--routine"
+    python3 "$ROOT_DIR/scripts/lib/storage_preflight.py" hint --root "$ROOT_DIR" || true
+    if [[ -n "${QWENVOICE_BUILD_WARN_GB:-}" ]]; then
+        _storage_warn_dir "$ROOT_DIR/build" "$QWENVOICE_BUILD_WARN_GB" "build/"
+    fi
     _storage_warn_dir "$HOME/Library/Application Support/QwenVoice-Debug/models" \
         "${QWENVOICE_MODELS_WARN_GB:-10}" "QwenVoice-Debug/models" "--models"
 }

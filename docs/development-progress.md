@@ -23,18 +23,19 @@ and energy advantages, especially on iPhone. The reference includes readings
 where 3.2.1 makes mistakes. A different reading with the same transcript still
 falls short of exact reproduction.
 
-**December 23 · [Metal reproduced both first-pass cache positions](reference/metal4-mlx-audio-comparison.md#metal-reproduces-the-first-pass-caches).**
-At `5b8faf37` the private replay used the saved Talker state and primary
-444 on the first French cross-language Clone, frame 0. All 10,240
-rotated keys and 10,240 values across five layers matched MLX 3.2.1
-bit for bit. These buffers match the history used in the separate
-[1398 replay](reference/metal4-mlx-audio-comparison.md#metal-selects-1398-on-the-saved-state).
+**December 23 · [Metal selected 536 then 1398 in one replay](reference/metal4-mlx-audio-comparison.md#metal-selects-536-then-1398-in-one-replay).**
+At `0dea26f0` the private predictor started from the saved Talker state,
+primary 444 and two recorded draws for the first French cross-language
+Clone, frame 0. All 20,480 cache entries and 4,096 raw decision scores
+matched MLX 3.2.1. The second pass consumed Metal's own cache and
+selected embedding. A cutoff tie gave Metal one extra candidate on
+the first draw. Both engines selected 536.
 
-Next, finish layer 5 from the saved two-row state. Use the recorded
-draws to check the first two residuals in sequence. Carry Metal's cache
-and selected code into pass 1. Check for 536 then 1398 without supplying
-either code or a reference cache. Stop at the first disagreement.
-Keep production and QC unchanged.
+Next, use `r400-10-f0-linked-dec23-02` to continue the same frame
+through residuals 3–15. Reconstruct draws from the retained MLX keys.
+Carry Metal's own embeddings and cache forward. Stop at the first raw
+score or code disagreement or after residual 15. Keep production and
+QC unchanged.
 
 The opt-in draw stream stays diagnostic. The bounded comparison at
 `6ecfcca2` matched none of 22 delivered pairs. Both engines refused the
@@ -44,8 +45,9 @@ the [independent comparison](reference/telemetry-and-benchmarking.md#compare-shi
 as the output check. Keep the same seeds and follow RF-57 before changing
 samples. No efficiency, quality or device conclusion follows from this run.
 
-**December 23 · Local recovery.** All 1,502 files verified across 17 parity
-studies. Keep [both local archive sets](reference/privacy-storage.md#safe-cleanup-and-recovery).
+**December 23 · Local recovery.** All 1,889 files verified across 19 parity
+studies, including the interrupted first attempt. Keep
+[both local archive sets](reference/privacy-storage.md#safe-cleanup-and-recovery).
 No extraction is needed. The warm Metal [replay build](reference/development-workflow.md#private-replay-builds)
 used 0.85 GiB of the 5 GiB cache budget. Verify its product hashes before
 reuse. The latest patch is `r400-10-f0-prefix-dec23-01/prefix.patch`.

@@ -1098,16 +1098,65 @@ and first residual selection. The earlier selection of 1398 still comes
 from a separate replay. Production, QC and the independent audio results
 are unchanged. No performance measurement ran.
 
-**Next step.** Complete layer 5 from the saved two-row state, check
-the first residual with the recorded draw, then carry the selected code
-and Metal-generated caches through pass 1. Check for 536 followed by
-1398 without supplying either code or an MLX cache. Stop at the first
-disagreement.
+The [linked replay](#metal-selects-536-then-1398-in-one-replay) below
+computes both passes together.
 
 Private study `r400-10-f0-prefix-dec23-01` retains `prefix.patch`,
 the build receipt, model bindings, 77 GPU buffers and per-position
 comparisons. Verify `evidence.sha256` from the private QC root and
 verify the mutable build products before reuse.
+
+## Metal selects 536 then 1398 in one replay
+
+**December 23 · The private Metal predictor reproduced the first
+two residual choices and all 4,096 raw scores for those decisions.**
+At `0dea26f0` the inputs were the tagged Talker state, primary 444
+and two recorded Float32 draws for frame 0 of the first French
+cross-language Clone. This includes the [first choice that diverged
+with shared draws](#first-mismatched-choice).
+
+| Residual | Draw | Earlier Metal | Linked Metal | MLX 3.2.1 | Exact raw scores |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 0.394023299 | 536 | 536 | 536 | 2,048 / 2,048 |
+| 2 | 0.698376298 | 1380 | 1398 | 1398 | 2,048 / 2,048 |
+
+The replay recomputed both initial positions from the model and the
+saved Talker vector. It ran all five layers, normalized both rows and
+sampled only the last row of the first output projection. The existing
+GPU top-50 sampler selected 536 and wrote its embedding. Pass 1 used
+that same GPU buffer for its single-row projection. Each layer consumed
+its own two pass 0 cache buffers. The second sampler selected 1398.
+
+An independent check of the 183 dispatch records verified those buffer
+identities, both sampler inputs and the score row offsets. All 20,480
+cached values matched before and after pass 1. The two selected
+embeddings matched their model rows. The reference scores, caches and
+residual IDs served only as checks.
+
+**The first cutoff still differs.** Reconstructing the Metal filter
+from the GPU scores retained 51 IDs for book 1. Codes 1045 and 1856
+tied at 13.875. The tagged MLX filter retained 50, excluding 1856.
+The reconstructed upper boundary for 536 was 0.402141 on Metal and
+0.402242 on MLX. The recorded draw fell inside both intervals.
+Both filters retained the same 50 IDs for book 2. The tie explains
+no selection difference here. Leave the sampler unchanged on this evidence.
+
+The first attempt stopped after pass 1 normalization because the
+original trace lacked `headPair`. We verified both vectors against two
+later tagged captures and prior isolated results. The corrected attempt
+repeated all 181 earlier GPU buffers bit for bit before the second head
+and sampler ran. The private studies `r400-10-f0-linked-dec23-01` and
+`r400-10-f0-linked-dec23-02` retain both attempts. Verify both manifests
+from the private QC root. The second study reuses the verified shader
+library from `r400-10-f0-prefix-dec23-01`.
+
+**Scope and next step.** This proves two connected decisions on a fixed
+input. Production still uses its own arithmetic and default draws. No
+independent speech, audio QC or performance measurement ran. Continue
+the same frame through residuals 3–15 with the retained MLX keys. Use
+Metal's own embeddings and growing cache. Stop at the first raw score
+or code disagreement, or after the last residual. Keep the QC harness
+unchanged.
 
 ## Historical overview
 

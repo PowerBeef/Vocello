@@ -23,22 +23,20 @@ and energy advantages, especially on iPhone. The reference includes readings
 where 3.2.1 makes mistakes. A different reading with the same transcript still
 falls short of exact reproduction.
 
-**December 24 · [Residual 12 selected 783 under both cutoff rules](reference/metal4-mlx-audio-comparison.md#residual-12-normalization-projection-and-cutoff-ties).**
-At `92216265` the final RMS normalization and Q4 head matched on
-identical inputs in both directions. One layer 5 SwiGLU product
-accounted for all 43 score differences. Using `fast::exp` for the gate
-matched all 168,960 observed products and directly reproduced all
-2,048 residual 12 scores from the saved Metal inputs. The separate
-GPU sampler checks selected 783 on both rows with 50 or 53 candidates.
-The [linked run](reference/metal4-mlx-audio-comparison.md#eleven-linked-choices-and-the-residual-12-stop)
-still ends after 11 choices.
+**December 24 · [Thirteen linked choices matched](reference/metal4-mlx-audio-comparison.md#thirteen-linked-choices-and-the-residual-14-stop).**
+At `db5b99f6` the private Metal replay combined fast reciprocal attention
+and fast exponential SwiGLU on the first French cross-language Clone
+frame. With the saved MLX Talker state, primary 444 and recorded draws,
+Metal matched all 26,624 scores through residual 13 using its own caches.
+It selected 783 then 1529 at residuals 12 and 13. At residual 14, 877
+scores differed, including 11 of the 50 retained by MLX. The replay
+stopped before draw 14. Residual 15 did not run.
 
-Next, link the same first French cross-language Clone frame from its
-Talker state and primary 444. Combine the standalone fast reciprocal
-attention and fast exponential SwiGLU in Metal. Use its own growing
-caches and the recorded draws. Compare all scores before each draw,
-require 783 at residual 12 and continue through 15 only while every
-score and choice matches. Keep the sampler and production unchanged.
+Next on Mac, compare the tagged MLX cache entries created at predictor
+pass 12 with the saved Metal entries. Then check pass 13 from the
+embedding of 1529 through the first differing operation. The last
+tagged intermediate capture ends at pass 11. Keep the sampler, production
+and QC unchanged.
 
 The opt-in draw stream stays diagnostic. The bounded comparison at
 `6ecfcca2` matched none of 22 delivered pairs. Both engines refused the
@@ -48,8 +46,9 @@ the [independent comparison](reference/telemetry-and-benchmarking.md#compare-shi
 as the output check. Keep the same seeds and follow RF-57 before changing
 samples. No efficiency, quality or device conclusion follows from this run.
 
-**December 24 · Local recovery.** All 4,380 files verified across 28 parity
-studies, including the rejected first observer launch. Keep
+**December 24 · Local recovery.** All 5,837 files verified across 30 parity
+studies, including the failed launches. Resume from
+`r400-10-f0-combined-dec24-02`. Keep
 [both local archive sets](reference/privacy-storage.md#safe-cleanup-and-recovery).
 No extraction is needed. The two warm [replay builds](reference/development-workflow.md#private-replay-builds)
 used 2.44 GiB of the 5 GiB cache budget. Verify product hashes before

@@ -1468,7 +1468,7 @@ The code selections and corresponding embeddings came from the GPU.
 The three extra ties carried about 0.35% of the inclusive probability
 mass. The recorded MLX choice was also 783. The distribution changed,
 so the result cannot establish equivalence for other draws. The tie
-test was separate from the linked run, which still ends before draw 12.
+test was separate from the earlier linked run, which ended before draw 12.
 
 ### Direct Metal reproduction
 
@@ -1498,6 +1498,62 @@ holds the direct Metal calculation, controls and dispatch verification.
 Verify both manifests from the private QC root. No production code,
 QC checks or sampler policies changed. Residuals 13–15, independent
 speech and performance remain untested by these studies.
+
+## Thirteen linked choices and the residual 14 stop
+
+**December 24 · Metal matched all 26,624 raw scores and all 13 choices
+through residual 13.** The first different score row was residual 14.
+The replay stopped before that draw. Residual 15 did not run.
+
+At `db5b99f6` we reused the private Metal library from the
+[SwiGLU study](#residual-12-normalization-projection-and-cutoff-ties).
+We held the first French cross-language Clone frame's incoming MLX Talker
+state and primary 444 fixed. Metal computed the two initial cache positions
+as before. Each subsequent single-query pass used the standalone fast
+reciprocal in attention and `fast::exp` in SwiGLU across all five layers.
+Metal extended its own caches and fed each selected embedding to the next
+pass. No intermediate MLX values were substituted. Each draw used the
+uniform reconstructed from its recorded key only after all 2,048 raw
+scores matched the three retained MLX captures bit for bit.
+
+| Residuals | Matching raw scores | Metal choices in order |
+| --- | ---: | --- |
+| 1–5 | 10,240 / 10,240 | 536, 1398, 1974, 1105, 474 |
+| 6–11 | 12,288 / 12,288 | 77, 392, 1822, 266, 1042, 1603 |
+| 12 | 2,048 / 2,048 | 783 |
+| 13 | 2,048 / 2,048 | 1529 |
+| 14 | 1,171 / 2,048 | Unsampled |
+
+**What changed.** Through residual 12, just seven saved predictor buffers
+differed from the [earlier replay](#eleven-linked-choices-and-the-residual-12-stop).
+They were the two previously identified SwiGLU products, their down
+projections, and the residual 12 final state, normalization and scores.
+All seven now matched the tagged observer. This also resolved the earlier
+residual 4 difference that had rounded away before scoring.
+
+**Where we stopped.** Pass 13 consumed the embedding for code 1529 and
+used 15 cache positions. Of 2,048 scores, 877 differed. At zero-based
+index 3, the first difference, Metal gave 14.0 and MLX gave 14.0625.
+The maximum absolute difference was 0.25 and the RMS difference was
+0.06350. Eleven of the 50 scores retained by MLX differed. Both rows
+had a cutoff of 21.125. Applying the inclusive rule to the saved rows
+retained exactly the recorded 50 on MLX and those same 50 plus code
+843 on Metal. That code scored 21.0 on MLX and 21.125 on Metal.
+The raw differences precede filtering. Whether the selected code would
+change remains unknown.
+
+**Evidence and limits.** A separate readback verified 1,404 dispatches,
+130 cache extensions and 13 embedding handoffs. The tagged intermediate
+observations end at pass 11. Exact scores at pass 12 do not establish
+identical caches. Compare pass 12's new cache entries and pass 13's
+inputs and layers before attributing the score split to a specific
+operation. This single frame cannot establish independent speech parity,
+waveform quality or performance. Production and QC are unchanged.
+
+Private study `r400-10-f0-combined-dec24-01` records a variable reuse
+error in the tensor layout check before any GPU work. The corrected
+`r400-10-f0-combined-dec24-02` holds the connected run, verification
+and summary. Verify each `evidence.sha256` from the private QC root.
 
 ## Historical overview
 

@@ -1558,7 +1558,8 @@ and summary. Verify each `evidence.sha256` from the private QC root.
 **December 24 · All 10,240 new pass 12 cache values matched.** At
 `496193c5` the first observed difference on pass 13 was one rotated key
 in predictor layer 4. Changing which product rounds first reproduces
-the difference. Its effect on the 877 raw score differences remains open.
+the difference. The [direct Metal comparison](#metal-reproduces-all-residual-14-scores)
+below tests the effect on all 877 raw score differences.
 
 ### Cache and input checks
 
@@ -1609,11 +1610,58 @@ exact compiled instruction sequence remains unverified.
 
 Private study `r400-10-f0-r14-dec24-01` holds the observer, capture,
 rotation controls and verification. Verify `evidence.sha256` from the
-private QC root. The next controlled experiment can change only the
-second rotary output's FMA order in the private replay and compare all
-2,048 residual 14 scores before sampling. We have yet to test whether
-this restores those scores or affects any selected code. No production
-or QC change, audio generation or performance measurement was made.
+private QC root. This study stopped at the rotation. It did not change
+production or QC, generate audio or measure performance.
+
+## Metal reproduces all residual 14 scores
+
+**December 24 · All 877 score differences disappeared.** The 1,171
+scores that already matched stayed identical. The corrected Metal
+pass matched all 100 observed buffers and all 2,048 raw scores from
+tagged MLX 3.2.1. This result covers one pass of the first French
+cross-language Clone frame with the preceding history held fixed.
+
+At `7a311edb` we built both calculations in one private Metal library.
+We used code 1529 from embedding table 12 and the ten verified Metal
+cache buffers through pass 12. The original calculation reproduced
+all 100 saved Metal buffers and the same 877 mismatches before the
+second run started. Both runs used identical weights, buffer connections
+and dispatch parameters. We kept the first rotary output unchanged and
+changed only the second output for queries and keys at position 14.
+
+| Calculation | Second output before BF16 conversion | Layer 4 key at index 595 |
+| --- | --- | ---: |
+| Original | `fma(x, sin, y * cos)` | −0.83203125 |
+| Changed | `fma(y, cos, x * sin)` | −0.8359375 |
+
+The GPU computed the new key directly. We supplied no MLX intermediate
+values. For each run we also reconstructed both orders on its normalized
+queries and keys across all five layers. Only layer 4 key index 595
+changed directly under this arithmetic comparison. Layer 5 received a
+different input from layer 4.
+
+| Values differing from MLX | Original | Changed |
+| --- | ---: | ---: |
+| Layer 4 rotated key | 1 | 0 |
+| Layer 4 attention output | 19 | 0 |
+| Layer 4 final state | 728 | 0 |
+| Layer 5 final state | 934 | 0 |
+| Final normalization | 945 | 0 |
+| Raw scores | 877 | 0 |
+
+The same inclusive cutoff applied to the saved score rows kept 51
+candidates before the change and the exact 50 recorded by MLX afterward.
+Code 843 moved from 21.125 to 21.0, below the cutoff of 21.125.
+All 11 differing scores among the recorded 50 matched after the change.
+
+**Limits.** Both runs stopped before draw 14. The selected code, residual
+15 and the effect of using this order at earlier positions remain untested.
+This isolated result does not establish speech parity or efficiency.
+Production and QC are unchanged.
+
+Private study `r400-10-f0-r14-rope-dec24-01` retains `rotate.patch`,
+the build receipt, both runs and verification of all 200 dispatches.
+Verify `evidence.sha256` from the private QC root before reuse.
 
 ## Historical overview
 

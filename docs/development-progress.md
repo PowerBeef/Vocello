@@ -32,18 +32,18 @@ It selected 783 then 1529 at residuals 12 and 13. At residual 14, 877
 scores differed, including 11 of the 50 retained by MLX. The replay
 stopped before draw 14. Residual 15 did not run.
 
-**December 24 · [Residual 14 first differs in key rotation](reference/metal4-mlx-audio-comparison.md#residual-14-first-differs-in-key-rotation).**
-At `496193c5` all 10,240 new pass 12 key and value entries matched.
-Starting from 1529, pass 13 first differed at layer 4, rotated key
-index 595. Fusing the cosine product in the second rotary output
-reproduced the MLX FP32 result exactly at a BF16 rounding midpoint.
-The private Metal order landed one FP32 step closer to zero.
+**December 24 · [All 877 differences disappeared in the isolated pass](reference/metal4-mlx-audio-comparison.md#metal-reproduces-all-residual-14-scores).**
+At `7a311edb` we used code 1529 and the verified pass 12 caches.
+Changing only the second rotary output's multiply-add order corrected
+layer 4 key index 595 and matched all 100 observed buffers, including
+all 2,048 residual 14 scores. We stopped before sampling.
 
-Next on Mac, change only that multiply-add order in the private Metal
-rotation. Replay pass 13 from the verified 14-position caches and code
-1529. Check the earlier matching vectors, the layer 4 key and all 2,048
-raw scores before sampling. Whether this explains the 877 differences
-remains open. Keep the sampler, production and QC unchanged.
+Next on Mac, replay the same frame from the saved Talker state and
+primary 444. Use `trace_later_rotate_cosine` for the later rotations
+alongside fast reciprocal attention and fast exponential SwiGLU.
+Recompute the caches in Metal. Compare every score before each recorded
+draw and stop at the first score or choice difference through residual 15.
+Keep the sampler, production and QC unchanged.
 
 The opt-in draw stream stays diagnostic. The bounded comparison at
 `6ecfcca2` matched none of 22 delivered pairs. Both engines refused the
@@ -53,13 +53,14 @@ the [independent comparison](reference/telemetry-and-benchmarking.md#compare-shi
 as the output check. Keep the same seeds and follow RF-57 before changing
 samples. No efficiency, quality or device conclusion follows from this run.
 
-**December 24 · Local recovery.** All 5,870 files verified across 31 parity
+**December 24 · Local recovery.** All 6,087 files verified across 32 parity
 studies, including the failed launches. Resume from
-`r400-10-f0-r14-dec24-01` and the Metal run `r400-10-f0-combined-dec24-02`. Keep
+`r400-10-f0-r14-rope-dec24-01`. The last connected run is
+`r400-10-f0-combined-dec24-02`. Keep
 [both local archive sets](reference/privacy-storage.md#safe-cleanup-and-recovery).
 No extraction is needed. The two warm [replay builds](reference/development-workflow.md#private-replay-builds)
 used 2.46 GiB of the 5 GiB cache budget. Verify product hashes before
-reuse. The latest patches are `r400-10-f0-r12-exp-dec24-01/exp.patch`
+reuse. The latest patches are `r400-10-f0-r14-rope-dec24-01/rotate.patch`
 and `r400-10-f0-r14-dec24-01/observe.patch`.
 The tagged package seed is
 `build/private/qc/r400-10-f0-layers-dec23-01/mlx`. The local reserve is now

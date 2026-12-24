@@ -1761,9 +1761,9 @@ a CPU reconstruction unpacked the Q4 weights, accumulated in FP64 and
 rounded through FP32 to BF16. Rounding only after adding the linear
 bias missed 4,263 of the 12,288 tagged **pre-activation** values.
 Rounding the dot product to BF16 and then rounding the biased result
-to BF16 matched all 12,288. Test those boundaries directly in the
-three-row Metal kernel next. Its intermediate before SiLU has yet
-to be captured. The longer text uses a different tiled path.
+to BF16 matched all 12,288. The [GPU replay](#first-text-projection-and-silu)
+below checks those boundaries directly. The longer text uses a
+different tiled path.
 
 **Separate Clone inputs.** Both Metal runs used identical speaker
 vectors, reference codes and codec sums. Tagged MLX reproduced the
@@ -1787,6 +1787,64 @@ Verify the five `evidence.sha256` manifests from the private QC root.
 Attempt `05` also holds `prior.json`, `model-links.json`, `summary.json`,
 `verify.py` and `projection.py`. Verify product hashes before reusing
 either slot. The native control can be rebuilt from `03/metal.patch`.
+
+## First text projection and SiLU
+
+**December 24 · Metal matched all 36,864 MLX values at three points.**
+Two independent groups of three rows used the [verified Q8 lookup
+outputs](#first-talker-difference-in-the-prompt) from the first French
+cross-language Clone. The private Metal replay at `1c39df8f` read the
+packed Q4 weights, group scales, group offsets and linear bias from the
+installed model. Only the six Metal input rows and model weights drove
+the calculation. The comparison used the tagged 3.2.1 tensors.
+
+| Bit-exact values against MLX | Role | Special |
+| --- | ---: | ---: |
+| BF16 dot product before linear bias | 6,144 / 6,144 | 6,144 / 6,144 |
+| BF16 result after linear bias | 6,144 / 6,144 | 6,144 / 6,144 |
+| SiLU output | 6,144 / 6,144 | 6,144 / 6,144 |
+
+**What changed the result.** The original three-row kernel reproduced
+both prior Metal activations bit for bit. Rounding its biased projection
+only at the end left 4,263 differences against MLX. Rounding the dot
+product to BF16, adding the BF16 linear bias, then rounding again
+eliminated all 4,263. With these exact inputs to SiLU, rounding the
+ordinary FP32 activation only at the end still missed 4,903 values.
+Using the [staged sigmoid](#rounding-inside-swiglu) with `fast::exp`
+and rounding the final multiply matched all 12,288 activations.
+
+**Why we also checked the dot product.** A private 3.2.1 observer
+recomputed the pinned `QuantizedLinear` operation up to `quantizedMM`.
+Adding the original linear bias reproduced every tagged FC1 value.
+All 23 shared observations, including the input rows and final
+Talker state, matched the earlier MLX run. Against that direct
+reference, Metal's original reduction rounded to BF16 differed at
+two role values and one special value. The FP64 reconstruction
+also missed three. All three differences disappeared after bias.
+
+The [MLX wide calculation](https://github.com/ml-explore/mlx/blob/1f8e74e3f12f31365464a6867c6579f0e9b29d85/mlx/backend/metal/kernels/quantized.h#L985-L1080)
+dequantizes weights before multiplication. Eight lanes accumulate
+eight-value chunks and combine partials at offsets 4, 2 and 1.
+Reproducing this order on CPU and then in Metal matched every
+tagged BF16 dot product. The final shader calculated the dot,
+bias and activation together, with separate readbacks to check each
+boundary. The new order made no difference to the biased or activated
+outputs on these rows. Its performance cost remains unknown.
+
+**Scope and recovery.** This private replay stops at SiLU. Next, feed
+the two exact Metal activation groups into the second Q4 text
+projection and compare against the saved MLX projected rows.
+The longer text, Clone inputs, complete Talker, final audio and
+efficiency remain open. No production or QC changes.
+
+Under `r400-10-f0-text-`, `fc1-dec24-01` retains the initial shader
+and the failed post-run count check. It expected 16 dispatches
+for seven calculations per group. The corrected `fc1-dec24-02`
+verified all 14 buffers byte for byte against the first run and
+checked that the inputs stayed unchanged. `dot-dec24-01` retains
+the MLX observations. `wide-dec24-01` holds the final shader,
+six GPU readbacks, summary and prior manifest hashes. Verify each
+`evidence.sha256` before reuse.
 
 ## Historical overview
 

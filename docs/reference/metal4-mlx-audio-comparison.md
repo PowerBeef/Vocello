@@ -1288,15 +1288,75 @@ cross-language Clone with a fixed history. Both runs stopped before
 filtering or sampling. The choice, speech quality and performance remain
 unmeasured. Production and the QC harness are unchanged.
 
-**Next step.** Use the six saved positions for query head 15 and
-key/value head 7. Compare the attention weights and weighted sum for
-channel 85 to locate the first rounding difference. A candidate
-calculation must recover the reference value and score row without
-substitution. Keep the sampler off.
+The [direct Metal replay](#direct-metal-scores-for-residual-5) below
+tests the attention arithmetic without replacing the value.
 
 Private study `r400-10-f0-r5-swap-dec23-01` retains both runs, the
 forwarded buffers, model bindings, dispatch records and verification.
 Verify `evidence.sha256` from the private QC root.
+
+## Direct Metal scores for residual 5
+
+**December 23 · Metal reproduced all 2,048 tagged MLX scores bit for
+bit without substitution.** At `b68abbf7` the private replay started
+from Metal's saved embedding of code 1105 and its five prior cache
+positions per layer. This is predictor pass 4 of frame 0 for the first
+French cross-language Clone. The control reproduced all 100 earlier
+Metal buffers and the same 1,349 score differences.
+
+**Where rounding changed the result.** At layer 1, query head 15,
+key/value head 7, channel 85 (flat index 2,005), the weighted sum was
+−0.10632890462875366 and the sum of the six exponential weights was
+1.9751617908477783. Only the final normalization changed. Both kernels
+kept the same four-product sums, scale, SIMD reductions and BF16 cast.
+
+| Calculation | FP32 result | After BF16 rounding |
+| --- | ---: | ---: |
+| Original Metal `sum / denominator` | −0.0538330115377903 | −0.053955078125 |
+| Metal `sum * fast::divide(1.0f, denominator)` | −0.0538330078125 | −0.0537109375 |
+| Tagged MLX vector attention | −0.0538330078125 | −0.0537109375 |
+
+The original quotient was one FP32 step below the exact BF16 midpoint.
+Multiplying by the FP32 reciprocal reached the midpoint, where rounding
+to nearest even selected the MLX value. Standalone `fast::divide(sum,
+denominator)` also matched. These are equivalent calculations on the
+tested inputs. They do not establish the compiler's instruction sequence.
+
+**Independent arithmetic check.** Before scoring, we compared the
+standalone kernels with both FP32 and BF16 vector attention in the
+retained 3.2.1 MLX library. For each of the five layers and cache lengths
+3 through 6 we measured weights separately using unit vectors in the
+first few value channels. We used the original values for every attention
+output comparison. Each standalone calculation matched all 1,440 weights,
+40,960 FP32 values and 40,960 BF16 values. The six-position comparisons
+accounted for 480 weights and 10,240 values at each precision.
+
+The first diagnostic evaluated several division expressions in one
+kernel. Its fast division result disagreed with the standalone BF16
+kernel at the affected element. Its reciprocal expression still differed
+from MLX at 808 of 10,240 FP32 outputs with six positions. We retained
+that failed check and tested each expression in a separate entry point.
+Use the standalone results when reproducing this study.
+
+**Direct score replay.** We chose the explicit fast reciprocal before
+checking the logits and applied it uniformly to all heads in all five
+layers. Each output projection read the actual Metal attention buffer.
+No measured weights, substituted elements or MLX activations entered
+the scoring pass. All 100 buffers matched the tagged reference, covering
+205,824 values including cache copies. Exactly the 1,349 previously
+different scores changed. The other 699 stayed identical.
+
+Private study `r400-10-f0-r5-round-dec23-01` retains the initial probes,
+an import failure, the retry and the multi-output discrepancy. Study
+`r400-10-f0-r5-direct-dec23-01` retains the standalone `direct.patch`,
+build receipt, `direct.py`, both dispatch records and verification.
+Verify both manifests from the private QC root. Use Python safe-path
+mode (`-P`) for the stored diagnostics to avoid local module shadowing.
+
+**Limit.** The replay stopped before filtering or sampling residual 5.
+It establishes this numerical cause on fixed history. Independent
+generation, final speech, speed and memory remain unverified. Production
+and QC are unchanged.
 
 ## Historical overview
 

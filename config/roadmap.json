@@ -46,7 +46,7 @@
         "R400-08",
         "R400-09"
       ],
-      "notes": "At a074a465 both private replays began with the saved Metal embedding of 1105 and prior caches for the first French Clone, frame 0. The control matched all 100 saved Metal outputs. Replacing only layer 1 attention element 2005 with the tagged MLX value removed all 1,349 raw score differences at residual 5. All 86 downstream buffers matched MLX. Next compare attention weights and the weighted sum for query head 15, key/value head 7 and channel 85 over the six saved positions. Verify any candidate calculation against all 2,048 raw scores without substitution. Keep the sampler off. Production and QC unchanged. Independent PCM parity remains 0 of 22 delivered pairs. Efficiency remains unverified. Verified 2,658 files across 23 studies."
+      "notes": "At b68abbf7 Metal reproduced all 2,048 raw MLX scores for residual 5 of the first French Clone, frame 0, from its saved embedding of 1105 and prior caches. Multiplication by the fast reciprocal reached the BF16 midpoint at layer 1 attention element 2005. Direct division missed by one FP32 step. The control retained 1,349 score differences. All 100 direct replay outputs matched MLX without substitution. Residual 5 remains unsampled. Next link residuals 1–5 from the same Talker state and primary 444 with Metal's own growing caches, the standalone fast reciprocal and recorded draws. Check scores before each draw and stop at the first discrepancy. Production and QC unchanged. Independent PCM parity remains 0 of 22 delivered pairs. Efficiency remains unverified. Verified 2,938 files across 25 studies."
     }
   ]
 }

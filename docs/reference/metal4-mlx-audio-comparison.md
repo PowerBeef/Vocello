@@ -1011,15 +1011,53 @@ The draw was supplied. The production engine uses Philox by default.
 This single decision makes no claim about independent speech, performance
 or the Korean and Mandarin readings. Production and QC are unchanged.
 
-**Next step.** Use the existing private `trace_q4` and `trace_skip`
-kernels to project the actual embedding of 536. Compare the product
-before the learned bias and then the biased vector against the
-[saved projection](#predictor-input-projection-of-code-536). Stop at
-the first difference. An exact vector would remove one supplied input.
+The [direct projection of 536](#metal-projects-code-536-from-the-model)
+below checks the starting vector separately.
 
 Private study `r400-10-f0-readout-dec23-01` retains the kernel calls,
 model bindings, raw scores, sampler parameters, both selected embeddings
 and independent checks. Verify `evidence.sha256` from the private QC root.
+
+## Metal projects code 536 from the model
+
+**December 23 · Metal computed the exact input used by the five-layer
+replay.** At `9a5d89e8` we reused the verified library built at
+`8514a5bd` for the first French cross-language Clone, frame 0, position
+2. The GPU inputs came from the verified hybrid model and token ID 536.
+The three retained MLX captures agreed at each comparison.
+
+| GPU operation | Bitwise matches to tagged 3.2.1 |
+| --- | ---: |
+| Read row 536 of predictor codec embedding table 0 | 2,048 / 2,048 |
+| Q4 product before the learned bias | 1,024 / 1,024 |
+| Expand the BF16 learned bias | 1,024 / 1,024 |
+| Add the bias and round the sum to BF16 | 1,024 / 1,024 |
+
+The embedding buffer went directly into `trace_q4`. This kernel uses
+left-to-right BF16 rounding for the four-input sums used by the Q4
+group offsets. It rounds the product to BF16 before `trace_skip` adds
+the separate learned bias and rounds again. The bias changed 1,002
+components. A check using the [saved CPU reconstruction](#separating-two-sources-of-rounding)
+found 268 differences if the product rounding was postponed until
+after the bias. One earlier grouped CPU calculation missed a product
+value that still rounded to the correct final sum. Checking both
+boundaries catches that case.
+
+The output bytes matched the [five-layer replay](#five-layer-bf16-replay-in-metal)
+input that led to [code 1398](#metal-selects-1398-on-the-saved-state).
+These runs connect through identical saved buffers. This run ended at the
+projection. It supplied 536, did not generate the first-pass key/value
+cache and made no new sampling, audio or performance measurement.
+
+**Next step.** Hold the saved Talker state and primary 444 fixed.
+Compare Metal's first-pass keys and values for positions 0 and 1
+against the [saved MLX cache](#what-crossed-between-engines) in layer
+order. Stop at the first mismatch. The first pass projects two rows,
+so the single-row result here cannot establish that arithmetic.
+
+Private study `r400-10-f0-metal536-dec23-01` retains the input bindings,
+four GPU results, checks and receipt. Verify `evidence.sha256` from the
+private QC root. The production engine and QC harness are unchanged.
 
 ## Historical overview
 

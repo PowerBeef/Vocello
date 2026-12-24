@@ -46,7 +46,7 @@
         "R400-08",
         "R400-09"
       ],
-      "notes": "At 7f3efe10 the private Metal output head matched all 1,024 RMS normalized values and 2,048 Q4 scores against 3.2.1 for French Clone frame 0 book 2. The recorded draw selected 1398 and the copied embedding matched. The original Metal control still selected 1380. Metal used the saved five-layer output with a tagged projection of 536 and two reference cache positions per layer. Next reproduce the input projection from the actual embedding of 536, checking the Q4 product before and after the learned bias. Stop at the first difference. Production and QC unchanged. Independent PCM parity remains 0 of 22 delivered pairs. Efficiency remains unverified. All 1,391 files verified across 15 studies."
+      "notes": "At 9a5d89e8 the private Metal replay read code 536 from the model. All 2,048 embedding values and all 1,024 values at each of the Q4 product, learned bias and rounded sum matched the three 3.2.1 controls. The result matched the input of the five-layer replay that selected 1398 with the recorded draw. Next hold the Talker state and primary 444 fixed and check first-pass keys and values for positions 0 and 1 against the saved MLX cache in layer order. Stop at the first difference. The two-row first pass remains unverified. Production and QC unchanged. Independent PCM parity remains 0 of 22 delivered pairs. Efficiency remains unverified. All 1,406 files verified across 16 studies."
     }
   ]
 }

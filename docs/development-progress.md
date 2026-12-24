@@ -23,19 +23,19 @@ and energy advantages, especially on iPhone. The reference includes readings
 where 3.2.1 makes mistakes. A different reading with the same transcript still
 falls short of exact reproduction.
 
-**December 23 · [Metal selected 1398 on the saved predictor state](reference/metal4-mlx-audio-comparison.md#metal-selects-1398-on-the-saved-state).**
-The private GPU replay at `7f3efe10` matched all 1,024 normalized values
-and 2,048 Q4 scores against MLX 3.2.1 on the first French cross-language
-Clone, frame 0, book 2. With the recorded draw, the same sampler selected
-1380 on the original Metal scores and 1398 on the replay. The copied
-embedding matched. See `r400-10-f0-readout-dec23-01`.
+**December 23 · [Metal projected code 536 directly from the model](reference/metal4-mlx-audio-comparison.md#metal-projects-code-536-from-the-model).**
+At `9a5d89e8` all 2,048 embedding values, 1,024 Q4 products, 1,024
+learned bias values and 1,024 rounded sums matched MLX 3.2.1 on the
+first French cross-language Clone, frame 0. The output matched the input
+to the earlier five-layer replay that [selected 1398](reference/metal4-mlx-audio-comparison.md#metal-selects-1398-on-the-saved-state)
+with the recorded draw. See `r400-10-f0-metal536-dec23-01`.
 
-The [five-layer replay](reference/metal4-mlx-audio-comparison.md#five-layer-bf16-replay-in-metal)
-started from the tagged projection of 536 with two saved cache positions
-per layer. Next, use the model's embedding of 536 and the existing private
-Metal kernels to check the Q4 input projection and then its learned bias.
-Use `r400-10-f0-536-dec23-01` for the controls. Stop at the first difference.
-Keep production and QC unchanged.
+Next, check the two saved cache positions per layer. Start from the
+same Talker state and primary code 444. Compare Metal's first-pass keys
+and values against `r400-10-f0-kv-dec23-01` in layer order. Stop at the
+first difference. The two-row input projection may use different
+arithmetic from the single-row projection of 536. Keep production and
+QC unchanged.
 
 The opt-in draw stream stays diagnostic. The bounded comparison at
 `6ecfcca2` matched none of 22 delivered pairs. Both engines refused the
@@ -45,7 +45,7 @@ the [independent comparison](reference/telemetry-and-benchmarking.md#compare-shi
 as the output check. Keep the same seeds and follow RF-57 before changing
 samples. No efficiency, quality or device conclusion follows from this run.
 
-**December 23 · Local recovery.** All 1,391 files verified across 15 parity
+**December 23 · Local recovery.** All 1,406 files verified across 16 parity
 studies. Keep [both local archive sets](reference/privacy-storage.md#safe-cleanup-and-recovery).
 No extraction is needed. The warm Metal [replay build](reference/development-workflow.md#private-replay-builds)
 used 0.83 GiB of the 5 GiB cache budget. Verify its product hashes before

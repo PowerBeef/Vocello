@@ -824,18 +824,63 @@ residual codebook 2. The replay used separate dispatches and checks.
 It tested no later layer, sampling, speech, performance or device
 behavior. Production and the QC harness remain unchanged.
 
-**Next step.** Carry the computed state through layers 2–5 in one
-bounded replay using each layer's saved two-position history. Compare
-the available tagged checkpoints in order. Stop on the first mismatch.
-If all four layers match, compare the final state to the saved 3.2.1
-readout input before drawing any conclusion about code selection.
-
 Private evidence `r400-10-f0-feed-dec23-01` contains the source delta,
 compiled shaders, executable, CPU checks, native outputs and summary.
 The initial CPU preflight stopped on a stale revision guard before
 reading weights. The corrected preflight pinned the clean checkout.
 Verify `evidence.sha256` from the private QC root. All 1,130 files in
 the eleven manifests verified after removing temporary build products.
+
+## Fifth-layer attention in the Metal replay
+
+**December 23 · The first observed difference was in layer 5, before
+the attention output projection.** One private Metal replay at
+`54428c9d` carried the computed state through the predictor on the same
+French cross-language Clone row, frame 0, residual codebook 2. It started
+from the 3.2.1 projection of code 536 at position 2. Each layer received
+its own two cached key and value positions from 3.2.1. The compiled
+shader library matched the layer 1 study by SHA-256. The host passed
+the Metal residual buffer directly to the next layer.
+
+| Boundary | Direct comparisons | Bitwise matches |
+| --- | ---: | ---: |
+| Layer 1 control | 15 | 21,504 / 21,504 |
+| Layers 2–4, through each feed-forward residual | 33 | 46,080 / 46,080 |
+| Layer 5 input RMSNorm and Q, K, V projections | 4 | 5,120 / 5,120 |
+| Layer 5 attention result | 1 | 2,045 / 2,048 |
+
+All three differences were one BF16 step. The largest absolute difference
+was 0.0009765625. The replay stopped as planned with exit 2. We verified
+the counts from the saved bit patterns and checked both residual additions
+in each completed layer. The trace has no separate MLX gate and up vectors
+or normalized and rotated Q/K vectors beyond layer 1. Agreement applies to
+the observed boundaries under fixed history.
+
+An offline calculation used the saved Metal rotated queries and keys,
+values and fixed prefix. We evaluated attention over three positions in
+FP64 and rounded through FP32 to BF16. All three results lay close to
+the midpoint between adjacent BF16 values. Indices are zero-based.
+
+| Offset | Query head | KV head | Coordinate | Distance to midpoint | Nearest result |
+| ---: | ---: | ---: | ---: | ---: | --- |
+| 120 | 0 | 0 | 120 | 1.44 × 10⁻⁶ | Metal |
+| 260 | 2 | 1 | 4 | 1.36 × 10⁻⁷ | Metal |
+| 1,705 | 13 | 6 | 41 | 1.73 × 10⁻⁷ | MLX |
+
+Higher precision alone did not reproduce MLX. The evidence cannot yet
+distinguish a change in the inputs from attention arithmetic. The rest
+of layer 5 and the readout did not run. Code choice, speech and efficiency
+remain unverified. Production and QC remain unchanged.
+
+**Next step.** Capture the tagged layer 5 Q/K vectors after normalization
+and again after rotary embedding for this position. Compare the affected
+heads first. Stop at the first difference. If the inputs match, hold them
+fixed and isolate scaling, dot products, softmax and the weighted sum
+before continuing to the output projection.
+
+Private study `r400-10-f0-stack-dec23-01` retains the patch, build receipt,
+inputs, outputs and arithmetic checks. Verify `evidence.sha256` from the
+private QC root. The reusable Metal build slot can change independently.
 
 ## Historical overview
 

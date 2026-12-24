@@ -46,7 +46,7 @@
         "R400-08",
         "R400-09"
       ],
-      "notes": "At 0f8640d5 a private Metal BF16 calculation matched all 21,504 values at 15 checkpoints through predictor layer 1 on the first French Clone, frame 0 book 2, starting with the tagged projection of 536 and two cached positions. All 6,144 feed-forward values matched, including 3,072 SwiGLU products with rounding inside the sigmoid. Next carry the computed state through layers 2–5 in one bounded replay with the saved per-layer history. Stop at the first mismatch. If all layers match, verify the final state entering the 3.2.1 readout. Production and QC unchanged. The draw experiment matched 0 of 22 delivered pairs. Efficiency remains unverified. All 1,130 active files verified after archival. Reuse the two bounded build slots for subsequent private replays."
+      "notes": "At 54428c9d the private BF16 replay matched 3.2.1 at 52 checkpoints through the fifth predictor layer Q/K/V projections on French Clone frame 0 book 2. Metal carried its state forward from the tagged projection of 536 with two saved cache positions per layer. Three of 2,048 layer 5 attention values differed by one BF16 step. Stopped before the output projection. Next compare tagged normalized and rotated queries and keys with the saved Metal vectors for the affected heads. Stop at the first difference. If both stages match, isolate attention arithmetic on fixed inputs. Production and QC unchanged. The independent draw experiment matched 0 of 22 delivered pairs. Efficiency remains unverified. All 1,221 files verified across 12 studies. Check free space before another replay build."
     }
   ]
 }

@@ -23,21 +23,20 @@ and energy advantages, especially on iPhone. The reference includes readings
 where 3.2.1 makes mistakes. A different reading with the same transcript still
 falls short of exact reproduction.
 
-**December 23 · [Metal matched the first predictor layer](reference/metal4-mlx-audio-comparison.md#first-feed-forward-residual-in-metal)
-in a private BF16 replay.** At `0f8640d5` all 21,504 values at 15
-checkpoints matched 3.2.1 bit for bit on the first French Clone,
-frame 0, residual codebook 2. Rounding inside the SwiGLU sigmoid
-reproduced all 3,072 products. The final skip addition matched all
-1,024 values against 94 for the earlier rounded Metal control.
-This replay started with the tagged projection of 536 and two cached
-positions. It stopped at the end of layer 1. Production has not changed.
+**December 23 · [First observed difference at predictor layer 5 attention](reference/metal4-mlx-audio-comparison.md#fifth-layer-attention-in-the-metal-replay).**
+At `54428c9d`, Metal matched all 52 observed checkpoints through the
+layer 5 Q, K and V projections on the first French cross-language Clone,
+frame 0, residual codebook 2. The private BF16 replay used the tagged
+projection of 536 and each layer's saved two-position history. Metal
+carried its own residuals forward. Three of 2,048 attention values differed
+by one BF16 step. The replay stopped before the output projection.
 
-Next, extend `r400-10-f0-feed-dec23-01` through layers 2–5 in one
-bounded replay. Use the per-layer cache and direct checkpoints in
-`r400-10-f0-layers-dec23-01`. Carry the computed Metal state forward.
-Stop at the first mismatch. If all layers match, verify the final
-state against the saved 3.2.1 readout input. Keep production math,
-sampling and QC unchanged.
+Next, use the same position and history to compare 3.2.1 layer 5 queries
+and keys after normalization and rotary embedding with the saved Metal
+vectors. Start with query heads 0, 2 and 13 and key heads 0, 1 and 6.
+Stop at the first difference. If both stages match, isolate attention
+arithmetic on those fixed inputs. Leave production math, sampling and QC
+unchanged. The readout remains untested in this replay.
 
 The opt-in draw stream stays diagnostic. The bounded comparison at
 `6ecfcca2` matched none of 22 delivered pairs. Both engines refused the
@@ -47,15 +46,18 @@ the [independent comparison](reference/telemetry-and-benchmarking.md#compare-shi
 as the output check. Keep the same seeds and follow RF-57 before changing
 samples. No efficiency, quality or device conclusion follows from this run.
 
-**December 23 · Local recovery.** All 1,130 active files verified across 11 parity
-studies after cleanup. The 54 original evidence lists were unchanged. No extraction
-is needed to continue. Keep [both local archive sets](reference/privacy-storage.md#safe-cleanup-and-recovery).
-Check `scripts/dev.sh storage` before the next experiment. The reusable build workflow
-landed in `d40a7b84`. Its source preparation and retained products were checked.
-The first native build through the wrapper still needs verification.
-For the next [replay build](reference/development-workflow.md#private-replay-builds)
-use the source patch from `r400-10-f0-feed-dec23-01`. If a tagged rebuild is needed,
-seed it from `build/private/qc/r400-10-f0-layers-dec23-01/mlx`.
+**December 23 · Local recovery.** All 1,221 files verified across 12 parity
+studies. Keep [both local archive sets](reference/privacy-storage.md#safe-cleanup-and-recovery).
+No extraction is needed. The first native Metal [replay build](reference/development-workflow.md#private-replay-builds)
+and its receipt verified. Use `r400-10-f0-stack-dec23-01/stack.patch` and
+the saved outputs in that study. The tagged package seed is
+`build/private/qc/r400-10-f0-layers-dec23-01/mlx`. Free space fell below
+the 40 GiB reserve after the replay. Recheck `scripts/dev.sh storage` and
+the build plan before another build. Budget 43 GiB free for a cold slot.
+
+**Push at `54428c9d`.** [CI required failed](https://github.com/PowerBeef/Vocello/actions/runs/51469412157)
+after both macOS jobs were cancelled in the queue. Neither executed a step.
+ThreadSanitizer remains unverified. Reruns need explicit approval.
 
 Reuse compatible device baselines. Keep 3.2.1 public and 4.0 on hold.
 The old roadmap is available in Git at `8737ec4b`.

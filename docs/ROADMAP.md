@@ -26,13 +26,13 @@ Narrative authority: [`docs/development-progress.md`](development-progress.md)
 
 ### Open items in detail
 
-**Progress on `R400-10` · 2026-12-23**
+**Progress on `R400-10` · 2026-12-24**
 
-**Four linked choices matched.** On frame 0 of the first French cross-language Clone, the private Metal replay started with the same Talker state and primary code 444. Using its own growing caches and the recorded draws, Metal [matched all 8,192 scores and selected 536, 1398, 1974 and 1105](reference/metal4-mlx-audio-comparison.md#first-raw-score-difference-at-residual-5).
+**Eleven linked choices matched.** On the first French cross-language Clone, frame 0, Metal used its own caches and the [corrected attention calculation](reference/metal4-mlx-audio-comparison.md#direct-metal-scores-for-residual-5). Starting with the same Talker state and primary 444, it matched all 22,528 raw scores and all 11 choices with recorded draws. Residual 5 selected 474.
 
-**Residual 5 matched separately.** With the saved Metal history, multiplying by the fast reciprocal in attention reached the MLX rounding midpoint. This [eliminated all 1,349 differences](reference/metal4-mlx-audio-comparison.md#direct-metal-scores-for-residual-5). All 2,048 scores matched without substitution. The fifth code remains unsampled.
+**[Stopped before sampling residual 12](reference/metal4-mlx-audio-comparison.md#eleven-linked-choices-and-the-residual-12-stop).** All 43 score differences fell below the cutoff. The 53 scores at or above it matched exactly. The engines handle the five cutoff ties differently.
 
-**Next on Mac.** Link residuals 1–5 and check every score before each draw. Stop at the first discrepancy. Production and QC are unchanged. The last [independent comparison](reference/metal4-mlx-audio-comparison.md#first-decision-on-the-bounded-mac-comparison) matched 0 of 22 delivered recordings sample for sample. Efficiency remains unverified.
+**Next on Mac.** Compare the final normalization and output projection after code 1603 against tagged MLX. Reuse the saved Metal buffers and trace any earlier difference through the layers and cache. Keep sampling off. Production and QC are unchanged. The last [independent comparison](reference/metal4-mlx-audio-comparison.md#first-decision-on-the-bounded-mac-comparison) matched 0 of 22 delivered recordings sample for sample. Efficiency remains unverified.
 
 - **`R400-10`** (in-flight) — Match 3.2.1 output and retain Metal 4 performance on the same workload.
   gate: Compare independent generations on the same device with identical model files, text, voice or reference, settings and seed. Match the delivery or refusal outcome. For delivered speech, require identical sample rate, channel count, length and every final PCM sample, including complete joined recordings. Exclude file metadata. Similar scores, matching transcripts or replayed codes alone cannot establish parity. Preserve time to first audio, sustained generation speed, peak physical memory and energy efficiency against comparable optimized Metal 4 results. Report unverified cases and performance tradeoffs explicitly. MLX is the reference only.

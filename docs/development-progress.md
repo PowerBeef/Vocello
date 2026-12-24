@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-23
+reviewed: 2026-12-24
 summary: Current resume checkpoint; config/roadmap.json owns open work, config/roadmap-archive.json holds finished work, and older narrative lives in git history.
 sourceOfTruth:
   - config/roadmap.json
@@ -23,25 +23,21 @@ and energy advantages, especially on iPhone. The reference includes readings
 where 3.2.1 makes mistakes. A different reading with the same transcript still
 falls short of exact reproduction.
 
-**December 23 · [Four connected choices matched](reference/metal4-mlx-audio-comparison.md#first-raw-score-difference-at-residual-5).**
-Starting from the frame 0 Talker state and primary 444, Metal computed
-its own key/value caches and matched all 8,192 raw scores through
-residual 4. The recorded draws selected 536, 1398, 1974 and 1105.
-That run stopped at the first score difference on residual 5.
+**December 24 · [Eleven linked choices matched](reference/metal4-mlx-audio-comparison.md#eleven-linked-choices-and-the-residual-12-stop).**
+At `7a621f60` the private Metal predictor started with the first French
+cross-language Clone's frame 0 Talker state and primary 444. With its own
+caches, the [corrected attention calculation](reference/metal4-mlx-audio-comparison.md#direct-metal-scores-for-residual-5)
+and recorded draws, it matched all 22,528 scores and 11 choices through
+residual 11. Residual 5 selected 474. Residual 12 had 43 differing scores,
+all below the cutoff. The 53 scores at or above it matched. The replay
+stopped before drawing residual 12.
 
-**[Direct Metal scores for residual 5](reference/metal4-mlx-audio-comparison.md#direct-metal-scores-for-residual-5).**
-At `b68abbf7` the private Metal replay reproduced all 2,048 tagged MLX
-scores without substitution for the first French cross-language Clone,
-frame 0. Multiplication by the fast reciprocal in attention reached
-the BF16 midpoint at layer 1 element 2,005. Direct division missed it
-by one FP32 step. All 100 outputs matched from the saved Metal
-embedding of 1105 and prior caches. Residual 5 remains unsampled.
-
-Next, link the first five residuals from the same Talker state and
-primary 444. Use Metal's own growing caches, the standalone fast
-reciprocal and the recorded draws. Require exact scores before sampling
-each row and stop at the first discrepancy. Keep production and QC
-unchanged.
+Next, reuse the Metal buffers in `r400-10-f0-linked-dec24-01`. Compare
+tagged MLX passes 5–11 against them, first verifying the observer's raw
+scores against the original trace. Start with the pass 11 final norm and
+output projection of the state following code 1603. Trace any input
+difference back through the layers and cache. The small residual 4
+SwiGLU difference rounded away. Keep the sampler and production unchanged.
 
 The opt-in draw stream stays diagnostic. The bounded comparison at
 `6ecfcca2` matched none of 22 delivered pairs. Both engines refused the
@@ -51,7 +47,7 @@ the [independent comparison](reference/telemetry-and-benchmarking.md#compare-shi
 as the output check. Keep the same seeds and follow RF-57 before changing
 samples. No efficiency, quality or device conclusion follows from this run.
 
-**December 23 · Local recovery.** All 2,938 files verified across 25 parity
+**December 24 · Local recovery.** All 4,184 files verified across 26 parity
 studies, including the rejected first observer launch. Keep
 [both local archive sets](reference/privacy-storage.md#safe-cleanup-and-recovery).
 No extraction is needed. The two warm [replay builds](reference/development-workflow.md#private-replay-builds)
@@ -63,9 +59,11 @@ The tagged package seed is
 20 GiB. Check `scripts/dev.sh storage` and the replay plan before each
 build. Allow 23 GiB free with the current slot.
 
-**Push at `54428c9d`.** [CI required failed](https://github.com/PowerBeef/Vocello/actions/runs/51469412157)
-after both macOS jobs were cancelled in the queue. Neither executed a step.
-ThreadSanitizer remains unverified. Reruns need explicit approval.
+**Push at `7a621f60`.** [CI required failed](https://github.com/PowerBeef/Vocello/actions/runs/51501919825)
+after ThreadSanitizer and the iOS compile each waited 15 minutes for a
+runner. Neither executed a step. Mac tests passed with 76 hardware skips
+covered by a verified 91-test local receipt. The local iOS compile passed.
+Reruns need explicit approval.
 
 Reuse compatible device baselines. Keep 3.2.1 public and 4.0 on hold.
 The old roadmap is available in Git at `8737ec4b`.

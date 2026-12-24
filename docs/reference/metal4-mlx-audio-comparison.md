@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-23
+reviewed: 2026-12-24
 summary: Retained Mac comparisons between Metal 4 and the released MLX engine, including sampling differences, speech regressions and completed experiments.
 sourceOfTruth:
   - Sources/VocelloCLI/CLIBatchExecution.swift
@@ -1357,6 +1357,59 @@ mode (`-P`) for the stored diagnostics to avoid local module shadowing.
 It establishes this numerical cause on fixed history. Independent
 generation, final speech, speed and memory remain unverified. Production
 and QC are unchanged.
+
+## Eleven linked choices and the residual 12 stop
+
+**December 24 · Metal matched 22,528 raw scores and all 11 choices
+through residual 11.** The next row differed at 43 of 2,048 indices.
+The replay stopped before drawing residual 12. Residuals 13–15 did
+not run.
+
+At `7a621f60` we reused the verified private Metal library from the
+[direct residual 5 study](#direct-metal-scores-for-residual-5). We fixed
+the first French cross-language Clone's frame 0 Talker state and primary
+444. Metal computed the two initial cache positions and used the standalone
+fast reciprocal for every subsequent single-query attention calculation.
+It grew its own caches and passed each selected embedding to the next
+projection. Each draw used the Float32 uniform reconstructed from the
+corresponding recorded MLX key, only after all 2,048 scores matched.
+
+| Residuals | Exact raw scores | Metal choices in order |
+| --- | ---: | --- |
+| 1–4 | 8,192 / 8,192 | 536, 1398, 1974, 1105 |
+| 5 | 2,048 / 2,048 | 474 |
+| 6–11 | 12,288 / 12,288 | 77, 392, 1822, 266, 1042, 1603 |
+| 12 | 2,005 / 2,048 | Unsampled |
+
+**The 43 differences were below the cutoff.** On pass 11 with 13 cache
+positions, the first differing score was at zero-based index 146.
+The maximum absolute difference was 0.125 and the RMS difference was
+0.01130. The highest score affected in either row was 18.75. Both rows
+had the same 48 scores above 19.5 and the same five tied at 19.5.
+All 53 matched bit for bit.
+
+The recorded MLX filter kept two of those five ties. Applying the Metal
+temperature and cutoff rule to the saved scores would keep all five.
+This difference in filter policy is separate from the 43 raw differences.
+We did not execute the twelfth Metal sampler or infer its choice. There
+is no evidence here that the changed scores altered the reading.
+
+**Controls and limits.** Before drawing 474, all 395 saved Metal outputs
+through the fourth choice and all 100 outputs of the corrected fifth
+pass matched. An independent check of 1,202 dispatch records verified
+110 cache appends, all 11 embedding handoffs and the stop. The tagged
+observer exposed 402 additional non-score comparisons through residual 5,
+including repeated cache positions. The check for complete internal
+agreement failed on two buffers at residual 4. One layer 2 SwiGLU value
+and two values in its down projection differed. The residual addition
+rounded to the same BF16 state. All observed caches and raw score rows
+through residual 5 matched. Later intermediate MLX states remain unverified.
+
+Private study `r400-10-f0-linked-dec24-01` retains the plan, runner,
+outputs, failed internal comparison, verification and summary. Check
+`evidence.sha256` from the private QC root before reuse. No production
+code, sampling policy or QC checks changed. This replay cannot establish
+independent speech parity or performance.
 
 ## Historical overview
 

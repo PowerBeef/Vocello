@@ -23,19 +23,19 @@ and energy advantages, especially on iPhone. The reference includes readings
 where 3.2.1 makes mistakes. A different reading with the same transcript still
 falls short of exact reproduction.
 
-**December 23 · [Scaling after four products matched layer 5 attention](reference/metal4-mlx-audio-comparison.md#scaling-the-four-products-in-each-lane).**
-On the first French cross-language Clone, frame 0, book 2, the tagged
-3.2.1 kernels reproduced all 6,144 normalized and rotated Q/K values.
-Pre-scaling Q reproduced the three prior Metal differences. Accumulating
-four unscaled products per lane on the CPU and applying the scale in
-Metal before the SIMD reduction matched all 2,048 MLX attention values
-in both layers 1 and 5. See `r400-10-f0-qk5-dec23-01` for the controls.
+**December 23 · [Metal matched all 59 observed checkpoints across five predictor layers](reference/metal4-mlx-audio-comparison.md#five-layer-bf16-replay-in-metal).**
+The private build at `8514a5bd` matched 82,944 values and the 1,024-value
+input to the output head on the first French cross-language Clone, frame 0,
+book 2. Scaling each lane's four-product sum before the SIMD reduction
+corrected the three layer 5 differences. Metal started at the tagged
+projection of 536 with two saved cache positions per layer.
 
-Next, implement that order inside the private `trace_attention` shader
-alone. Use the original Q/K and the per-layer two-position caches.
-Carry Metal state from the tagged projection of 536 through all five
-layers. Stop at the first difference. If all checkpoints match, verify
-the state entering the 3.2.1 readout. Keep production and QC unchanged.
+Next, use `r400-10-f0-lanescale-dec23-01/pass-01/l5-final.json` and
+`r400-10-f0-head-dec23-01` to check the private Metal output head.
+Compare final RMS normalization first, then all 2,048 Q4 scores. Stop
+at the first mismatch. If both match, verify the recorded draw yields
+1398. Reuse verified products when possible. Keep production and QC
+unchanged.
 
 The opt-in draw stream stays diagnostic. The bounded comparison at
 `6ecfcca2` matched none of 22 delivered pairs. Both engines refused the
@@ -45,11 +45,12 @@ the [independent comparison](reference/telemetry-and-benchmarking.md#compare-shi
 as the output check. Keep the same seeds and follow RF-57 before changing
 samples. No efficiency, quality or device conclusion follows from this run.
 
-**December 23 · Local recovery.** All 1,273 files verified across 13 parity
+**December 23 · Local recovery.** All 1,374 files verified across 14 parity
 studies. Keep [both local archive sets](reference/privacy-storage.md#safe-cleanup-and-recovery).
-No extraction is needed. The first native Metal [replay build](reference/development-workflow.md#private-replay-builds)
-and its receipt verified. Use `r400-10-f0-stack-dec23-01/stack.patch` and
-the saved outputs in that study. The tagged package seed is
+No extraction is needed. The warm Metal [replay build](reference/development-workflow.md#private-replay-builds)
+used 0.83 GiB of the 5 GiB cache budget. Verify its product hashes before
+reuse. The latest patch is `r400-10-f0-lanescale-dec23-01/lane.patch`.
+The tagged package seed is
 `build/private/qc/r400-10-f0-layers-dec23-01/mlx`. The local reserve is now
 20 GiB. Check `scripts/dev.sh storage` and the replay plan before each
 build. Allow 23 GiB free with the current slot.

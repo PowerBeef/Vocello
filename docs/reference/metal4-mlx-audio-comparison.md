@@ -922,17 +922,57 @@ MLX FP32 kernel gave 9 of 9 exact matches with grouped scaling, 6 with Q
 pre-scaled and 7 with K pre-scaled. This establishes an equivalent
 calculation on this input. The compiled instruction order remains unknown.
 
-**Next step.** Change only the private `trace_attention` shader to
-accumulate the four unscaled products and multiply once per lane before
-the SIMD reduction. Keep the original Q/K and shared keys. Replay the
-five layers from the projection of 536. Stop at the first differing
-checkpoint. If all pass, compare the final state to the saved 3.2.1
-readout input. Code selection, speech and efficiency remain unverified.
-Production inference and the QC harness are unchanged.
+The [native replay](#five-layer-bf16-replay-in-metal) tests this
+calculation directly in the private shader with the original Q/K.
 
 Private study `r400-10-f0-qk5-dec23-01` contains the kernel calls,
 controls, failed estimate, direct comparison and checks. Verify
 `evidence.sha256` from the private QC root. It needs no new build tree.
+
+## Five-layer BF16 replay in Metal
+
+**December 23 · All 82,944 values at 59 directly observed checkpoints
+matched the tagged 3.2.1 predictor bit for bit.** The final 1,024 values
+also matched the saved input to the output head. This is the same first
+French cross-language Clone, frame 0, residual codebook 2.
+
+At `8514a5bd` the private Metal shader accumulated each lane's four
+unscaled Q × K products with FP32 fused multiply-add, multiplied the
+result by `1 / sqrt(128)` once and then called `simd_sum`. This was
+the only arithmetic change from `r400-10-f0-stack-dec23-01`. The Swift
+driver and input file were identical. The shader consumed the original
+queries and shared keys directly. All partial sums ran on the GPU.
+
+| Observed boundary | Checkpoints | Exact values |
+| --- | ---: | ---: |
+| Layer 1 | 15 | 21,504 / 21,504 |
+| Layers 2–4 | 33 | 46,080 / 46,080 |
+| Layer 5 through the final skip addition | 11 | 15,360 / 15,360 |
+
+Of the 77 outputs available in both runs, 76 were identical. The only
+changed values were offsets 120, 260 and 1,705 at layer 5 attention.
+All three now matched MLX. The final eight dispatches ran for the first
+time in this replay. A separate check against the isolated MLX kernels
+confirmed all 6,144 normalized and rotated layer 5 query and key values.
+The totals above count each directly observed checkpoint once.
+
+**Scope.** Metal carried the computed state across all five layers.
+The projection of 536 and the two prior cache positions per layer
+came from the tagged reference. The 85 dispatches include intermediate
+steps without corresponding tagged observations. This verifies one
+predictor input under fixed history. The production engine, sampling and
+QC harness remain unchanged. No speech or efficiency measurement ran.
+
+**Next step.** Use the saved final vector for a private GPU replay of
+the [final RMS normalization and Q4 output projection](#frame-0-residual-2-normalization-and-projection).
+Check the normalized vector and all 2,048 scores against 3.2.1 in that
+order. Stop at the first difference. If both match, check the recorded
+draw against code 1398. The layer replay alone cannot establish that choice.
+
+Private study `r400-10-f0-lanescale-dec23-01` retains `lane.patch`,
+the build receipt, the input, 85 GPU outputs and the checks. Verify
+`evidence.sha256` from the private QC root. Verify the product hashes
+before reusing the mutable Metal slot.
 
 ## Historical overview
 

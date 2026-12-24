@@ -23,20 +23,19 @@ and energy advantages, especially on iPhone. The reference includes readings
 where 3.2.1 makes mistakes. A different reading with the same transcript still
 falls short of exact reproduction.
 
-**December 23 · [First observed difference at predictor layer 5 attention](reference/metal4-mlx-audio-comparison.md#fifth-layer-attention-in-the-metal-replay).**
-At `54428c9d`, Metal matched all 52 observed checkpoints through the
-layer 5 Q, K and V projections on the first French cross-language Clone,
-frame 0, residual codebook 2. The private BF16 replay used the tagged
-projection of 536 and each layer's saved two-position history. Metal
-carried its own residuals forward. Three of 2,048 attention values differed
-by one BF16 step. The replay stopped before the output projection.
+**December 23 · [Scaling after four products matched layer 5 attention](reference/metal4-mlx-audio-comparison.md#scaling-the-four-products-in-each-lane).**
+On the first French cross-language Clone, frame 0, book 2, the tagged
+3.2.1 kernels reproduced all 6,144 normalized and rotated Q/K values.
+Pre-scaling Q reproduced the three prior Metal differences. Accumulating
+four unscaled products per lane on the CPU and applying the scale in
+Metal before the SIMD reduction matched all 2,048 MLX attention values
+in both layers 1 and 5. See `r400-10-f0-qk5-dec23-01` for the controls.
 
-Next, use the same position and history to compare 3.2.1 layer 5 queries
-and keys after normalization and rotary embedding with the saved Metal
-vectors. Start with query heads 0, 2 and 13 and key heads 0, 1 and 6.
-Stop at the first difference. If both stages match, isolate attention
-arithmetic on those fixed inputs. Leave production math, sampling and QC
-unchanged. The readout remains untested in this replay.
+Next, implement that order inside the private `trace_attention` shader
+alone. Use the original Q/K and the per-layer two-position caches.
+Carry Metal state from the tagged projection of 536 through all five
+layers. Stop at the first difference. If all checkpoints match, verify
+the state entering the 3.2.1 readout. Keep production and QC unchanged.
 
 The opt-in draw stream stays diagnostic. The bounded comparison at
 `6ecfcca2` matched none of 22 delivered pairs. Both engines refused the
@@ -46,14 +45,14 @@ the [independent comparison](reference/telemetry-and-benchmarking.md#compare-shi
 as the output check. Keep the same seeds and follow RF-57 before changing
 samples. No efficiency, quality or device conclusion follows from this run.
 
-**December 23 · Local recovery.** All 1,221 files verified across 12 parity
+**December 23 · Local recovery.** All 1,273 files verified across 13 parity
 studies. Keep [both local archive sets](reference/privacy-storage.md#safe-cleanup-and-recovery).
 No extraction is needed. The first native Metal [replay build](reference/development-workflow.md#private-replay-builds)
 and its receipt verified. Use `r400-10-f0-stack-dec23-01/stack.patch` and
 the saved outputs in that study. The tagged package seed is
-`build/private/qc/r400-10-f0-layers-dec23-01/mlx`. Free space fell below
-the 40 GiB reserve after the replay. Recheck `scripts/dev.sh storage` and
-the build plan before another build. Budget 43 GiB free for a cold slot.
+`build/private/qc/r400-10-f0-layers-dec23-01/mlx`. The read-only Metal
+build plan refused at 38.2 GiB free. Recheck `scripts/dev.sh storage`
+and the plan before another build. Budget 43 GiB free with the current slot.
 
 **Push at `54428c9d`.** [CI required failed](https://github.com/PowerBeef/Vocello/actions/runs/51469412157)
 after both macOS jobs were cancelled in the queue. Neither executed a step.

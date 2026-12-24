@@ -867,20 +867,72 @@ the midpoint between adjacent BF16 values. Indices are zero-based.
 | 260 | 2 | 1 | 4 | 1.36 × 10⁻⁷ | Metal |
 | 1,705 | 13 | 6 | 41 | 1.73 × 10⁻⁷ | MLX |
 
-Higher precision alone did not reproduce MLX. The evidence cannot yet
-distinguish a change in the inputs from attention arithmetic. The rest
-of layer 5 and the readout did not run. Code choice, speech and efficiency
-remain unverified. Production and QC remain unchanged.
-
-**Next step.** Capture the tagged layer 5 Q/K vectors after normalization
-and again after rotary embedding for this position. Compare the affected
-heads first. Stop at the first difference. If the inputs match, hold them
-fixed and isolate scaling, dot products, softmax and the weighted sum
-before continuing to the output projection.
+Higher precision alone did not reproduce MLX. The [fixed-input comparison](#scaling-the-four-products-in-each-lane)
+below separates input differences from attention arithmetic. The rest of
+layer 5 and the readout did not run in this replay.
 
 Private study `r400-10-f0-stack-dec23-01` retains the patch, build receipt,
 inputs, outputs and arithmetic checks. Verify `evidence.sha256` from the
 private QC root. The reusable Metal build slot can change independently.
+
+## Scaling the four products in each lane
+
+**December 23 · Moving the scale after each group of four products
+reproduced all 2,048 MLX attention values in layer 5.** This is a
+diagnostic CPU and GPU calculation on one French cross-language Clone
+position, frame 0, book 2, with the original three key and value positions.
+
+At `3985c2f9` we reused two verified shader libraries. The tagged 3.2.1
+build supplied MLX 0.32.2 RMSNorm, rotary embedding and vector attention.
+The previous private Metal build supplied `trace_attention`. Layer 1
+reproduced the original control. In layer 5 all 3,072 normalized and
+3,072 rotated Q/K values matched bit for bit. On those inputs each
+library reproduced its earlier attention output, including the same
+three differences between them.
+
+| Layer 5 calculation | Matches to tagged MLX after BF16 rounding |
+| --- | ---: |
+| MLX FP32 attention with its normal scale | 2,048 / 2,048 |
+| Multiply Q by the scale in FP32 first, then give MLX scale 1 | 2,045 / 2,048 |
+| Original private Metal replay | 2,045 / 2,048 |
+| Sum four products per lane first, then scale, then reduce across lanes | 2,048 / 2,048 |
+
+Pre-scaling Q reproduced the Metal values at every index. We also held
+Q/K fixed and replaced V with pairs of nearly cancelling terms to make
+small changes in the relative attention weights easier to observe.
+The two original kernels differed at 233 of the 384 coordinates on
+heads 0, 2 and 13. The grouped calculation matched all 384. The grouped
+FP32 MLX control also matched the original FP32 output bit for bit on
+both sets of values.
+
+**How the grouped calculation worked.** For each key and each of 32
+SIMD lanes, accumulate four consecutive unscaled Q × K products from
+left to right in FP32. BF16 operands make these individual products
+exact in FP32. Multiply each partial sum by `1 / sqrt(128)` before
+`simd_sum`. Here the CPU formed the four-product sums. We passed each
+sum as one key component with a unit query and three zero terms. The
+unchanged Metal shader applied the scale, reduced the scores and mixed
+the original values. Separate even and odd passes preserved one partial
+sum per query head despite shared keys. Layer 1 stayed exact.
+
+The indirect estimate of scores from log probability ratios failed its
+predeclared 0.25 FP32 ULP check. We retained the failure and used no
+inferred scores. Comparing the probability vectors directly against the
+MLX FP32 kernel gave 9 of 9 exact matches with grouped scaling, 6 with Q
+pre-scaled and 7 with K pre-scaled. This establishes an equivalent
+calculation on this input. The compiled instruction order remains unknown.
+
+**Next step.** Change only the private `trace_attention` shader to
+accumulate the four unscaled products and multiply once per lane before
+the SIMD reduction. Keep the original Q/K and shared keys. Replay the
+five layers from the projection of 536. Stop at the first differing
+checkpoint. If all pass, compare the final state to the saved 3.2.1
+readout input. Code selection, speech and efficiency remain unverified.
+Production inference and the QC harness are unchanged.
+
+Private study `r400-10-f0-qk5-dec23-01` contains the kernel calls,
+controls, failed estimate, direct comparison and checks. Verify
+`evidence.sha256` from the private QC root. It needs no new build tree.
 
 ## Historical overview
 

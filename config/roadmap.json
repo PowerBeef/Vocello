@@ -46,7 +46,7 @@
         "R400-08",
         "R400-09"
       ],
-      "notes": "At 54428c9d the private BF16 replay matched 3.2.1 at 52 checkpoints through the fifth predictor layer Q/K/V projections on French Clone frame 0 book 2. Metal carried its state forward from the tagged projection of 536 with two saved cache positions per layer. Three of 2,048 layer 5 attention values differed by one BF16 step. Stopped before the output projection. Next compare tagged normalized and rotated queries and keys with the saved Metal vectors for the affected heads. Stop at the first difference. If both stages match, isolate attention arithmetic on fixed inputs. Production and QC unchanged. The independent draw experiment matched 0 of 22 delivered pairs. Efficiency remains unverified. All 1,221 files verified across 12 studies. Check free space before another replay build."
+      "notes": "At 3985c2f9 all 6,144 layer 5 normalized and rotated Q/K values matched on French Clone frame 0 book 2. Pre-scaling Q in FP32 reproduced the three Metal differences. Summing four unscaled products per lane on CPU and scaling in the GPU before SIMD reduction matched all 2,048 MLX attention outputs in layers 1 and 5 and all targeted cancellation controls. After restoring build headroom, implement only that order in private trace_attention. Replay all five layers from the projection of 536. Stop at the first difference. If all pass, verify the final state entering the 3.2.1 readout. Production and QC unchanged. Independent PCM parity remains 0 of 22 delivered pairs. Efficiency remains unverified. All 1,273 files verified across 13 studies."
     }
   ]
 }

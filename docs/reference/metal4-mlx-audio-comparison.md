@@ -1049,15 +1049,65 @@ These runs connect through identical saved buffers. This run ended at the
 projection. It supplied 536, did not generate the first-pass key/value
 cache and made no new sampling, audio or performance measurement.
 
-**Next step.** Hold the saved Talker state and primary 444 fixed.
-Compare Metal's first-pass keys and values for positions 0 and 1
-against the [saved MLX cache](#what-crossed-between-engines) in layer
-order. Stop at the first mismatch. The first pass projects two rows,
-so the single-row result here cannot establish that arithmetic.
+The [two-position replay](#metal-reproduces-the-first-pass-caches)
+below checks the cached history separately.
 
 Private study `r400-10-f0-metal536-dec23-01` retains the input bindings,
 four GPU results, checks and receipt. Verify `evidence.sha256` from the
 private QC root. The production engine and QC harness are unchanged.
+
+## Metal reproduces the first-pass caches
+
+**December 23 · All 20,480 key and value entries matched 3.2.1 bit
+for bit.** The private Metal replay at `5b8faf37` started with the
+saved Talker state and primary code 444 for frame 0 of the first French
+cross-language Clone. Metal looked up 444 in the model. Both input rows
+matched both tagged MLX runs. The GPU computed its own cache throughout.
+
+The two-row Q4 calculation differs from the single-row projection of
+536. For this shape the [tagged MLX implementation](https://github.com/ml-explore/mlx/blob/1f8e74e3f12f31365464a6867c6579f0e9b29d85/mlx/backend/metal/kernels/quantized.h#L985-L1080)
+shares dequantized weights between positions. The private shader used
+eight-value FP32 dot products, an eight-lane reduction and BF16 rounding
+before adding the learned input bias. It applied rotary positions 0 and
+1 and causal attention. Each of the first four layers passed its own
+result to the next. Position 0 attended only to its own values.
+
+| Predictor layer | Exact rotated keys | Exact values | Earlier Metal differences after BF16 rounding |
+| --- | ---: | ---: | ---: |
+| 1 | 2,048 | 2,048 | 2,129 |
+| 2 | 2,048 | 2,048 | 2,637 |
+| 3 | 2,048 | 2,048 | 2,946 |
+| 4 | 2,048 | 2,048 | 2,649 |
+| 5 | 2,048 | 2,048 | 2,466 |
+| Total | 10,240 | 10,240 | 12,827 |
+
+Each layer covers two positions, eight cache heads and 128 channels
+for each of K and V. The last column compares the [earlier rounded
+Metal cache](#what-crossed-between-engines) with MLX. Rounding itself
+changed 17,915 entries in that earlier cache. The 12,827 count measures
+how many still differed from MLX. Matching the intermediate arithmetic
+recovered this history. The replay changed several operations together,
+so the result does not isolate one responsible operation.
+
+An independent read of the saved buffers matched the cache supplied
+to the [five-layer replay](#five-layer-bf16-replay-in-metal) and
+survived an FP16 round trip exactly. This checks representability for
+these entries only. The private shader held BF16 results in float buffers.
+The run stopped at layer 5 keys and values, before the attention output
+and first residual selection. The earlier selection of 1398 still comes
+from a separate replay. Production, QC and the independent audio results
+are unchanged. No performance measurement ran.
+
+**Next step.** Complete layer 5 from the saved two-row state, check
+the first residual with the recorded draw, then carry the selected code
+and Metal-generated caches through pass 1. Check for 536 followed by
+1398 without supplying either code or an MLX cache. Stop at the first
+disagreement.
+
+Private study `r400-10-f0-prefix-dec23-01` retains `prefix.patch`,
+the build receipt, model bindings, 77 GPU buffers and per-position
+comparisons. Verify `evidence.sha256` from the private QC root and
+verify the mutable build products before reuse.
 
 ## Historical overview
 

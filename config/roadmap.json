@@ -46,7 +46,7 @@
         "R400-08",
         "R400-09"
       ],
-      "notes": "At 9a5d89e8 the private Metal replay read code 536 from the model. All 2,048 embedding values and all 1,024 values at each of the Q4 product, learned bias and rounded sum matched the three 3.2.1 controls. The result matched the input of the five-layer replay that selected 1398 with the recorded draw. Next hold the Talker state and primary 444 fixed and check first-pass keys and values for positions 0 and 1 against the saved MLX cache in layer order. Stop at the first difference. The two-row first pass remains unverified. Production and QC unchanged. Independent PCM parity remains 0 of 22 delivered pairs. Efficiency remains unverified. All 1,406 files verified across 16 studies."
+      "notes": "At 5b8faf37 the private two-row Metal replay started from the saved Talker state and primary 444 for frame 0 of the first French cross-language Clone. All 10,240 rotated keys and 10,240 values across five layers matched MLX 3.2.1 exactly, including after an FP16 round trip. Earlier Metal differed on 12,827 entries after BF16 rounding. Next finish layer 5, select the first residual and pass that code and the generated cache into pass 1 using the recorded draws. Check for 536 then 1398 without injecting either code or a reference cache. Stop at the first disagreement. Production and QC unchanged. Independent PCM parity remains 0 of 22 delivered pairs. Efficiency remains unverified. All 1,502 files verified across 17 studies."
     }
   ]
 }

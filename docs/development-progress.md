@@ -23,17 +23,18 @@ and energy advantages, especially on iPhone. The reference includes readings
 where 3.2.1 makes mistakes. A different reading with the same transcript still
 falls short of exact reproduction.
 
-**December 23 · [Residual 5 first differs in layer 1 attention](reference/metal4-mlx-audio-comparison.md#residual-5-first-differs-in-layer-1-attention).**
-At `53ed75fe` the tagged predictor reproduced all five saved MLX score
-rows on the first French cross-language Clone, frame 0. On pass 4 the
-embedding and projection of 1105, 51,200 preceding cache entries and
-layer 1 inputs through rotary position 5 matched exactly. Attention
-element 2,005 differed by one BF16 step. Residual 5 remains unsampled.
+**December 23 · [One attention value explains the residual 5 score differences](reference/metal4-mlx-audio-comparison.md#one-attention-value-explains-the-residual-5-score-differences).**
+At `a074a465` the control reproduced all 100 saved Metal outputs for
+predictor pass 4 of the first French cross-language Clone, frame 0.
+Replacing only layer 1 attention element 2,005 with MLX's value removed
+all 1,349 score differences. All 86 downstream buffers matched MLX.
+Residual 5 remains unsampled. See `r400-10-f0-r5-swap-dec23-01`.
 
-Next, reproduce the saved Metal score row in `r400-10-f0-frame-dec23-01`.
-Then substitute only that attention element from `r400-10-f0-r5-dec23-02`
-and check whether all 1,349 score differences disappear. Leave the
-sampler off. Keep production and QC unchanged.
+Next, isolate the rounding difference with the six saved positions
+for query head 15, key/value head 7 and channel 85. Compare attention
+weights and the weighted sum, then verify any candidate calculation
+against the 2,048 raw scores without substitution. Leave the sampler
+off. Keep production and QC unchanged.
 
 The opt-in draw stream stays diagnostic. The bounded comparison at
 `6ecfcca2` matched none of 22 delivered pairs. Both engines refused the
@@ -43,7 +44,7 @@ the [independent comparison](reference/telemetry-and-benchmarking.md#compare-shi
 as the output check. Keep the same seeds and follow RF-57 before changing
 samples. No efficiency, quality or device conclusion follows from this run.
 
-**December 23 · Local recovery.** All 2,447 files verified across 22 parity
+**December 23 · Local recovery.** All 2,658 files verified across 23 parity
 studies, including the rejected first observer launch. Keep
 [both local archive sets](reference/privacy-storage.md#safe-cleanup-and-recovery).
 No extraction is needed. The two warm [replay builds](reference/development-workflow.md#private-replay-builds)

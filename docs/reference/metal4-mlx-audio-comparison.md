@@ -1243,10 +1243,8 @@ to match the earlier tagged captures. They did. The earlier pass 1
 layer controls and initial cache matched too. No new sampling, speech,
 QC or performance run took place. Production is unchanged.
 
-**Next step.** In a fixed replay, first reproduce the saved Metal row.
-Then change only attention element 2,005 to the tagged value and compare
-all 2,048 scores at the fifth head. A remaining difference would warrant
-checking the next differing operation. Keep the sampler off.
+The [single-value substitution](#one-attention-value-explains-the-residual-5-score-differences)
+below tests whether this element accounts for the score differences.
 
 Private study `r400-10-f0-r5-dec23-01` preserves the first launch,
 which rejected the diagnostic argument before inference. The CLI
@@ -1254,6 +1252,51 @@ target lacked the compile flag used by the core framework.
 `r400-10-f0-r5-dec23-02` uses the core framework's existing compile
 and runtime checks and retains `observe.patch`, the capture, comparison
 and build receipt. Verify both manifests from the private QC root.
+
+## One attention value explains the residual 5 score differences
+
+**December 23 · Changing only layer 1 attention element 2,005 eliminated
+all 1,349 raw score differences on this pass.** The other 699 scores
+were unchanged. All 2,048 then matched the tagged MLX row bit for bit.
+
+At `a074a465` both private Metal runs started with the saved embedding
+of 1105 and cache positions 0–4 for each layer. They recomputed the
+projection and attention at position 5 with the same weights, shader
+library and dispatch sequence. Both copied the fresh attention result
+into a separate buffer for the output projection. The control reproduced
+all 100 saved Metal outputs before the second run began.
+
+In the second run the only change to that copy was the zero-based index
+2,005, from −0.053955078125 to the tagged −0.0537109375. Both original
+attention buffers were identical. Metal computed every later result.
+All 86 downstream buffers matched MLX, including intermediate activations,
+updated caches and the final score row.
+
+| Boundary | Control differences from MLX | After substitution |
+| --- | ---: | ---: |
+| Layer 1 output projection | 130 / 1,024 | 0 |
+| Layer 1 final state | 716 / 1,024 | 0 |
+| Layer 2 final state | 894 / 1,024 | 0 |
+| Layer 3 final state | 928 / 1,024 | 0 |
+| Layer 4 final state | 935 / 1,024 | 0 |
+| Layer 5 final state | 951 / 1,024 | 0 |
+| Final normalization | 933 / 1,024 | 0 |
+| Residual 5 raw scores | 1,349 / 2,048 | 0 |
+
+**Scope.** This establishes sufficiency for frame 0 of the first French
+cross-language Clone with a fixed history. Both runs stopped before
+filtering or sampling. The choice, speech quality and performance remain
+unmeasured. Production and the QC harness are unchanged.
+
+**Next step.** Use the six saved positions for query head 15 and
+key/value head 7. Compare the attention weights and weighted sum for
+channel 85 to locate the first rounding difference. A candidate
+calculation must recover the reference value and score row without
+substitution. Keep the sampler off.
+
+Private study `r400-10-f0-r5-swap-dec23-01` retains both runs, the
+forwarded buffers, model bindings, dispatch records and verification.
+Verify `evidence.sha256` from the private QC root.
 
 ## Historical overview
 

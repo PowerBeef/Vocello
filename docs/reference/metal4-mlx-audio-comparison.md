@@ -1544,16 +1544,76 @@ change remains unknown.
 
 **Evidence and limits.** A separate readback verified 1,404 dispatches,
 130 cache extensions and 13 embedding handoffs. The tagged intermediate
-observations end at pass 11. Exact scores at pass 12 do not establish
-identical caches. Compare pass 12's new cache entries and pass 13's
-inputs and layers before attributing the score split to a specific
-operation. This single frame cannot establish independent speech parity,
+observations available then ended at pass 11. The [next study](#residual-14-first-differs-in-key-rotation)
+checked the caches directly. This single frame cannot establish independent speech parity,
 waveform quality or performance. Production and QC are unchanged.
 
 Private study `r400-10-f0-combined-dec24-01` records a variable reuse
 error in the tensor layout check before any GPU work. The corrected
 `r400-10-f0-combined-dec24-02` holds the connected run, verification
 and summary. Verify each `evidence.sha256` from the private QC root.
+
+## Residual 14 first differs in key rotation
+
+**December 24 · All 10,240 new pass 12 cache values matched.** At
+`496193c5` the first observed difference on pass 13 was one rotated key
+in predictor layer 4. Changing which product rounds first reproduces
+the difference. Its effect on the 877 raw score differences remains open.
+
+### Cache and input checks
+
+We extended the private 3.2.1 MLX observer by two passes on the same
+French cross-language Clone frame. The 28,672 raw scores matched three
+retained MLX captures. All 1,103 shared observations, including the
+pass 0–11 tensors, matched the previous observer. We reused the saved
+Metal run and made no sampling calls.
+
+Pass 12 consumed 783. Each of the five layers preserved its 13 previous
+positions and appended one rotated key and one value of 1,024 elements
+each. The full 14-position caches matched bit for bit. All 99 checks
+on this pass agreed, including the output scores for residual 13.
+
+Pass 13 consumed 1529 from embedding table 12. The lookup, Q4 product,
+bias and projected input agreed. So did all observed boundaries through
+layer 3. In layer 4 the projections, normalized queries and keys, and
+rotated queries agreed. Only index 595 of the 1,024 rotated key values
+differed. Both engines copied their result unchanged into position 14.
+
+### Why the rotated key differs
+
+At zero-based key head 4, pair 19, the normalized inputs at indices
+531 and 595 were `x = 1.0703125` and `y = −1.109375`. The second output
+is `x × sin + y × cos`. A fused multiply-add (FMA) rounds after adding
+the other product. That other product has already rounded to FP32.
+
+| Calculation for index 595 | FP32 | BF16 |
+| --- | ---: | ---: |
+| Private Metal reconstruction, `fma(x, sin, round32(y × cos))` | −0.8339843153953552 | −0.83203125 |
+| MLX reconstruction, `fma(y, cos, round32(x × sin))` | −0.833984375 | −0.8359375 |
+
+The MLX result lies exactly halfway between the BF16 values. Rounding
+to nearest even chooses −0.8359375. The other result is one FP32 step
+closer to zero. The same sine and cosine suffice to explain the split.
+
+**Independent checks.** We ran only the rotation on the common key
+through the retained private Metal and MLX BF16 kernels. Each reproduced
+its own 1,024 values. The MLX FP32 kernel supplied a wider control and,
+on unit inputs, the coefficients. With those coefficients, fusing the
+cosine product in both halves reproduced all 1,024 MLX FP32 values.
+Fusing the first product in both halves missed 113. The private kernel
+also matched a separate cancellation control. Across all 12,288 saved
+query and key values up to this point in pass 13, each reconstruction
+matched its respective BF16 outputs. The orders differed only at this
+one key. This establishes equivalent arithmetic on these inputs. The
+exact compiled instruction sequence remains unverified.
+
+Private study `r400-10-f0-r14-dec24-01` holds the observer, capture,
+rotation controls and verification. Verify `evidence.sha256` from the
+private QC root. The next controlled experiment can change only the
+second rotary output's FMA order in the private replay and compare all
+2,048 residual 14 scores before sampling. We have yet to test whether
+this restores those scores or affects any selected code. No production
+or QC change, audio generation or performance measurement was made.
 
 ## Historical overview
 

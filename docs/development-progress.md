@@ -32,11 +32,18 @@ It selected 783 then 1529 at residuals 12 and 13. At residual 14, 877
 scores differed, including 11 of the 50 retained by MLX. The replay
 stopped before draw 14. Residual 15 did not run.
 
-Next on Mac, compare the tagged MLX cache entries created at predictor
-pass 12 with the saved Metal entries. Then check pass 13 from the
-embedding of 1529 through the first differing operation. The last
-tagged intermediate capture ends at pass 11. Keep the sampler, production
-and QC unchanged.
+**December 24 · [Residual 14 first differs in key rotation](reference/metal4-mlx-audio-comparison.md#residual-14-first-differs-in-key-rotation).**
+At `496193c5` all 10,240 new pass 12 key and value entries matched.
+Starting from 1529, pass 13 first differed at layer 4, rotated key
+index 595. Fusing the cosine product in the second rotary output
+reproduced the MLX FP32 result exactly at a BF16 rounding midpoint.
+The private Metal order landed one FP32 step closer to zero.
+
+Next on Mac, change only that multiply-add order in the private Metal
+rotation. Replay pass 13 from the verified 14-position caches and code
+1529. Check the earlier matching vectors, the layer 4 key and all 2,048
+raw scores before sampling. Whether this explains the 877 differences
+remains open. Keep the sampler, production and QC unchanged.
 
 The opt-in draw stream stays diagnostic. The bounded comparison at
 `6ecfcca2` matched none of 22 delivered pairs. Both engines refused the
@@ -46,14 +53,14 @@ the [independent comparison](reference/telemetry-and-benchmarking.md#compare-shi
 as the output check. Keep the same seeds and follow RF-57 before changing
 samples. No efficiency, quality or device conclusion follows from this run.
 
-**December 24 · Local recovery.** All 5,837 files verified across 30 parity
+**December 24 · Local recovery.** All 5,870 files verified across 31 parity
 studies, including the failed launches. Resume from
-`r400-10-f0-combined-dec24-02`. Keep
+`r400-10-f0-r14-dec24-01` and the Metal run `r400-10-f0-combined-dec24-02`. Keep
 [both local archive sets](reference/privacy-storage.md#safe-cleanup-and-recovery).
 No extraction is needed. The two warm [replay builds](reference/development-workflow.md#private-replay-builds)
-used 2.44 GiB of the 5 GiB cache budget. Verify product hashes before
+used 2.46 GiB of the 5 GiB cache budget. Verify product hashes before
 reuse. The latest patches are `r400-10-f0-r12-exp-dec24-01/exp.patch`
-and `r400-10-f0-r12-dec24-01/observe.patch`.
+and `r400-10-f0-r14-dec24-01/observe.patch`.
 The tagged package seed is
 `build/private/qc/r400-10-f0-layers-dec23-01/mlx`. The local reserve is now
 20 GiB. Check `scripts/dev.sh storage` and the replay plan before each

@@ -46,7 +46,7 @@
         "R400-08",
         "R400-09"
       ],
-      "notes": "At 0dea26f0 the private Metal predictor selected 536 then 1398 in one replay from the saved Talker state, primary 444 and two recorded draws for frame 0 of the first French cross-language Clone. The GPU consumed its own cache and first selected embedding. All 20,480 cache entries and 4,096 raw decision scores matched MLX 3.2.1. A cutoff tie gave Metal one extra candidate on the first draw without changing the choice. Next carry Metal's embeddings and growing cache through residuals 3–15 of the same frame with the retained MLX keys. Stop at the first raw score or code difference or after residual 15. Production and QC unchanged. Independent PCM parity remains 0 of 22 delivered pairs. Efficiency remains unverified. Verified 1,889 files across 19 studies including the interrupted attempt."
+      "notes": "At b50e37e2 the private Metal predictor matched all 8,192 raw scores and selected 536, 1398, 1974 and 1105 in frame 0 of the first French cross-language Clone with the saved Talker state, primary 444 and MLX draw keys. Metal used its own embeddings and growing cache. At residual 5, 1,349 of 2,048 scores differed. Stopped before sampling. Residuals 6–15 did not run in Metal. Next compare pass 4 inputs against MLX including the embedding and projection of 1105 and cache positions 0–4 per layer. If equal, trace the layers, normalization and fifth output head until the first differing operation. Production and QC unchanged. Independent PCM parity remains 0 of 22 delivered pairs. Efficiency remains unverified. Verified 2,414 files across 20 studies."
     }
   ]
 }

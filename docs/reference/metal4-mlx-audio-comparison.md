@@ -1150,13 +1150,56 @@ and sampler ran. The private studies `r400-10-f0-linked-dec23-01` and
 from the private QC root. The second study reuses the verified shader
 library from `r400-10-f0-prefix-dec23-01`.
 
-**Scope and next step.** This proves two connected decisions on a fixed
+**Scope.** This proves two connected decisions on a fixed
 input. Production still uses its own arithmetic and default draws. No
-independent speech, audio QC or performance measurement ran. Continue
-the same frame through residuals 3–15 with the retained MLX keys. Use
-Metal's own embeddings and growing cache. Stop at the first raw score
-or code disagreement, or after the last residual. Keep the QC harness
-unchanged.
+independent speech, audio QC or performance measurement ran. The
+[longer replay](#first-raw-score-difference-at-residual-5) below continues
+the same frame.
+
+## First raw score difference at residual 5
+
+**December 23 · The private Metal predictor matched all 8,192 raw
+scores and all four choices through residual 4.** The comparison stopped
+before sampling residual 5. At `b50e37e2` we held the first French
+cross-language Clone's frame 0 Talker state and primary code 444 fixed.
+Metal computed the remaining inputs. We reconstructed the Float32 draws
+from the tagged MLX keys and verified them against the recorded filtered
+rows. The GPU consumed only four draws.
+
+| Residual | Predictor pass | Cache positions used | Exact raw scores | Metal choice |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 0 | 0–1 | 2,048 / 2,048 | 536 |
+| 2 | 1 | 0–2 | 2,048 / 2,048 | 1398 |
+| 3 | 2 | 0–3 | 2,048 / 2,048 | 1974 |
+| 4 | 3 | 0–4 | 2,048 / 2,048 | 1105 |
+| 5 | 4 | 0–5 | 699 / 2,048 | Stopped before sampling |
+
+At residual 5, 1,349 raw scores differed. The maximum absolute
+difference was 0.25 and the root mean square difference was 0.07436.
+The fifth filter and draw occur downstream of this difference. We
+cannot conclude that a different code would have been selected or
+that speech would have changed. Residuals 6–15 did not run in Metal.
+
+The private shader extended rotary positions and attention to the
+growing cache. All 183 saved GPU outputs from the earlier two passes
+repeated exactly. An independent check of 495 dispatch records and
+their saved outputs verified the four selected embedding handoffs,
+all 40 key and value appends across five layers and the stop before
+the fifth sampler. These checks establish continuity within Metal.
+Matching earlier score rows leaves open the possibility that an
+earlier internal state already differed from MLX.
+
+**Next step.** Compare the tagged and saved Metal inputs to pass 4,
+starting with the embedding and projection of 1105 and the five prior
+cache positions per layer. If those agree, compare the layer outputs,
+final normalization and fifth head in order. Stop at the first differing
+operation. Keep residual 5 unsampled during isolation.
+
+Private study `r400-10-f0-frame-dec23-01` retains `frame.patch`, the
+build receipt, GPU buffers, dispatch records, verification and summary.
+Verify `evidence.sha256` from the private QC root and check the mutable
+build products before reuse. Production and the QC harness are unchanged.
+No speech or performance measurement ran.
 
 ## Historical overview
 

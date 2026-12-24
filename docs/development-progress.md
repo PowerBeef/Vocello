@@ -23,22 +23,23 @@ and energy advantages, especially on iPhone. The reference includes readings
 where 3.2.1 makes mistakes. A different reading with the same transcript still
 falls short of exact reproduction.
 
-**December 24 · [First difference in the 55 text rows](reference/metal4-mlx-audio-comparison.md#first-difference-in-the-55-text-rows).**
-At `9cc4e5ec` the private Metal Q8 lookup matched all 112,640 MLX
-values across 38 reference and 17 target rows for the first French
-cross-language Clone. The FC2 comparison stopped at reference row 0,
-channel 0 before codec padding. Metal's FP32 value matched MLX when
-rounded to BF16. The other projected values remain unchecked.
+**December 24 · Private Metal replay checkpoint through `8c390c08`.**
+The first French cross-language Clone on frame 0 is the control.
+The following results come from separate replays. The shipping engine
+and QC harness are unchanged.
 
-Next on Mac, use the saved projections to find the first discrepancy
-that survives BF16 rounding. No new build or generation is needed.
-Metal uses separate tiled projections. MLX combines the rows.
-The [six short rows](reference/metal4-mlx-audio-comparison.md#second-q4-text-projection)
-used a different kernel. Keep the 39 differing Clone reference
-codes separate. The final Talker state remains unmatched.
-Keep the [connected predictor replay](reference/metal4-mlx-audio-comparison.md#one-complete-predictor-frame-matches-mlx)
-as the control. It matched all 30,720 scores and 15 choices given
-the saved MLX state, primary 444 and recorded draws.
+| Calculation | Verified against MLX 3.2.1 |
+| --- | --- |
+| [Connected predictor](reference/metal4-mlx-audio-comparison.md#one-complete-predictor-frame-matches-mlx) | 30,720 scores and 15 choices matched using the saved MLX Talker state, primary 444 and recorded draws. |
+| [Role and special tokens](reference/metal4-mlx-audio-comparison.md#second-q4-text-projection) | All 12,288 final projection values matched from saved Metal SiLU activations. |
+| [Reference and target text](reference/metal4-mlx-audio-comparison.md#first-difference-in-the-55-text-rows) | All 112,640 Q8 lookup values matched across 38 reference and 17 target rows. The first projected value differed in FP32 and matched after BF16 rounding. |
+
+**Next on Mac.** Compare the saved FC2 projections before codec padding,
+rounding Metal to BF16. Start at reference row 0, channel 0 as a control,
+then stop at the first difference that survives rounding. The remaining
+112,639 values have yet to be compared. No build or generation is needed.
+Metal projects the two groups separately. MLX combines them. Keep the 39
+differing Clone reference codes separate. The full Talker state still differs.
 
 The opt-in draw stream stays diagnostic. The bounded comparison at
 `6ecfcca2` matched none of 22 delivered pairs. Both engines refused the
@@ -63,7 +64,7 @@ The tagged package seed is
 20 GiB. Check `scripts/dev.sh storage` and the replay plan before each
 build. Allow 23 GiB free with the current slot.
 
-**Push at `7a621f60`.** [CI required failed](https://github.com/PowerBeef/Vocello/actions/runs/51501919825)
+**Earlier CI run at `7a621f60`.** [CI required failed](https://github.com/PowerBeef/Vocello/actions/runs/51501919825)
 after ThreadSanitizer and the iOS compile each waited 15 minutes for a
 runner. Neither executed a step. Mac tests passed with 76 hardware skips
 covered by a verified 91-test local receipt. The local iOS compile passed.

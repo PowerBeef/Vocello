@@ -20,14 +20,14 @@
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
-    "@playwright/test": "1.64.1",
-    "@types/react": "~19.3.0",
+    "@playwright/test": "1.66.1",
+    "@types/react": "~19.3.4",
     "@types/react-dom": "~19.3.0",
-    "@vitejs/plugin-react": "^6.1.2",
-    "eslint": "10.16.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "eslint": "10.17.0",
     "eslint-plugin-react-hooks": "7.1.1",
-    "globals": "~17.13.0",
-    "typescript": "7.0.2",
-    "vite": "^8.3.7"
+    "globals": "~17.15.0",
+    "typescript": "7.1.2",
+    "vite": "^8.4.5"
   }
 }

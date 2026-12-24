@@ -23,21 +23,22 @@ and energy advantages, especially on iPhone. The reference includes readings
 where 3.2.1 makes mistakes. A different reading with the same transcript still
 falls short of exact reproduction.
 
-**December 24 · [Eleven linked choices matched](reference/metal4-mlx-audio-comparison.md#eleven-linked-choices-and-the-residual-12-stop).**
-At `7a621f60` the private Metal predictor started with the first French
-cross-language Clone's frame 0 Talker state and primary 444. With its own
-caches, the [corrected attention calculation](reference/metal4-mlx-audio-comparison.md#direct-metal-scores-for-residual-5)
-and recorded draws, it matched all 22,528 scores and 11 choices through
-residual 11. Residual 5 selected 474. Residual 12 had 43 differing scores,
-all below the cutoff. The 53 scores at or above it matched. The replay
-stopped before drawing residual 12.
+**December 24 · [Residual 12 selected 783 under both cutoff rules](reference/metal4-mlx-audio-comparison.md#residual-12-normalization-projection-and-cutoff-ties).**
+At `92216265` the final RMS normalization and Q4 head matched on
+identical inputs in both directions. One layer 5 SwiGLU product
+accounted for all 43 score differences. Using `fast::exp` for the gate
+matched all 168,960 observed products and directly reproduced all
+2,048 residual 12 scores from the saved Metal inputs. The separate
+GPU sampler checks selected 783 on both rows with 50 or 53 candidates.
+The [linked run](reference/metal4-mlx-audio-comparison.md#eleven-linked-choices-and-the-residual-12-stop)
+still ends after 11 choices.
 
-Next, reuse the Metal buffers in `r400-10-f0-linked-dec24-01`. Compare
-tagged MLX passes 5–11 against them, first verifying the observer's raw
-scores against the original trace. Start with the pass 11 final norm and
-output projection of the state following code 1603. Trace any input
-difference back through the layers and cache. The small residual 4
-SwiGLU difference rounded away. Keep the sampler and production unchanged.
+Next, link the same first French cross-language Clone frame from its
+Talker state and primary 444. Combine the standalone fast reciprocal
+attention and fast exponential SwiGLU in Metal. Use its own growing
+caches and the recorded draws. Compare all scores before each draw,
+require 783 at residual 12 and continue through 15 only while every
+score and choice matches. Keep the sampler and production unchanged.
 
 The opt-in draw stream stays diagnostic. The bounded comparison at
 `6ecfcca2` matched none of 22 delivered pairs. Both engines refused the
@@ -47,13 +48,13 @@ the [independent comparison](reference/telemetry-and-benchmarking.md#compare-shi
 as the output check. Keep the same seeds and follow RF-57 before changing
 samples. No efficiency, quality or device conclusion follows from this run.
 
-**December 24 · Local recovery.** All 4,184 files verified across 26 parity
+**December 24 · Local recovery.** All 4,380 files verified across 28 parity
 studies, including the rejected first observer launch. Keep
 [both local archive sets](reference/privacy-storage.md#safe-cleanup-and-recovery).
 No extraction is needed. The two warm [replay builds](reference/development-workflow.md#private-replay-builds)
-used 2.42 GiB of the 5 GiB cache budget. Verify product hashes before
-reuse. The latest patches are `r400-10-f0-r5-direct-dec23-01/direct.patch`
-and `r400-10-f0-r5-dec23-02/observe.patch`.
+used 2.44 GiB of the 5 GiB cache budget. Verify product hashes before
+reuse. The latest patches are `r400-10-f0-r12-exp-dec24-01/exp.patch`
+and `r400-10-f0-r12-dec24-01/observe.patch`.
 The tagged package seed is
 `build/private/qc/r400-10-f0-layers-dec23-01/mlx`. The local reserve is now
 20 GiB. Check `scripts/dev.sh storage` and the replay plan before each

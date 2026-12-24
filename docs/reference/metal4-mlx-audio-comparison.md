@@ -1411,6 +1411,94 @@ outputs, failed internal comparison, verification and summary. Check
 code, sampling policy or QC checks changed. This replay cannot establish
 independent speech parity or performance.
 
+## Residual 12 normalization, projection and cutoff ties
+
+**December 24 · Both cutoff rules selected 783.** With identical inputs,
+Metal and tagged 3.2.1 MLX matched bit for bit on final RMS normalization
+and the Q4 output projection. One earlier layer 5 feed-forward value
+accounted for all 43 score differences. A private Metal calculation
+recovered all 2,048 scores without substitution.
+
+### Where the 43 differences came from
+
+At `92216265` we kept the same frame 0 Talker state, primary 444 and
+eleven choices ending in 1603. We extended the private tagged MLX
+observer through predictor pass 11. Its 24,576 raw scores matched all
+three retained captures. Its earlier shared tensors matched the previous
+observer. Separate MLX calls to the final norm and output head reproduced
+the compiled results before we exchanged inputs.
+
+On **both** engines we applied RMS normalization to each engine's final
+state, then separately applied head 11 to each normalized vector. For
+each input the engines agreed on all 1,024 normalization values and
+2,048 scores. The comparison below follows the engines' own inputs.
+
+| Residual 12 boundary | Different values |
+| --- | ---: |
+| Input embedding, projection, caches and layers 1–4 | 0 |
+| Layer 5 through the gate and up projections | 0 |
+| SwiGLU product | 1 / 3,072 |
+| Down projection | 27 / 1,024 |
+| After residual addition | 14 / 1,024 |
+| Final RMS normalization | 14 / 1,024 |
+| Output scores | 43 / 2,048 |
+
+Changing only SwiGLU element 1,401 (zero-based) from 0.09375 to the
+tagged 0.0947265625 eliminated every subsequent difference. The control
+reproduced the original Metal results. The same gate value also appeared
+at residual 4, layer 2, element 529. There the residual addition absorbed
+the difference before it could reach the output.
+
+### What the cutoff changed
+
+We checked the GPU sampler against the saved residual 11 choice and
+embedding. Then we used the recorded residual 12 draw of 0.523920536
+with the same Metal sampler and temperature in four separate calls.
+For the 50-candidate control we lowered only the three ties excluded
+by the recorded MLX mask to the highest score below the cutoff. This
+kept the original scores of all 50 retained candidates. The inclusive
+calls used the untouched rows. The intervals below are CPU estimates.
+The code selections and corresponding embeddings came from the GPU.
+
+| Candidate set | Metal row | Tagged MLX row | Estimated interval for 783 |
+| --- | ---: | ---: | ---: |
+| All 53 at or above the cutoff | 783 | 783 | 0.470772–0.545833 |
+| Recorded MLX 50 | 783 | 783 | 0.472422–0.547746 |
+
+The three extra ties carried about 0.35% of the inclusive probability
+mass. The recorded MLX choice was also 783. The distribution changed,
+so the result cannot establish equivalence for other draws. The tie
+test was separate from the linked run, which still ends before draw 12.
+
+### Direct Metal reproduction
+
+At both differing coordinates the gate was −6.84375. The mathematical
+exponential of its magnitude is about 938.000047832. The BF16 midpoint
+between 936 and 940 is 938. Only the exponential inside the private
+SwiGLU calculation changed.
+
+| Metal calculation | FP32 exponential | BF16 | Residual 12 product |
+| --- | ---: | ---: | ---: |
+| Precise exponential | 938.0000610352 | 940 | 0.09375 |
+| `fast::exp` | 937.9996948242 | 936 | 0.0947265625 |
+
+The precise exponential was closer to the mathematical value. The fast
+exponential reproduced MLX's products for all 168,960 elements in the
+55 saved single-query gate and up pairs across passes 1–11. The original
+calculation missed two. We passed the computed layer 5 product directly
+through the Metal down projection, residual addition, normalization and
+output head. Every result matched MLX. The final row was identical to
+the tagged input used for the cutoff comparison. This establishes an
+equivalent calculation on the observed inputs. MLX's exact compiled
+instruction sequence remains unknown.
+
+Private study `r400-10-f0-r12-dec24-01` holds the tagged observer,
+cross-checks and cutoff controls. Study `r400-10-f0-r12-exp-dec24-01`
+holds the direct Metal calculation, controls and dispatch verification.
+Verify both manifests from the private QC root. No production code,
+QC checks or sampler policies changed. Residuals 13–15, independent
+speech and performance remain untested by these studies.
+
 ## Historical overview
 
 The maintainer retired the R400-09 recovery plan on December 22.

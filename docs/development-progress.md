@@ -23,18 +23,17 @@ and energy advantages, especially on iPhone. The reference includes readings
 where 3.2.1 makes mistakes. A different reading with the same transcript still
 falls short of exact reproduction.
 
-**December 23 · [The first raw score difference appeared at residual 5](reference/metal4-mlx-audio-comparison.md#first-raw-score-difference-at-residual-5).**
-At `b50e37e2` the private Metal predictor matched all 8,192 scores
-and selected 536, 1398, 1974 and 1105 on the first French cross-language
-Clone, frame 0. The Talker state, primary 444 and draw keys came from
-the tagged MLX trace. Metal used its own embeddings and cache. At
-residual 5, 1,349 of 2,048 scores differed. The run stopped before
-sampling that row. Metal did not run residuals 6–15.
+**December 23 · [Residual 5 first differs in layer 1 attention](reference/metal4-mlx-audio-comparison.md#residual-5-first-differs-in-layer-1-attention).**
+At `53ed75fe` the tagged predictor reproduced all five saved MLX score
+rows on the first French cross-language Clone, frame 0. On pass 4 the
+embedding and projection of 1105, 51,200 preceding cache entries and
+layer 1 inputs through rotary position 5 matched exactly. Attention
+element 2,005 differed by one BF16 step. Residual 5 remains unsampled.
 
-Next, use `r400-10-f0-frame-dec23-01` to isolate the difference at
-predictor pass 4. Compare the embedding and projection of 1105 and
-cache positions 0–4 with MLX before tracing the layers and output head.
-Stop at the first differing operation. Keep production and QC unchanged.
+Next, reproduce the saved Metal score row in `r400-10-f0-frame-dec23-01`.
+Then substitute only that attention element from `r400-10-f0-r5-dec23-02`
+and check whether all 1,349 score differences disappear. Leave the
+sampler off. Keep production and QC unchanged.
 
 The opt-in draw stream stays diagnostic. The bounded comparison at
 `6ecfcca2` matched none of 22 delivered pairs. Both engines refused the
@@ -44,12 +43,13 @@ the [independent comparison](reference/telemetry-and-benchmarking.md#compare-shi
 as the output check. Keep the same seeds and follow RF-57 before changing
 samples. No efficiency, quality or device conclusion follows from this run.
 
-**December 23 · Local recovery.** All 2,414 files verified across 20 parity
-studies, including the interrupted first attempt. Keep
+**December 23 · Local recovery.** All 2,447 files verified across 22 parity
+studies, including the rejected first observer launch. Keep
 [both local archive sets](reference/privacy-storage.md#safe-cleanup-and-recovery).
-No extraction is needed. The warm Metal [replay build](reference/development-workflow.md#private-replay-builds)
-used 0.86 GiB of the 5 GiB cache budget. Verify its product hashes before
-reuse. The latest patch is `r400-10-f0-frame-dec23-01/frame.patch`.
+No extraction is needed. The two warm [replay builds](reference/development-workflow.md#private-replay-builds)
+used 2.47 GiB of the 5 GiB cache budget. Verify product hashes before
+reuse. The latest patches are `r400-10-f0-frame-dec23-01/frame.patch`
+and `r400-10-f0-r5-dec23-02/observe.patch`.
 The tagged package seed is
 `build/private/qc/r400-10-f0-layers-dec23-01/mlx`. The local reserve is now
 20 GiB. Check `scripts/dev.sh storage` and the replay plan before each

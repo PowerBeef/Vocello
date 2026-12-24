@@ -1189,17 +1189,71 @@ the fifth sampler. These checks establish continuity within Metal.
 Matching earlier score rows leaves open the possibility that an
 earlier internal state already differed from MLX.
 
-**Next step.** Compare the tagged and saved Metal inputs to pass 4,
-starting with the embedding and projection of 1105 and the five prior
-cache positions per layer. If those agree, compare the layer outputs,
-final normalization and fifth head in order. Stop at the first differing
-operation. Keep residual 5 unsampled during isolation.
+The [pass 4 comparison](#residual-5-first-differs-in-layer-1-attention)
+below checks the inputs, cache and first layer.
 
 Private study `r400-10-f0-frame-dec23-01` retains `frame.patch`, the
 build receipt, GPU buffers, dispatch records, verification and summary.
 Verify `evidence.sha256` from the private QC root and check the mutable
 build products before reuse. Production and the QC harness are unchanged.
 No speech or performance measurement ran.
+
+## Residual 5 first differs in layer 1 attention
+
+**December 23 · One of 2,048 values differed after attention, before
+the output projection.** We compared the saved Metal replay above
+with the compiled per-pass predictor from `v3.2.1`. Both used the
+same frame 0 Talker state and codes through 1105. The first differing
+operation observed on pass 4 was the weighted attention output at
+position 5. We stopped there.
+
+| Boundary checked in order | Bitwise matches |
+| --- | ---: |
+| Embedding of 1105 | 2,048 / 2,048 |
+| Q4 product, learned bias and rounded projection | 3,072 / 3,072 |
+| Prior keys and values, positions 0–4 in all five layers | 51,200 / 51,200 |
+| Layer 1 input norm, Q/K/V projections, Q/K norms and rotary outputs | 11,264 / 11,264 |
+| Layer 1 attention output | 2,047 / 2,048 |
+
+The six keys and values used by this layer also matched in their final
+cache layout. The differing element was index 2,005 in the flattened
+output, query head 15, key/value head 7, channel 85 (all zero-based).
+
+| Value at that element | Result |
+| --- | ---: |
+| Tagged MLX | −0.0537109375 |
+| Midpoint between adjacent BF16 values | −0.0538330078125 |
+| Private Metal | −0.053955078125 |
+| Independent high-precision calculation with the Float32 attention scale | −0.0538330428687802 |
+
+The independent calculation used the same six rotated keys, rotated
+query and value channel, with 60-digit decimal arithmetic for the dot
+products, softmax and weighted sum. It landed about `3.51e-8` on the
+Metal side of the midpoint. Using the mathematical scale instead of the
+Float32 scale also rounded to Metal's value. Matching MLX requires
+reproducing its intermediate rounding. The observation does not tell us
+which internal operation crossed the boundary or whether this single
+element accounts for the 1,349 differing scores.
+
+**Reference checks.** At `53ed75fe` we built a private observer against
+the 3.2.1 tag and pinned packages. Its MLX shader library matched the
+retained library by SHA-256. Exposing intermediate tensors can affect
+graph fusion, so we required all 10,240 raw scores for residuals 1–5
+to match the earlier tagged captures. They did. The earlier pass 1
+layer controls and initial cache matched too. No new sampling, speech,
+QC or performance run took place. Production is unchanged.
+
+**Next step.** In a fixed replay, first reproduce the saved Metal row.
+Then change only attention element 2,005 to the tagged value and compare
+all 2,048 scores at the fifth head. A remaining difference would warrant
+checking the next differing operation. Keep the sampler off.
+
+Private study `r400-10-f0-r5-dec23-01` preserves the first launch,
+which rejected the diagnostic argument before inference. The CLI
+target lacked the compile flag used by the core framework.
+`r400-10-f0-r5-dec23-02` uses the core framework's existing compile
+and runtime checks and retains `observe.patch`, the capture, comparison
+and build receipt. Verify both manifests from the private QC root.
 
 ## Historical overview
 

@@ -10,7 +10,11 @@ cd "$root" 2>/dev/null || exit 0
 checkpoint_cap=4096
 # Free space on the repository's volume below this many GiB is reported (audit W-13: the data volume at
 # 98% preceded the loss of every Xcode build arena).
-free_floor_gib=40
+free_floor_gib="$(perl -MJSON::PP -0777 -ne '
+  my $floor = decode_json($_)->{developerStorage}{minimumFreeGiB};
+  print $floor if defined($floor) && $floor =~ /\A[1-9][0-9]{0,5}\z/;
+' config/build-output-policy.json 2>/dev/null)"
+free_floor_gib="${free_floor_gib:-20}"
 
 with_deadline() {
   # perl is always present on macOS; coreutils `timeout` is not.

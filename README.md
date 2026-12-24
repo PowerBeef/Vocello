@@ -162,7 +162,7 @@ One engine serves all three hosts. The talker turns your script into codec frame
 ### Build from source
 
 You need full Xcode on an Apple Silicon Mac with macOS 26 or newer. Follow [New Mac setup](docs/reference/development-workflow.md#new-mac-setup) for the pinned tools.
-Allow at least 42 GiB free for a local build. Use `scripts/dev.sh storage` to inspect [disk usage and safe cleanup options](docs/reference/privacy-storage.md#safe-cleanup-and-recovery).
+Allow at least 22 GiB free for a local build. Use `scripts/dev.sh storage` to inspect [disk usage and safe cleanup options](docs/reference/privacy-storage.md#safe-cleanup-and-recovery).
 
 ```sh
 git clone https://github.com/PowerBeef/Vocello.git

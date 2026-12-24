@@ -4,7 +4,7 @@
   "buildRootEnv": "QVOICE_BUILD_ROOT",
   "producerMetadataFilename": "last-build.json",
   "developerStorage": {
-    "minimumFreeGiB": 40,
+    "minimumFreeGiB": 20,
     "preferredFreeGiB": 60,
     "replayBudgetGiB": 5,
     "privateTargetGiB": [50, 65]

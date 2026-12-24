@@ -292,7 +292,7 @@ Lane notes:
   (`docs/reference/tooling-and-evidence.md`).
 - **Privacy:** no PII, private paths, prompts, transcripts, credentials or raw diagnostics in Git;
   failure summaries go through `DiagnosticPrivacy`. Raw failures stay untracked.
-- **Storage.** `config/build-output-policy.json` reserves 40 GiB locally, prefers 60.
+- **Storage.** `config/build-output-policy.json` reserves 20 GiB locally, prefers 60.
   Plan private builds with `scripts/dev.sh replay-build metal --study example-01 --plan`.
   [Reuse Metal and MLX slots](docs/reference/development-workflow.md#private-replay-builds) within
   5 GiB combined. Keep evidence outside caches. Never copy a build tree per study.

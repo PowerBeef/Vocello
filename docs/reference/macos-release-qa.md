@@ -124,7 +124,7 @@ release-readiness and artifact checks.
    in `(<release Team ID>)` is refused before any work starts. Ad-hoc mode leaves the CLI
    installer package unsigned.
    The release runner checks free space before readiness work and again before its
-   isolated build. It requires 44 GiB locally and 20 GiB on GitHub-hosted runners.
+   isolated build. It requires 24 GiB locally and 20 GiB on GitHub-hosted runners.
    On a shortfall inspect `scripts/dev.sh storage` and follow
    [safe cleanup and recovery](privacy-storage.md#safe-cleanup-and-recovery).
    Preserve `build/dist/`, the development caches and all recorded release evidence.

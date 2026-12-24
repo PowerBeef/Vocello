@@ -1988,6 +1988,7 @@ class SessionStartTests(unittest.TestCase):
             root = Path(temp)
             (root / "config").mkdir()
             (root / "config/build-output-policy.json").write_text(json.dumps({
+                "developerStorage": {"minimumFreeGiB": 27},
                 "entries": [{"path": "build/not-a-link"}],
                 "publicLinks": [{"path": "build/fixture-cli", "targetSuffix": "x"},
                                 {"path": "build/Fixture.app", "alternateTargetEntries": ["y"]}],
@@ -2001,7 +2002,7 @@ class SessionStartTests(unittest.TestCase):
             health = [line for line in output.splitlines() if line.startswith("cache health: ")]
             self.assertEqual(len(health), 1, output)
             self.assertIn("WARN build/fixture-cli dangles", health[0])
-            self.assertIn("10 GiB free on the repository volume, below the 40 GiB floor", health[0])
+            self.assertIn("10 GiB free on the repository volume, below the 27 GiB floor", health[0])
             self.assertNotIn("Fixture.app", health[0])
             self.assertNotIn("never-read", health[0])
             (root / "build/fixture-cli").unlink()

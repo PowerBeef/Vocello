@@ -53,7 +53,7 @@ docs-only changes) count as passing, and a red push is fixed forward or reverted
 
 The Xcode project is generated from [`project.yml`](project.yml). Never edit `QwenVoice.xcodeproj/project.pbxproj` directly. Native output belongs under the paths declared by [`config/build-output-policy.json`](config/build-output-policy.json); do not add another DerivedData root or a `.build` directory inside vendored source.
 
-Local builds need 42 GiB free and most measured lanes need 44 GiB. Aim for 60 GiB.
+Local builds need 22 GiB free and most measured lanes need 24 GiB. Aim for 60 GiB.
 Follow [safe cleanup and recovery](docs/reference/privacy-storage.md#safe-cleanup-and-recovery)
 if space is tight. For private inference experiments, [reuse one build per engine](docs/reference/development-workflow.md#private-replay-builds)
 and keep study evidence outside those workspaces. A tagged MLX rebuild is for diagnosis.

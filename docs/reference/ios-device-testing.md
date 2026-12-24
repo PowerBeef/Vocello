@@ -1063,7 +1063,7 @@ check` or push CI. Its required steps are `project-inputs` (`check_project_input
 exact local binary, then one headless take through the diagnostics runner using contract variant
 `speed`; it needs the mode's shipped hybrid model installed on the phone) and `crash-delta` (`crashes`), followed by history publication of the
 generation take; every step lands in a required-step ledger with the verdict under
-`build/artifacts/ios/gates/<run>/`. Allow 44 GiB of host free space including the local reserve.
+`build/artifacts/ios/gates/<run>/`. Allow 24 GiB of host free space including the local reserve.
 The gate requires a quiet host (`require_quiet_host ios-gate`) and follows the checkpoint policy above.
 
 `bench`, `lang-bench`, `speech-assets`, `profile`, `memory`, and the deliberate crash diagnostic launch
@@ -1377,7 +1377,7 @@ measures since RF-47) and the Metal working-set ratio stay the app's own admissi
 the 5 GB floor device's limit sits below 5,200 MiB. A take also publishes
 `processLimitRemainingDriftMB`, the largest same-sample gap between `limit_bytes_remaining` and
 `os_proc_available_memory`, which the first device run checks. The local memory lane requires
-44 GiB free before device launch. After validation and
+24 GiB free before device launch. After validation and
 history publication the memory profile keeps its raw trace by default (retention policy
 `keptByDefault`), because xctrace cannot export its allocation and VM tables and the trace is its only
 memory evidence; its digest/settings/extracted summary and retention status remain in compact

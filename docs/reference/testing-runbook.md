@@ -679,7 +679,7 @@ never an implicit smoke/benchmark bootstrap. Restart the affected lane after rep
 ## Storage and concurrency
 
 Check `scripts/dev.sh storage` before heavy work. The [local limits](privacy-storage.md#local-storage-limits)
-include a 40 GiB reserve plus working room. If a lane refuses, follow
+include a 20 GiB reserve plus working room. If a lane refuses, follow
 [safe cleanup and recovery](privacy-storage.md#safe-cleanup-and-recovery).
 Use [private replay slots](development-workflow.md#private-replay-builds) for diagnostic builds.
 Keep evidence under a fresh study ID and pin multi-run evidence before launch.

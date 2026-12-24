@@ -702,7 +702,7 @@ extent can appear under many files, even if all its copies are inside this proje
 count in full against the replay budget. The private target of 50–65 GiB guides review. It never
 authorizes removal. Compare free volume space before and after cleanup to measure actual relief.
 
-The manifest reserves 40 GiB locally, with 60 GiB preferred. Governed lanes require the greater
+The manifest reserves 20 GiB locally, with 60 GiB preferred. Governed lanes require the greater
 of their own floor and the reserve plus 2 GiB for lanes with floors up to 10 GiB or 4 GiB for
 larger lanes. GitHub-hosted runners use the original per-lane floors. These are admission checks.
 They cannot reserve blocks against concurrent writes. Tracer stages keep separate 5 GiB CPU/witness
@@ -711,9 +711,9 @@ and 15 GiB memory/Metal checks. No runner applies global cleanup on success. See
 
 | Local work | Free space to plan for |
 | --- | ---: |
-| Mac build, generic iOS build, runtime tests, deterministic Mac gate | 42 GiB |
-| Cold Metal or MLX diagnostic slot | 43 GiB |
-| UI, telemetry, language, memory, physical iOS gate and release lanes | 44 GiB |
+| Mac build, generic iOS build, runtime tests, deterministic Mac gate | 22 GiB |
+| Cold Metal or MLX diagnostic slot | 23 GiB |
+| UI, telemetry, language, memory, physical iOS gate and release lanes | 24 GiB |
 | Preferred before sustained work | 60 GiB |
 
 The storage report compares free space with the reserve and preferred level.

@@ -265,7 +265,7 @@ prints read-only status); bare `xcodebuild` performs no such check.
 | Check | Action |
 |-------|--------|
 | Quiet machine | Timing lanes refuse to start on a busy host (`require_quiet_host` exits 1 before any model loads; [`tooling-and-evidence.md`](tooling-and-evidence.md), Host preflight, owns its thresholds, worker rules and the exploratory override; it guards the `macos_test.sh gate` bench (`QWENVOICE_GATE_BENCH=1`; the deterministic gate alone does not check) and `macos_test.sh profile|memory|lang-bench|qc-takes|telemetry-overhead`, `ios_device.sh bench|lang-bench|memory|gate` and the `ui_test.sh` benchmark and perf lanes). Engine and UI benchmark takes (macOS and iPhone) also keep their own one-minute load (`metrics.loadAverage1M`): publication marks an engine or UI benchmark record exploratory when any take exceeded 1× the core count of its canonical profile, and the gate bench is inconclusive (exit 3) when its busiest warm take exceeded 2×. Quit heavy apps and watch thermals ([§7.5](#75-thermal-and-environment)). |
-| Free disk | [Local storage limits](privacy-storage.md#local-storage-limits) require 44 GiB for UI benchmarks and perf, telemetry, memory, language, QC takes and iOS bench or gate. The deterministic Mac gate requires 42 GiB. Inspect `scripts/dev.sh storage` before heavy work. |
+| Free disk | [Local storage limits](privacy-storage.md#local-storage-limits) require 24 GiB for UI benchmarks and perf, telemetry, memory, language, QC takes and iOS bench or gate. The deterministic Mac gate requires 22 GiB. Inspect `scripts/dev.sh storage` before heavy work. |
 | Single Vocello session | Quit any separately installed Vocello first. The XCUITest runner verifies exact executable paths and signals only its own Release products. |
 | Debug data dir | `QWENVOICE_DEBUG=1` → `~/Library/Application Support/QwenVoice-Debug/` (written `QwenVoice-Debug/` below), so real data is never polluted. |
 
@@ -1091,7 +1091,7 @@ tables, so the trace is their primary evidence. The same complete
 retention validation applies to schema-v2 records and quality-bearing
 schema-v3 records; neither a schema downgrade nor omission of quality evidence is allowed to repair
 a failed publication. Verify a source repair in a new run while preserving the original failure.
-The prerequisite local macOS CLI build requires 42 GiB free. The tracer separately checks
+The prerequisite local macOS CLI build requires 22 GiB free. The tracer separately checks
 for 5 GiB for CPU and witness profiles or 15 GiB for memory and Metal profiles.
 Allow extra room for Allocations and Metal System Trace, which can write tens of megabytes per second.
 

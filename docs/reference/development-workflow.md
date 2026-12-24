@@ -168,7 +168,7 @@ scripts/dev.sh build && scripts/dev.sh run
 ```
 
 `check` selects work from changed paths. The first native build can require network access
-for Swift packages. Later builds reuse the caches under `build/`. Allow 42 GiB free for
+for Swift packages. Later builds reuse the caches under `build/`. Allow 22 GiB free for
 local builds and aim for 60 GiB before a long session. Rebuild caches on a new machine.
 The private studies and archives under `build/private/qc/` need separate preservation.
 See [safe cleanup and recovery](privacy-storage.md#safe-cleanup-and-recovery).
@@ -653,8 +653,8 @@ scripts/dev.sh replay-build mlx --study example-01 \
    slot paths or edit a sealed study.
 
 The builder checks the combined 5 GiB private cache budget before and after each build.
-Budget 43 GiB free for a cold start. The initial check requires at least 256 MiB
-of unused budget and adds the smaller of 3 GiB and the unused budget to the 40 GiB
+Budget 23 GiB free for a cold start. The initial check requires at least 256 MiB
+of unused budget and adds the smaller of 3 GiB and the unused budget to the 20 GiB
 reserve. The native build can also enforce its own floor. The builder removes staged source and
 successful resolver scratch, then trims the verified slot's compiler intermediates when
 less than 512 MiB of budget remains. The admission check cannot cap peak Xcode writes.

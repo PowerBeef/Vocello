@@ -30,17 +30,17 @@ class StorageTests(unittest.TestCase):
             return check_lane(root=ROOT, lane=lane, available_bytes=gib * GIB)["ready"]
 
         with patch.dict(os.environ, GITHUB_ACTIONS="true", RUNNER_ENVIRONMENT="self-hosted"):
-            self.assertFalse(ready(41))
-            self.assertTrue(ready(42))
-            self.assertFalse(ready(43, "language-benchmark"))
-            self.assertTrue(ready(44, "language-benchmark"))
+            self.assertFalse(ready(21))
+            self.assertTrue(ready(22))
+            self.assertFalse(ready(23, "language-benchmark"))
+            self.assertTrue(ready(24, "language-benchmark"))
         with patch.dict(os.environ, GITHUB_ACTIONS="true", RUNNER_ENVIRONMENT="github-hosted"):
             self.assertTrue(ready(8))
             self.assertFalse(ready(7))
 
     def test_invalid_limits(self):
         policy = json.loads((ROOT / "config/build-output-policy.json").read_text())
-        for key, value in (("minimumFreeGiB", True), ("preferredFreeGiB", 40),
+        for key, value in (("minimumFreeGiB", True), ("preferredFreeGiB", 20),
                            ("replayBudgetGiB", -1), ("privateTargetGiB", [65, 50])):
             with self.subTest(key=key), self.assertRaises(PreflightError):
                 developer_limits({"developerStorage": {**policy["developerStorage"], key: value}})
@@ -67,9 +67,11 @@ class StorageTests(unittest.TestCase):
     def test_budget_failures_and_bounded_eviction(self):
         with patch.object(replay, "cache_size", return_value=0), \
                 patch.object(shutil, "disk_usage") as disk:
-            disk.return_value.free = 42 * GIB
+            disk.return_value.free = 23 * GIB - 1
             with self.assertRaisesRegex(ValueError, "reserve"):
-                replay.check_budget(self.root, 40 * GIB, 5 * GIB)
+                replay.check_budget(self.root, 20 * GIB, 5 * GIB)
+            disk.return_value.free = 23 * GIB
+            self.assertEqual(replay.check_budget(self.root, 20 * GIB, 5 * GIB), 0)
         metal = self.root / "metal"
         target = replay.OPTIMIZED / "Build/Intermediates.noindex"
         for slot in [metal, self.root / "mlx"]:
@@ -78,7 +80,7 @@ class StorageTests(unittest.TestCase):
         product.mkdir()
         with patch.object(replay, "cache_size", return_value=6 * GIB):
             with self.assertRaisesRegex(ValueError, "budget"):
-                replay.check_budget(self.root, 40 * GIB, 5 * GIB)
+                replay.check_budget(self.root, 20 * GIB, 5 * GIB)
             replay.trim_verified(self.root, metal, 5 * GIB)
         self.assertFalse((metal / target).exists())
         self.assertTrue((self.root / "mlx" / target).exists())

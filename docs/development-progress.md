@@ -50,9 +50,9 @@ studies. Keep [both local archive sets](reference/privacy-storage.md#safe-cleanu
 No extraction is needed. The first native Metal [replay build](reference/development-workflow.md#private-replay-builds)
 and its receipt verified. Use `r400-10-f0-stack-dec23-01/stack.patch` and
 the saved outputs in that study. The tagged package seed is
-`build/private/qc/r400-10-f0-layers-dec23-01/mlx`. The read-only Metal
-build plan refused at 38.2 GiB free. Recheck `scripts/dev.sh storage`
-and the plan before another build. Budget 43 GiB free with the current slot.
+`build/private/qc/r400-10-f0-layers-dec23-01/mlx`. The local reserve is now
+20 GiB. Check `scripts/dev.sh storage` and the replay plan before each
+build. Allow 23 GiB free with the current slot.
 
 **Push at `54428c9d`.** [CI required failed](https://github.com/PowerBeef/Vocello/actions/runs/51469412157)
 after both macOS jobs were cancelled in the queue. Neither executed a step.

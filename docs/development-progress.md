@@ -23,7 +23,13 @@ and energy advantages, especially on iPhone. The reference includes readings
 where 3.2.1 makes mistakes. A different reading with the same transcript still
 falls short of exact reproduction.
 
-**December 23 · [Direct Metal scores for residual 5](reference/metal4-mlx-audio-comparison.md#direct-metal-scores-for-residual-5).**
+**December 23 · [Four connected choices matched](reference/metal4-mlx-audio-comparison.md#first-raw-score-difference-at-residual-5).**
+Starting from the frame 0 Talker state and primary 444, Metal computed
+its own key/value caches and matched all 8,192 raw scores through
+residual 4. The recorded draws selected 536, 1398, 1974 and 1105.
+That run stopped at the first score difference on residual 5.
+
+**[Direct Metal scores for residual 5](reference/metal4-mlx-audio-comparison.md#direct-metal-scores-for-residual-5).**
 At `b68abbf7` the private Metal replay reproduced all 2,048 tagged MLX
 scores without substitution for the first French cross-language Clone,
 frame 0. Multiplication by the fast reciprocal in attention reached

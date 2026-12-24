@@ -783,6 +783,16 @@ class NeedsTests(EditHarness):
 
 
 class NoteTests(EditHarness):
+    def test_in_flight_progress_renders_before_the_gate(self):
+        note = "Matched the control.\n\nNext, compare the output."
+        self.assertEqual(self.edit("note", "A-1", note, "--touch")[0], 0)
+        text = (self.root / roadmap.RENDER_PATH).read_text(encoding="utf-8")
+        self.assertIn(f"**Progress on `A-1` · {EDIT_DATE}**\n\n{note}", text)
+        self.assertLess(text.index(note), text.index("gate: ship it"))
+        self.assertNotIn("Queued.", text)
+        self.assertNotIn("Waiting.", text)
+        self.assertConsistent()
+
     def test_note_replaces_or_appends_without_touching_updated(self):
         self.assertEqual(self.edit("note", "A-2", "New position.")[0], 0)
         self.assertEqual(self.item("A-2")["notes"], "New position.")

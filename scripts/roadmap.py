@@ -724,6 +724,9 @@ def _plan_details(data: dict, plans: list[dict], satisfied: set[str]) -> list[st
         if open_items:
             lines += ["### Open items in detail", ""]
             for item in open_items:
+                if item["status"] == "in-flight" and item.get("notes"):
+                    lines += [f"**Progress on `{item['id']}` · {item['updated']}**", "",
+                              item["notes"].strip(), ""]
                 detail = item.get("gate") or item.get("unparkWhen") or "(no gate text)"
                 label = "unparkWhen" if (not item.get("gate") and item.get("unparkWhen")) else "gate"
                 state = f"{item['status']}, due {item['due']}" if item.get("due") else item["status"]

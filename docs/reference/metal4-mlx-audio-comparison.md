@@ -1713,6 +1713,81 @@ runner, outputs and verification. Check `evidence.sha256` from the
 private QC root before reuse. The shader library comes from
 `r400-10-f0-r14-rope-dec24-01`.
 
+## First Talker difference in the prompt
+
+**December 24 · Frame 0 of the same French cross-language Clone.**
+The first value of the first assistant row already differs at the Q8
+text lookup, before the text projection or any Talker transformer layer.
+Rounding the lookup once to BF16 on the GPU reproduced all 12,288
+captured lookup values. The next difference is in the first projection
+and its activation. The final Talker states still differ.
+
+**Controls.** Private builds of Metal at `7abd2a73` and MLX at
+`v3.2.1` ran the same request through prompt processing and stopped
+before sampling. Each regenerated its own 2,048-value incoming state
+bit for bit against the [saved controls](#frame-0-talker-state-exchange).
+The prompt had 236 rows, 17 target tokens and 170 reference frames.
+The three role, three special, 55 combined text and four language
+prefix IDs matched. In each engine all 483,328 assembled values reached
+the Talker unchanged. The first three rows were exactly the projected
+role values. The MLX projection readbacks also matched the original
+outputs. These checks exclude the two-token MLX warm-up.
+
+**Lookup.** The [Metal lookup](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Shaders/TalkerKernels.metal#L1728)
+unpacks a byte and evaluates `q * scale + bias` in FP32. The
+[tagged row reader](https://github.com/PowerBeef/Vocello/blob/v3.2.1/Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TextEmbeddingRows.swift#L187-L196)
+returns BF16. Reconstructing the six rows directly from packed weights
+and their 64-value groups matched every native Metal result. The first
+value was `-0.01238250732421875` in Metal and `-0.01239013671875` in MLX.
+The only GPU arithmetic change in the second Metal run was a BF16 cast
+after the affine sum, before the first Q4 projection.
+
+| Values different from MLX | Three role rows | Three special rows |
+| --- | ---: | ---: |
+| Native FP32 lookup | 4,616 / 6,144 | 4,497 / 6,144 |
+| CPU control rounding both the Q8 product and sum | 4,285 | 4,579 |
+| Metal rounding only the Q8 sum | 0 | 0 |
+| First projection after SiLU, with the corrected input | 3,536 | 3,476 |
+| Second projection, with the corrected input | 3,663 | 2,921 |
+
+The last two comparisons round the captured Metal outputs to BF16
+for comparison only. Metal still runs both projections in FP32.
+
+**Next calculation.** Metal [fuses the first Q4 projection, linear bias
+and SiLU](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerEngine.swift#L1370).
+At row 0, channel 0 its rounded activation was `0.00189971923828125`
+and MLX's was `0.00189208984375`. On the identical six input rows,
+a CPU reconstruction unpacked the Q4 weights, accumulated in FP64 and
+rounded through FP32 to BF16. Rounding only after adding the linear
+bias missed 4,263 of the 12,288 tagged **pre-activation** values.
+Rounding the dot product to BF16 and then rounding the biased result
+to BF16 matched all 12,288. Test those boundaries directly in the
+three-row Metal kernel next. Its intermediate before SiLU has yet
+to be captured. The longer text uses a different tiled path.
+
+**Separate Clone inputs.** Both Metal runs used identical speaker
+vectors, reference codes and codec sums. Tagged MLX reproduced the
+retained speaker vector and codes. Across engines, 39 of 2,720 codes
+differed in eight reference frames, first at zero-based frame 14,
+book 12. One difference was in the primary book. Rounding both speaker
+vectors to BF16 left 306 of 2,048 values different. These inputs
+enter later in prompt order and cannot explain the role lookup.
+Their effect on the final state remains unisolated.
+
+**Limit.** After rounding Metal's final state to BF16, 175 values
+matched MLX with the lookup change versus 176 originally. This is
+evidence for one operation only. No output, quality, speed or device
+claim follows. Product code and the QC harness are unchanged.
+
+**Recovery.** Under `r400-10-f0-prompt-dec24-`, attempts `01` and `02`
+retain failed CLI build checks. Attempt `03` holds the native Metal
+control and an MLX startup failure after observing warm-up. Use `04`
+for the actual tagged generation and `05` for the one-change GPU run.
+Verify the five `evidence.sha256` manifests from the private QC root.
+Attempt `05` also holds `prior.json`, `model-links.json`, `summary.json`,
+`verify.py` and `projection.py`. Verify product hashes before reusing
+either slot. The native control can be rebuilt from `03/metal.patch`.
+
 ## Historical overview
 
 The maintainer retired the R400-09 recovery plan on December 22.

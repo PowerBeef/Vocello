@@ -23,19 +23,19 @@ and energy advantages, especially on iPhone. The reference includes readings
 where 3.2.1 makes mistakes. A different reading with the same transcript still
 falls short of exact reproduction.
 
-**December 24 · [Second Q4 text projection](reference/metal4-mlx-audio-comparison.md#second-q4-text-projection).**
-At `58ba1c27` two private GPU dispatches used the saved
-[Metal SiLU activations](reference/metal4-mlx-audio-comparison.md#first-text-projection-and-silu)
-for the first French cross-language Clone. All 12,288 outputs
-matched tagged MLX across the three role and three special rows.
-Reuse the eight-lane calculation with BF16 rounding before and
-after bias on these small groups.
+**December 24 · [First difference in the 55 text rows](reference/metal4-mlx-audio-comparison.md#first-difference-in-the-55-text-rows).**
+At `9cc4e5ec` the private Metal Q8 lookup matched all 112,640 MLX
+values across 38 reference and 17 target rows for the first French
+cross-language Clone. The FC2 comparison stopped at reference row 0,
+channel 0 before codec padding. Metal's FP32 value matched MLX when
+rounded to BF16. The other projected values remain unchecked.
 
-Next on Mac, compare the 55 reference and target text rows before
-adding codec padding. Metal projects the two parts separately with
-the tiled kernel. MLX projects them together. Stop at the first
-difference. Keep the 39 differing Clone
-reference codes separate. The final Talker state remains unmatched.
+Next on Mac, use the saved projections to find the first discrepancy
+that survives BF16 rounding. No new build or generation is needed.
+Metal uses separate tiled projections. MLX combines the rows.
+The [six short rows](reference/metal4-mlx-audio-comparison.md#second-q4-text-projection)
+used a different kernel. Keep the 39 differing Clone reference
+codes separate. The final Talker state remains unmatched.
 Keep the [connected predictor replay](reference/metal4-mlx-audio-comparison.md#one-complete-predictor-frame-matches-mlx)
 as the control. It matched all 30,720 scores and 15 choices given
 the saved MLX state, primary 444 and recorded draws.
@@ -48,16 +48,16 @@ the [independent comparison](reference/telemetry-and-benchmarking.md#compare-shi
 as the output check. Keep the same seeds and follow RF-57 before changing
 samples. No efficiency, quality or device conclusion follows from this run.
 
-**December 24 · Local recovery.** All 8,004 files verified across 43 parity
+**December 24 · Local recovery.** All 8,117 files verified across 44 parity
 studies, including the failed launches. Resume from
-`r400-10-f0-text-fc2-dec24-01`. Preserve the predictor control
+`r400-10-f0-text-body-dec24-01`. Preserve the predictor control
 `r400-10-f0-three-dec24-01` and
 [both local archive sets](reference/privacy-storage.md#safe-cleanup-and-recovery).
 No extraction is needed. The two warm [replay builds](reference/development-workflow.md#private-replay-builds)
 used 2.47 GiB of the 5 GiB cache budget. Verify product hashes before
-reuse. The latest patches are `r400-10-f0-text-wide-dec24-01/wide.patch`
-and `r400-10-f0-text-dot-dec24-01/mlx.patch`. The exact Metal lookup
-inputs are in `r400-10-f0-prompt-dec24-05`.
+reuse. The latest patches are `metal.patch` and `mlx.patch` in the
+current study. The three-row shader patch remains in
+`r400-10-f0-text-wide-dec24-01/wide.patch`.
 The tagged package seed is
 `build/private/qc/r400-10-f0-layers-dec23-01/mlx`. The local reserve is now
 20 GiB. Check `scripts/dev.sh storage` and the replay plan before each

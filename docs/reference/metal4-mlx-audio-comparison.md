@@ -1873,15 +1873,57 @@ three rows actually passed to the tagged Talker.
 first and second projections ran in separate replays. The longer
 text follows a different path. [Metal](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3PromptAssembler.swift#L791)
 projects the reference and target separately. [Tagged MLX](https://github.com/PowerBeef/Vocello/blob/v3.2.1/Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSPromptAssembly.swift#L152-L154)
-projects all 55 text IDs together. For the next comparison, use the
-rows before either engine adds codec padding. Full Talker state,
-audio and performance remain
-unverified. Production and QC are unchanged.
+projects all 55 text IDs together. The [longer text comparison](#first-difference-in-the-55-text-rows)
+uses those rows before codec padding. Full Talker state, audio and
+performance remain unverified. Production and QC are unchanged.
 
 **Recovery.** Verify `r400-10-f0-text-fc2-dec24-01/evidence.sha256`
 from the private QC root. It covers the two output buffers, bindings,
 dispatches, runner, plan and comparison. The input and shader receipts
 are in `r400-10-f0-text-wide-dec24-01`.
+
+## First difference in the 55 text rows
+
+**December 24 · The first projected value differs in FP32 and matches
+after BF16 rounding.** For the same French cross-language Clone,
+Metal at `9cc4e5ec` and tagged MLX 3.2.1 agreed on the 38 reference
+and 17 target token IDs, in order. All 112,640 text lookup values
+matched with the [private Q8 correction](#first-talker-difference-in-the-prompt).
+
+Metal projected the two groups separately with its existing tiled
+Q4 kernels. MLX projected the 55 rows together. The private Metal
+build kept the Q8 rounding change and the original FP32 projection
+arithmetic. The [three-row kernel](#first-text-projection-and-silu)
+does not handle these group sizes.
+
+We compared the stored FC2 outputs in prompt order, before adding
+codec padding. The first difference was reference row 0, channel 0,
+at row 9 of the complete prompt (zero-based).
+
+| Value at the stop | Result |
+| --- | ---: |
+| Metal FP32 | 0.048409439623355865 |
+| Tagged MLX BF16 | 0.04833984375 |
+| Metal rounded once to BF16 | 0.04833984375 |
+
+We stopped there. The other 112,639 projected values remain
+uncompared across engines, including the entire target. This one
+value cannot establish whether grouping affects the result or
+where the projection first diverges internally.
+
+**Controls.** Each build reproduced its own previous 2,048-value
+Talker state and 236-row input. Within each engine, adding its own
+codec padding back to the projected body reconstructed every value
+in those 55 prompt rows. The MLX readback excluded the appended
+end token and matched its separately recomputed FC2 output. The
+captures stopped before sampling. No shipping or QC code changed.
+
+**Resume.** Verify `r400-10-f0-text-body-dec24-01/evidence.sha256`
+and the model links. The study retains the two unpadded Metal groups,
+the combined tagged rows, intermediate values and the stop record.
+Use the saved rows to locate the first difference that survives
+rounding Metal to BF16. No build or new capture is needed for that
+comparison.
 
 ## Historical overview
 

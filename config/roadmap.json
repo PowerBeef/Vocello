@@ -46,7 +46,7 @@
         "R400-08",
         "R400-09"
       ],
-      "notes": "At 8514a5bd a private Metal shader scaled each four-product lane sum before the SIMD reduction. With the tagged projection of 536 and two saved positions per layer, all 82,944 values at 59 observed checkpoints across five layers matched 3.2.1 on the French Clone frame 0 book 2. The 1,024 values entering the output head matched. Next use the saved final vector to compare GPU RMS normalization and all 2,048 Q4 scores in order. Stop at the first mismatch. If exact, verify the recorded draw selects 1398. Production and QC unchanged. Independent PCM parity remains 0 of 22 delivered pairs. Efficiency remains unverified. All 1,374 files verified across 14 studies. The reusable Metal slot occupies 0.83 GiB."
+      "notes": "At 7f3efe10 the private Metal output head matched all 1,024 RMS normalized values and 2,048 Q4 scores against 3.2.1 for French Clone frame 0 book 2. The recorded draw selected 1398 and the copied embedding matched. The original Metal control still selected 1380. Metal used the saved five-layer output with a tagged projection of 536 and two reference cache positions per layer. Next reproduce the input projection from the actual embedding of 536, checking the Q4 product before and after the learned bias. Stop at the first difference. Production and QC unchanged. Independent PCM parity remains 0 of 22 delivered pairs. Efficiency remains unverified. All 1,391 files verified across 15 studies."
     }
   ]
 }

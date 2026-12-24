@@ -963,16 +963,63 @@ steps without corresponding tagged observations. This verifies one
 predictor input under fixed history. The production engine, sampling and
 QC harness remain unchanged. No speech or efficiency measurement ran.
 
-**Next step.** Use the saved final vector for a private GPU replay of
-the [final RMS normalization and Q4 output projection](#frame-0-residual-2-normalization-and-projection).
-Check the normalized vector and all 2,048 scores against 3.2.1 in that
-order. Stop at the first difference. If both match, check the recorded
-draw against code 1398. The layer replay alone cannot establish that choice.
+The [output head replay](#metal-selects-1398-on-the-saved-state)
+below starts from the saved final vector.
 
 Private study `r400-10-f0-lanescale-dec23-01` retains `lane.patch`,
 the build receipt, the input, 85 GPU outputs and the checks. Verify
 `evidence.sha256` from the private QC root. Verify the product hashes
 before reusing the mutable Metal slot.
+
+## Metal selects 1398 on the saved state
+
+**December 23 · Metal selected the same second residual code as MLX
+3.2.1 for the first French cross-language Clone at frame 0.** This is
+the first code that differed with the [shared draw stream](#first-mismatched-choice).
+The primary was 444 and the first residual was 536.
+
+At `7f3efe10` we verified and reused the private Metal library built
+at `8514a5bd`. The input was Metal's saved layer 5 result. The GPU
+passed its own normalized buffer to the Q4 head and the head's output
+to the existing fused top-50 sampler and embedding lookup. The tagged
+reference served as a bitwise check after each dispatch.
+
+| Check | Result |
+| --- | ---: |
+| Final RMS normalization against tagged MLX | 1,024 / 1,024 exact |
+| Raw Q4 scores against tagged MLX | 2,048 / 2,048 exact |
+| Selected code's embedding against the model table | 2,048 / 2,048 exact |
+
+Both calls used the same GPU sampler, temperature 0.9 and recorded
+Float32 draw `0x3f32c8ca` (0.698376298). An independent CPU calculation
+reconstructed the intervals below using the GPU filter's reciprocal
+temperature multiplication and summing probabilities in code order.
+
+| Scores supplied to the sampler | GPU code | Reconstructed interval |
+| --- | ---: | --- |
+| Original Metal control | 1380 | [0.69818278, 0.70136233) |
+| Private Metal BF16 replay | 1398 | [0.69523778, 0.78025024) |
+
+Each row retained 50 codes. They shared 48. The replay reproduced the
+reference choice without changing the sampler. The [earlier output
+head comparison](#frame-0-residual-2-normalization-and-projection) shows
+why changing only the final normalization and projection was insufficient.
+
+**Remaining inputs.** The five-layer replay still used the tagged
+projection of 536 and the first pass's two cached positions per layer.
+The draw was supplied. The production engine uses Philox by default.
+This single decision makes no claim about independent speech, performance
+or the Korean and Mandarin readings. Production and QC are unchanged.
+
+**Next step.** Use the existing private `trace_q4` and `trace_skip`
+kernels to project the actual embedding of 536. Compare the product
+before the learned bias and then the biased vector against the
+[saved projection](#predictor-input-projection-of-code-536). Stop at
+the first difference. An exact vector would remove one supplied input.
+
+Private study `r400-10-f0-readout-dec23-01` retains the kernel calls,
+model bindings, raw scores, sampler parameters, both selected embeddings
+and independent checks. Verify `evidence.sha256` from the private QC root.
 
 ## Historical overview
 

@@ -23,27 +23,19 @@ and energy advantages, especially on iPhone. The reference includes readings
 where 3.2.1 makes mistakes. A different reading with the same transcript still
 falls short of exact reproduction.
 
-**December 24 · [Thirteen linked choices matched](reference/metal4-mlx-audio-comparison.md#thirteen-linked-choices-and-the-residual-14-stop).**
-At `db5b99f6` the private Metal replay combined fast reciprocal attention
-and fast exponential SwiGLU on the first French cross-language Clone
-frame. With the saved MLX Talker state, primary 444 and recorded draws,
-Metal matched all 26,624 scores through residual 13 using its own caches.
-It selected 783 then 1529 at residuals 12 and 13. At residual 14, 877
-scores differed, including 11 of the 50 retained by MLX. The replay
-stopped before draw 14. Residual 15 did not run.
+**December 24 · [One complete predictor frame matched](reference/metal4-mlx-audio-comparison.md#one-complete-predictor-frame-matches-mlx).**
+At `d47a3add` the private Metal replay matched all 30,720 raw scores and
+all 15 residual choices on frame 0 of the first French cross-language
+Clone request. Metal rebuilt its own caches using the saved MLX Talker
+state, primary 444 and recorded draws. With the attention, SwiGLU and
+rotary corrections together, the final two choices were 980 and 1485.
+Extra cutoff ties on nine rows did not change these choices.
 
-**December 24 · [All 877 differences disappeared in the isolated pass](reference/metal4-mlx-audio-comparison.md#metal-reproduces-all-residual-14-scores).**
-At `7a311edb` we used code 1529 and the verified pass 12 caches.
-Changing only the second rotary output's multiply-add order corrected
-layer 4 key index 595 and matched all 100 observed buffers, including
-all 2,048 residual 14 scores. We stopped before sampling.
-
-Next on Mac, replay the same frame from the saved Talker state and
-primary 444. Use `trace_later_rotate_cosine` for the later rotations
-alongside fast reciprocal attention and fast exponential SwiGLU.
-Recompute the caches in Metal. Compare every score before each recorded
-draw and stop at the first score or choice difference through residual 15.
-Keep the sampler, production and QC unchanged.
+Next on Mac, trace the [incoming Talker state](reference/metal4-mlx-audio-comparison.md#frame-0-talker-state-exchange)
+for this same frame. Only 176 of 2,048 values matched after rounding
+the original Metal state to BF16. Start at the assembled prompt
+embeddings and isolate the earliest difference leading to the predictor
+input. Keep the verified predictor replay as the control.
 
 The opt-in draw stream stays diagnostic. The bounded comparison at
 `6ecfcca2` matched none of 22 delivered pairs. Both engines refused the
@@ -53,10 +45,9 @@ the [independent comparison](reference/telemetry-and-benchmarking.md#compare-shi
 as the output check. Keep the same seeds and follow RF-57 before changing
 samples. No efficiency, quality or device conclusion follows from this run.
 
-**December 24 · Local recovery.** All 6,087 files verified across 32 parity
+**December 24 · Local recovery.** All 7,646 files verified across 33 parity
 studies, including the failed launches. Resume from
-`r400-10-f0-r14-rope-dec24-01`. The last connected run is
-`r400-10-f0-combined-dec24-02`. Keep
+`r400-10-f0-three-dec24-01`. Keep
 [both local archive sets](reference/privacy-storage.md#safe-cleanup-and-recovery).
 No extraction is needed. The two warm [replay builds](reference/development-workflow.md#private-replay-builds)
 used 2.46 GiB of the 5 GiB cache budget. Verify product hashes before

@@ -1654,14 +1654,64 @@ candidates before the change and the exact 50 recorded by MLX afterward.
 Code 843 moved from 21.125 to 21.0, below the cutoff of 21.125.
 All 11 differing scores among the recorded 50 matched after the change.
 
-**Limits.** Both runs stopped before draw 14. The selected code, residual
-15 and the effect of using this order at earlier positions remain untested.
-This isolated result does not establish speech parity or efficiency.
-Production and QC are unchanged.
+**Limits.** Both runs stopped before draw 14. The [connected replay](#one-complete-predictor-frame-matches-mlx)
+below checks the earlier positions and final two choices. This isolated
+result does not establish speech parity or efficiency. Production and QC
+are unchanged.
 
 Private study `r400-10-f0-r14-rope-dec24-01` retains `rotate.patch`,
 the build receipt, both runs and verification of all 200 dispatches.
 Verify `evidence.sha256` from the private QC root before reuse.
+
+## One complete predictor frame matches MLX
+
+**December 24 · All 30,720 raw scores and 15 residual choices matched
+3.2.1 bit for bit.** At `d47a3add` we ran frame 0 of the same French
+cross-language Clone request in one connected private Metal replay.
+There was no discrepancy through residual 15.
+
+We started from the saved 3.2.1 Talker state and primary code 444.
+Metal looked up 444 and computed both initial cache positions. For each
+single-query pass it used the fast reciprocal in attention and the fast
+exponential in SwiGLU. The two-position prefill and the rotation at
+position 2 were unchanged. At positions 3–15, `trace_later_rotate_cosine`
+fused the cosine product in the second rotary output for queries and keys.
+
+The replay checked each raw score row against the retained reference before
+the GPU sampler used the uniform reconstructed from the corresponding
+MLX key. Each selected embedding became the next pass's input. Saved
+caches, residual codes and intermediate outputs served only as checks.
+
+| Residuals | Exact raw scores | Metal choices in order |
+| --- | ---: | --- |
+| 1–5 | 10,240 / 10,240 | 536, 1398, 1974, 1105, 474 |
+| 6–10 | 10,240 / 10,240 | 77, 392, 1822, 266, 1042 |
+| 11–13 | 6,144 / 6,144 | 1603, 783, 1529 |
+| 14 | 2,048 / 2,048 | 980 |
+| 15 | 2,048 / 2,048 | 1485 |
+
+**Readback.** We verified the connections across 1,506 GPU dispatches,
+including 140 cache extensions and 14 embedding handoffs. All ten key
+and value buffers reached 16 positions. The last draw wrote the final
+code without another embedding lookup. The 1,304 saved Metal buffers
+through draw 13 and all 100 outputs from the corrected standalone pass
+13 matched. We also checked 1,298 tagged MLX tensors through pass 13.
+For pass 14 the reference covers scores and the selected code, with
+no tagged intermediate tensors. All 15 score rows matched three
+retained MLX captures.
+
+**Limits.** On nine rows the inclusive Metal cutoff would retain 51–56
+candidates compared with MLX's 50. The recorded draws still chose the
+same codes. Other draws may differ. This replay supplied the incoming
+Talker state, primary and draws. It did not test independent generation,
+later frames, delivered audio or efficiency. Production and QC are
+unchanged. The [earlier Talker comparison](#frame-0-talker-state-exchange)
+found only 176 of 2,048 state values equal after rounding Metal to BF16.
+
+Private study `r400-10-f0-three-dec24-01` retains the plan, connected
+runner, outputs and verification. Check `evidence.sha256` from the
+private QC root before reuse. The shader library comes from
+`r400-10-f0-r14-rope-dec24-01`.
 
 ## Historical overview
 

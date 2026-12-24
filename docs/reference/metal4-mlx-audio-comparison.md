@@ -1831,9 +1831,8 @@ bias and activation together, with separate readbacks to check each
 boundary. The new order made no difference to the biased or activated
 outputs on these rows. Its performance cost remains unknown.
 
-**Scope and recovery.** This private replay stops at SiLU. Next, feed
-the two exact Metal activation groups into the second Q4 text
-projection and compare against the saved MLX projected rows.
+**Scope and recovery.** This private replay stops at SiLU. The
+[second projection](#second-q4-text-projection) uses its saved outputs.
 The longer text, Clone inputs, complete Talker, final audio and
 efficiency remain open. No production or QC changes.
 
@@ -1845,6 +1844,44 @@ checked that the inputs stayed unchanged. `dot-dec24-01` retains
 the MLX observations. `wide-dec24-01` holds the final shader,
 six GPU readbacks, summary and prior manifest hashes. Verify each
 `evidence.sha256` before reuse.
+
+## Second Q4 text projection
+
+**December 24 · All 12,288 outputs matched tagged MLX 3.2.1 bit for bit.**
+The private replay used the saved [Metal SiLU activations](#first-text-projection-and-silu)
+for the same French cross-language Clone. The three assistant role rows
+matched first. The three special-token rows matched next. Neither group
+triggered the stop rule.
+
+| FC2 output | Exact values | Maximum absolute difference |
+| --- | ---: | ---: |
+| Assistant role | 6,144 / 6,144 | 0 |
+| TTS start, end and padding | 6,144 / 6,144 | 0 |
+
+**Calculation.** At `58ba1c27` we verified that the engine sources and
+build settings were unchanged since `1c39df8f` and reused the verified
+eight-lane Metal shader. Two dispatches used the packed
+`talker.text_projection.linear_fc2` weights, scales, group offsets
+and linear bias. Each rounded the dot product and the biased sum to
+BF16. FC2 has no activation. The inputs and weights remained unchanged
+and the output buffers were disjoint. Both outputs matched the
+original projected rows and the separately evaluated FC2 controls
+in both tagged captures. The role output also matched the first
+three rows actually passed to the tagged Talker.
+
+**Scope.** This verifies FC2 outputs from saved Metal inputs. The
+first and second projections ran in separate replays. The longer
+text follows a different path. [Metal](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3PromptAssembler.swift#L791)
+projects the reference and target separately. [Tagged MLX](https://github.com/PowerBeef/Vocello/blob/v3.2.1/Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSPromptAssembly.swift#L152-L154)
+projects all 55 text IDs together. For the next comparison, use the
+rows before either engine adds codec padding. Full Talker state,
+audio and performance remain
+unverified. Production and QC are unchanged.
+
+**Recovery.** Verify `r400-10-f0-text-fc2-dec24-01/evidence.sha256`
+from the private QC root. It covers the two output buffers, bindings,
+dispatches, runner, plan and comparison. The input and shader receipts
+are in `r400-10-f0-text-wide-dec24-01`.
 
 ## Historical overview
 

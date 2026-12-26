@@ -1,0 +1,201 @@
+---
+status: active
+owner: backend-and-platform
+reviewed: 2026-12-26
+summary: Plan for Claude Code to run development and to reach 3.2.1 parity by porting whole MLX kernels instead of comparing single values.
+sourceOfTruth:
+  - config/roadmap.json
+  - AGENTS.md
+  - scripts/hooks/codex_hook.py
+  - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Shaders/TalkerKernels.metal
+---
+# Claude takeover and parity plan
+
+**Status, December 26, 2026.** The maintainer approved Phase 0, including the removal of the
+Codex and Antigravity files. Later phases still need the decisions listed at the end.
+`config/roadmap.json` assigns the work. The review covered `0bd7112f` and changed no product code.
+
+## What the review found
+
+### The port is stuck on its method
+
+The current method finds the first differing value, explains it, then looks for the next one.
+
+| Measure | Result |
+| --- | --- |
+| Commits naming R400-09 or R400-10 | about 430 |
+| Commits since December 22 that touch `Packages/` or `Sources/` | 3 of 47 |
+| Delivered recordings that match 3.2.1 sample for sample | 0 of 22 |
+| Proven in private replay | one predictor frame of one French request, plus some prompt rows |
+| Not yet compared | most of the prompt, 28 Talker layers, codec head, later frames, both Clone encoders, Mimi, AudioSeal |
+
+### MLX changes kernels with the number of rows
+
+MLX picks a quantized matrix kernel from the row count, matrix shape, GPU generation and OS.
+Each kernel rounds differently. The replay studies compared values without accounting for this.
+`mlx-guide.md` section 9 records part of the rule, but `AGENTS.md` presents that guide as 3.x only.
+
+On this Mac (`applegpu_g18g`), for a 2,048 by 2,048 projection:
+
+| Prompt rows | MLX kernel | Rounding |
+| --- | --- | --- |
+| 1 to 32 | `qmv` | Exact dequantized weights, FP32 sum, one BF16 rounding |
+| 55 | `qmm_t_splitk`, four parts | BF16 weights, each part rounded to BF16, then a BF16 running sum |
+| 236 | `qmm_t_nax` | Neural accelerator path. Not tested yet |
+
+A CPU calculation using the MLX inputs saved in `r400-10-f0-text-body-dec24-01` tested the rule:
+
+| 55-row projection | Exact with split-K rule | Exact with one final rounding |
+| --- | --- | --- |
+| FC1 | 112,640 of 112,640 | 56.6% |
+| FC2 | 112,639 of 112,640 | 67.6% |
+
+The three-row role and special-token groups gave the opposite result: `qmv` matched every value.
+This accounts for the FC2 difference that the checkpoint planned to chase next. The one remaining
+FC2 value is unexplained; CPU summation order is a possible cause. Scripts and results are in the
+private study `r400-10-splitk-dec26-01`. This is a CPU model of the kernel, not a Metal result.
+
+### Other causes to remove
+
+- **Different arithmetic by design.** 3.2.1 keeps BF16 activations. Metal uses FP32 activations and
+  an FP16 KV cache. The original Metal parity gate compared against MLX on the CPU in FP32, not the
+  BF16 GPU path that shipped.
+- **Different random numbers.** 3.2.1 uses Threefry and Metal uses Philox. The matching draws exist
+  only as a diagnostic option.
+- **Different Mimi precision.** 3.2.1 decodes in FP32. Metal defaults to FP16 matrices. Exact PCM
+  probably needs the FP32 path.
+- **Conflicting rules.** Earlier R400-09 decisions forbid switching to BF16. They were made while
+  looking for better speech. Exact parity needs the opposite choice.
+
+### What Metal 4 gains
+
+Separate runs, not a matched comparison, in Built-in / Design / Clone order:
+
+| | 3.2.1 | Metal 4 |
+| --- | --- | --- |
+| Mac peak footprint, MiB | 2,501 / 3,008 / 4,255 | 316 / 329 / 346 |
+| iPhone peak footprint, MiB | 2,321 / 2,747 / 3,638 | 341 / 330–341 / 385 |
+| Mac warm RTF | 0.288 / 0.284 / 0.301 | 0.226 / 0.225 / 0.248 |
+| iPhone warm RTF | 0.513 / 0.511 / 0.568 | 0.469 / 0.463 / 0.528 |
+
+Memory and CPU time are the large gains. Speed gains are smaller, and energy was never measured.
+Exact arithmetic could cost some of the speed. It should not affect file-mapped weights.
+
+### The tooling slows Claude down
+
+- Claude Code reads `AGENTS.md`, but not the project's skills, hooks or reviewers.
+- `codex_hook.py` would block every Claude edit if connected unchanged.
+- Some deployment, remote-job and Xcode build tools pass the current guards unnoticed.
+- One roadmap and checkpoint commit runs about 69 seconds of checks, 65 of them Python tests
+  selected because they mention `roadmap.json`.
+- The checkpoint is 294 KB and the comparison record is 362 KB.
+- 26 GiB of disk is free. A replay build needs 23 GiB. Private studies use 115 GiB.
+
+## The plan
+
+### Phase 0. Claude Code harness
+
+No product code changes.
+
+1. Add `CLAUDE.md` importing `AGENTS.md`, with a short Claude section. Do the same in `website/`.
+2. Add `.claude/settings.json` and one adapter, `scripts/hooks/claude_hook.py`, reusing the existing
+   guard functions. It must return a real approval prompt for pushes and external writes, recognize
+   Claude's connector names, apply subagent rules and record the session as a worker.
+3. Link the seven existing skills into `.claude/skills/`. Replace `vocello-workflows` with
+   `vocello-parity`, which holds the method in Phases 1 to 3.
+4. Port the Swift reviewer and test-result reader to `.claude/agents/`.
+5. Replace the test that rejects Claude files with tests of the new wiring. Add the new paths to
+   change classification, repository checks and `commit_lint.sh`.
+6. Cut `AGENTS.md` to client-neutral rules, under 200 lines. Correct its MLX guidance: for parity
+   work the pinned MLX source is the specification.
+7. Stop roadmap text edits from selecting unrelated tests.
+8. Reduce the checkpoint to its current state. Older entries stay in Git history.
+9. In a separate commit, remove the Codex and Antigravity configuration, adapters, tests and guide
+   sections. Neither command is installed on this Mac.
+
+**Done when** a fresh Claude session loads the rules and skills, sample commands are allowed, asked
+or denied as intended, `scripts/dev.sh check` passes, and a roadmap commit checks in under 15 seconds.
+
+| Work | Tools to use |
+| --- | --- |
+| Metal kernels and pipelines | `creating-metal4-shader-pipelines`, `managing-metal4-resources`, `managing-metal4-synchronization` |
+| GPU faults | `using-metal-validation`, `using-gpucapture`, `using-gpudebug` |
+| MLX behavior | Pinned source first, then `swift-mlx` |
+| Swift and performance | `axiom-concurrency`, `axiom-performance`, `axiom-apple-docs`, Sosumi |
+| Review | `vocello-swift-review`, `/code-review` |
+| Website | `impeccable`, Context7, read-only Vercel tools |
+
+Builds, tests and measurements still go through repository scripts. Simulator and Xcode build tools
+stay blocked.
+
+### Phase 1. Compare every operation in one run
+
+1. Build one reference recorder on tagged 3.2.1 in the existing replay slot. In one run it saves
+   the inputs, output, data type and selected kernel for every operation in a request.
+2. Give each Metal operation the saved MLX input, so an early difference cannot hide later ones.
+   Report every operation. Do not stop at the first difference.
+3. Store the results in a generated parity map listing each operation, input shape, kernel and
+   exact-match rate.
+4. Put the kernel selection rule under test, with saved cases for one row, short prompts, split-K
+   and the accelerator path.
+
+**Done when** the map covers the prompt, one Talker step, one predictor frame, the sampler, both
+Clone encoders, Mimi and AudioSeal for one request in each mode.
+
+### Phase 2. Port kernels by family
+
+Port MLX's kernel arithmetic and dispatch rules into the ahead-of-time Metal library, keeping the
+MIT notice. Do not add MLX to the product. In order:
+
+1. Quantized products: `qmv`, split-K with its reduction, and the accelerator path
+2. BF16 activations and KV cache, RMSNorm, RoPE, SiLU, bias and residual additions
+3. Attention for one row and for the prompt
+4. Threefry draws, exact top-50 and tie handling
+5. Speaker encoder and Mimi encoder, including the 39 differing Clone codes
+6. Mimi decoder in FP32, then AudioSeal and the limiter
+
+Keep this behind one internal engine setting until Phase 3 passes. Leave the current path in place
+for comparison.
+
+**Done when** each family matches every saved value on this Mac, on Metal, for each kernel it uses.
+
+### Phase 3. Run the engine freely
+
+1. Match all codes from the same request and seed, with nothing replayed.
+2. Match final PCM on the existing 24-request comparison, including refusals.
+3. Extend to all four paths and ten languages, then long-form joins.
+
+**Done when** `compare-release` reports identical samples and outcomes. Until then 3.2.1 stays
+public and 4.0 stays on hold.
+
+### Phase 4. Measure the cost, then decide
+
+Measure the exact engine against the current Metal engine and 3.2.1 on the same requests: first
+audio, RTF, footprint and energy.
+
+| Result | Recommendation |
+| --- | --- |
+| Exact and faster than 3.2.1 | Ship the exact path |
+| Exact but no faster | Ship it for memory and CPU savings, if you accept that trade |
+| One component cannot match | Decide whether to accept it with a stated tolerance and a quality screen |
+| Most components cannot match | Return to MLX and bring its memory use down, or drop the exact-sample goal |
+
+Repeat on the iPhone 17 Pro only after the Mac passes. Its recorded GPU, `applegpu_g18p`, meets the
+same source thresholds, but its numerical results are untested. Older GPUs and OS versions before
+26.2 use other kernels, so parity must be stated per device class.
+
+## Checkpoints that stop the work
+
+- If the accelerator kernel cannot be reproduced on saved prompt inputs in Phase 2, pause before
+  porting the remaining families. This is the largest technical risk.
+- If three attempts on one family produce no new matches, record it in the map and move on.
+- No study may stop at one differing value or add a dated section to the comparison record.
+
+## Decisions for the maintainer
+
+| Decision | Recommendation | Needed before |
+| --- | --- | --- |
+| Remove Codex and Antigravity files | Yes. Git keeps them | Phase 0, step 9 |
+| Lift the BF16, Philox and FP16-cache decisions for parity work | Yes | Phase 2 |
+| Accept a sample-exact match to 3.2.1 in place of an RF-57 quality screen | Yes, only for exact matches | Phase 3 |
+| Free disk space from the 115 GiB of private studies | Review a list first. Nothing is deleted without approval | Phase 1, if space runs short |

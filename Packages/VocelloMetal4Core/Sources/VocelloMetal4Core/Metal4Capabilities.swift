@@ -76,9 +76,10 @@ public struct Metal4Capabilities: Sendable, Equatable {
     }
 
     static func validatePipeline(
-        _ name: String, width: Int, maximumThreads: Int, staticBytes: Int, memoryLimit: Int
+        _ name: String, width: Int, maximumThreads: Int, staticBytes: Int, memoryLimit: Int,
+        threads required: Int? = nil
     ) throws {
-        let threads = requiredThreads(name)
+        let threads = required ?? requiredThreads(name)
         guard width == 32, maximumThreads >= threads, staticBytes >= 0, staticBytes <= memoryLimit else {
             throw Metal4Error.pipelineCreationFailed(
                 name: name,

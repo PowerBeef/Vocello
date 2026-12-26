@@ -2659,7 +2659,9 @@ final class TalkerMetal4Tests: XCTestCase {
         predictorVocabulary: Int? = nil,
         uniformHeads: Bool = false,
         oddVocab: Bool = false,
-        force8ByteDataStart: Bool = false
+        force8ByteDataStart: Bool = false,
+        exactLayout: Bool = false,
+        lastLayerAttentionBits: Int = 8
     ) throws -> URL {
         var st = seed
         func nextU64() -> UInt64 {
@@ -2718,7 +2720,11 @@ final class TalkerMetal4Tests: XCTestCase {
             }
             let scScale = scale / Float((1 << bits) - 1)
             let scVals = (0 ..< outF * groups).map { _ in abs(nextF(scScale)) + scScale * 0.25 }
-            let biVals = (0 ..< outF * groups).map { _ in -0.5 * scale + nextF(scale * 0.1) }
+            // Weights with a common offset leave a network that can only answer with
+            // one vector or its negative. Center them where outputs are compared.
+            let biVals = exactLayout
+                ? scVals.map { -$0 * Float((1 << bits) - 1) / 2 }
+                : (0 ..< outF * groups).map { _ in -0.5 * scale + nextF(scale * 0.1) }
             entries.append(("\(prefix).weight", "U32", [outF, packedCols], wU32.withUnsafeBytes { unsafe Data($0) }))
             addBF16("\(prefix).scales", [outF, groups], scVals)
             addBF16("\(prefix).biases", [outF, groups], biVals)
@@ -2733,8 +2739,9 @@ final class TalkerMetal4Tests: XCTestCase {
             if useF32 { addF32("\(prefix).weight", [vocab, dim], vals) } else { addBF16("\(prefix).weight", [vocab, dim], vals) }
         }
 
-        let hidden = (headDim == 128) ? 256 : 64
-        let inter = (headDim == 128) ? 256 : 128
+        // ExactTalker needs groups of 64 and the model's whole-head width.
+        let hidden = exactLayout ? 512 : (headDim == 128) ? 256 : 64
+        let inter = exactLayout ? 1_024 : (headDim == 128) ? 256 : 128
         let numLayers = numTalkerLayers, numQ = 4, numKV = 2
         let textVocab = 64, vocab = oddVocab ? 65 : 64
         let cpHidden = withMTP ? ((headDim == 128) ? 64 : 32) : hidden
@@ -2743,7 +2750,7 @@ final class TalkerMetal4Tests: XCTestCase {
         let cpQ = (cpHeadDimOverride == 128) ? 2 : 4
         let cpKV = (cpHeadDimOverride == 128) ? 1 : 2
         let cpHeadDim = cpHeadDimOverride ?? ((headDim == 128) ? 16 : (withMTP ? 8 : 16))
-        let cpVocab = predictorVocabulary ?? (oddVocab ? 33 : 32), cpHeads = uniformHeads ? 15 : 3, gs = 32
+        let cpVocab = predictorVocabulary ?? (oddVocab ? 33 : 32), cpHeads = uniformHeads ? 15 : 3, gs = exactLayout ? 64 : 32
         let headScale: Float = uniformHeads ? 0 : 0.25
 
         addQuant("talker.model.text_embedding", outF: textVocab, inF: hidden, bits: 8, gs: gs, scale: 0.4, forceQuant: true)
@@ -2758,7 +2765,8 @@ final class TalkerMetal4Tests: XCTestCase {
         for i in 0 ..< numLayers {
             let p = "talker.model.layers.\(i)"
             addNorm("\(p).input_layernorm.weight", hidden)
-            addQuant("\(p).self_attn.q_proj", outF: numQ * headDim, inF: hidden, bits: 8, gs: gs, scale: 0.18)
+            let queryBits = i == numLayers - 1 ? lastLayerAttentionBits : 8
+            addQuant("\(p).self_attn.q_proj", outF: numQ * headDim, inF: hidden, bits: queryBits, gs: gs, scale: 0.18)
             addQuant("\(p).self_attn.k_proj", outF: numKV * headDim, inF: hidden, bits: 8, gs: gs, scale: 0.18)
             addQuant("\(p).self_attn.v_proj", outF: numKV * headDim, inF: hidden, bits: 8, gs: gs, scale: 0.18)
             addQuant("\(p).self_attn.o_proj", outF: hidden, inF: numQ * headDim, bits: 8, gs: gs, scale: 0.18)

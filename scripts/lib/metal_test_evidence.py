@@ -18,6 +18,8 @@ RECEIPT = Path("config/metal4-synthetic-receipt.json")
 INSTALLED_PARITY = "AudioSealMetal4Tests/testRealInstalledAudioSealMatchesMLXCPUGoldenAndWindowedParity"
 SYNTHETIC_PARITY = "AudioSealMetal4Tests/testSyntheticGeneratorMatchesMLXCPUGoldenAndWindowedParityAndEdgeCases"
 NAX_TEST = "MimiCodecMetal4Tests/testApple10NAXMimiKernelsMatchCPUAndTiledReferenceAndResistTF32Drift"
+# These need the neural accelerators. A Metal 4 Mac without them still runs the rest.
+ACCELERATOR_TESTS = (NAX_TEST, "ExactKernelTests/testAcceleratorProductsComputeTheProduct")
 # Both functions require a Metal 4 device. The first compiles and inspects
 # the actual bundled shaders, the second dispatches the GPU known-answer test.
 GPU_TESTS = (
@@ -67,7 +69,7 @@ def roster() -> tuple[set[str], set[str]]:
                 or len(set(names)) != len(names)):
             raise ValueError("invalid Metal test identifiers")
     cpu, gpu = set(policy["cpu"]), set(policy["gpu"])
-    if cpu & gpu or not {*GPU_TESTS, NAX_TEST, SYNTHETIC_PARITY} <= gpu:
+    if cpu & gpu or not {*GPU_TESTS, *ACCELERATOR_TESTS, SYNTHETIC_PARITY} <= gpu:
         raise ValueError("invalid Metal test classification")
     return cpu, gpu
 
@@ -124,7 +126,7 @@ def validate(summary: dict, binding: dict, *, fallback: dict | None = None) -> t
     skipped = {name for name, outcome in outcomes.items() if outcome == "skipped"}
     if skipped - gpu:
         raise ValueError("unexpected CPU test skip")
-    if skipped != {NAX_TEST} and not set(GPU_TESTS).issubset(skipped):
+    if not skipped <= set(ACCELERATOR_TESTS) and not set(GPU_TESTS).issubset(skipped):
         raise ValueError("partial GPU execution or unexpected test skip")
     # The CI runner still builds the whole suite and executes its CPU tests.
     # No failure, missing test or different package can take this branch.

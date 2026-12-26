@@ -635,13 +635,40 @@ public final class Metal4Runtime {
         guard let ownerLibrary = functionOwners[name] else {
             throw Metal4Error.missingShaderFunction(name)
         }
+        let state = try makePipeline(named: name, in: ownerLibrary)
+        pipelines[name] = state
+        return state
+    }
+
+    /// Compiles one pipeline, with function constants when a kernel has them.
+    /// The caller owns the cache.
+    func makePipeline(
+        named name: String, in library: any MTLLibrary, constants: [ExactKernelLibrary.Constant] = [],
+        requiredThreads: Int? = nil
+    ) throws -> any MTLComputePipelineState {
         let start = compilationObserver == nil ? nil : Metal4SubmissionProfile.now()
         let fnDesc = MTL4LibraryFunctionDescriptor()
-        fnDesc.library = ownerLibrary
+        fnDesc.library = library
         fnDesc.name = name
 
         let pipeDesc = MTL4ComputePipelineDescriptor()
-        pipeDesc.computeFunctionDescriptor = fnDesc
+        if constants.isEmpty {
+            pipeDesc.computeFunctionDescriptor = fnDesc
+        } else {
+            let values = MTLFunctionConstantValues()
+            for constant in constants {
+                switch constant {
+                case .flag(let index, var value):
+                    unsafe values.setConstantValue(&value, type: .bool, index: index)
+                case .integer(let index, var value):
+                    unsafe values.setConstantValue(&value, type: .int, index: index)
+                }
+            }
+            let special = MTL4SpecializedFunctionDescriptor()
+            special.functionDescriptor = fnDesc
+            special.constantValues = values
+            pipeDesc.computeFunctionDescriptor = special
+        }
 
         let state: any MTLComputePipelineState
         do {
@@ -654,10 +681,10 @@ public final class Metal4Runtime {
         }
         try Metal4Capabilities.validatePipeline(
             name, width: state.threadExecutionWidth, maximumThreads: state.maxTotalThreadsPerThreadgroup,
-            staticBytes: state.staticThreadgroupMemoryLength, memoryLimit: capabilities.maxThreadgroupMemoryLength
+            staticBytes: state.staticThreadgroupMemoryLength, memoryLimit: capabilities.maxThreadgroupMemoryLength,
+            threads: requiredThreads
         )
         peakStaticThreadgroupBytes = max(peakStaticThreadgroupBytes, state.staticThreadgroupMemoryLength)
-        pipelines[name] = state
         compilationObserver?.recordPipeline(start: start)
         return state
     }
@@ -1114,10 +1141,10 @@ public final class Metal4Runtime {
     }
 
     internal static func findPrecompiledMetallibURL(
+        bundleName: String = "VocelloMetal4Shaders",
         candidateBundles: [Bundle]? = nil,
         siblingDirectories: [URL]? = nil
     ) -> URL? {
-        let bundleName = "VocelloMetal4Shaders"
         let preferredNames = ["vocello_metal4", "default"]
 
         func metallib(in bundle: Bundle) -> URL? {
@@ -1188,7 +1215,8 @@ public final class Metal4Runtime {
                let url = metallib(insideShaderBundleURL: nestedURL) {
                 return url
             }
-            if let direct = bundle.url(forResource: "vocello_metal4", withExtension: "metallib"),
+            if bundleName == "VocelloMetal4Shaders",
+               let direct = bundle.url(forResource: "vocello_metal4", withExtension: "metallib"),
                isRegularFile(at: direct) {
                 return direct
             }

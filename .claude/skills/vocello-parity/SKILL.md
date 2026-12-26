@@ -35,10 +35,24 @@ the accelerator path (`nax`) when the inner dimension is a multiple of 64, else 
 | --- | --- |
 | `qmv` | Exact dequantized weights, FP32 sum, one BF16 rounding |
 | split-K | Weights rounded to BF16, each partition rounded to BF16, then a BF16 running sum |
-| `nax` | Not reproduced yet. Phones need generation 18 |
+| `nax` | Exact when MLX's source is compiled for 26.2 or later, not for 26.0. Phones need generation 18 |
 
 The `nax` kernels are compiled from source inside the 3.2.1 binary, so the shipped metallib does not
-list them. The split-K rule was checked on the CPU against saved arrays, not on Metal.
+list them.
+
+**Do not write a kernel by hand to imitate one of these.** MLX's own source, compiled ahead of time,
+gave the recorded bits for 188 of the 189 kernels in one full request. The other one had no saved
+inputs. What decides the result is the build:
+
+- Safe math with fast FP32 functions, Metal 4.0. The files MLX ships precompiled (norms, vector
+  attention, random, convolution) also start with `#pragma METAL fp math_mode(fast)`.
+- 26.0 for the base kernels and 26.2 for the accelerator kernels, in two libraries.
+- On accelerator GPUs an FP32 matrix product runs in TF32: each factor loses its low 13 bits. This
+  sets the rotary phase of every prompt row. One-row steps use full FP32.
+
+The ported kernels are in `Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/ExactKernels`, and
+`ExactKernelRules` holds the choices. Joined steps are safe for plain BF16 operations as long as
+every separate rounding stays.
 
 ## Running a study
 

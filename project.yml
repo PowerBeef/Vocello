@@ -393,6 +393,12 @@ targets:
       - target: VocelloMetal4Shaders
         embed: false
         link: false
+      - target: VocelloExactShaders
+        embed: false
+        link: false
+      - target: VocelloExactAcceleratorShaders
+        embed: false
+        link: false
       - package: SwiftTransformers
         product: Tokenizers
       - package: SwiftTransformers
@@ -594,6 +600,65 @@ targets:
         MTL_FAST_MATH: NO
         MTL_MATH_MODE: SAFE
         MTL_MATH_FP32_FUNCTIONS: PRECISE
+        MTL_LANGUAGE_REVISION: Metal40
+        MTL_TREAT_WARNINGS_AS_ERRORS: YES
+
+  # The kernels shipped 3.2.1 ran, compiled ahead of time with MLX's settings:
+  # safe math and fast FP32 functions. The files MLX itself shipped precompiled
+  # switch to fast math in their own source. Only the CLI holds these bundles
+  # until the exact path becomes the product path.
+  VocelloExactShaders:
+    type: bundle
+    supportedDestinations: [iOS, macOS]
+    sources:
+      - path: Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/ExactKernels/Base
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.qwenvoice.exact-shaders
+        PRODUCT_NAME: VocelloExactShaders
+        MACOSX_DEPLOYMENT_TARGET: "26.0"
+        IPHONEOS_DEPLOYMENT_TARGET: "26.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
+        SKIP_INSTALL: YES
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGN_IDENTITY: ""
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Sources/VocelloMetal4Shaders-Info.plist
+        MTL_ENABLE_DEBUG_INFO: NO
+        MTL_FAST_MATH: NO
+        MTL_MATH_MODE: SAFE
+        MTL_MATH_FP32_FUNCTIONS: FAST
+        MTL_LANGUAGE_REVISION: Metal40
+        MTL_TREAT_WARNINGS_AS_ERRORS: YES
+
+  # Neural accelerator kernels. They round as 3.2.1 did only when compiled for
+  # 26.2, which is also the first system where MLX used them. A separate bundle
+  # keeps 26.0 and 26.1 supported.
+  VocelloExactAcceleratorShaders:
+    type: bundle
+    supportedDestinations: [iOS, macOS]
+    sources:
+      - path: Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/ExactKernels/Accelerator
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.qwenvoice.exact-accelerator-shaders
+        PRODUCT_NAME: VocelloExactAcceleratorShaders
+        MACOSX_DEPLOYMENT_TARGET: "26.2"
+        IPHONEOS_DEPLOYMENT_TARGET: "26.2"
+        TARGETED_DEVICE_FAMILY: "1"
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
+        SKIP_INSTALL: YES
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGN_IDENTITY: ""
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Sources/VocelloMetal4Shaders-Info.plist
+        MTL_ENABLE_DEBUG_INFO: NO
+        MTL_FAST_MATH: NO
+        MTL_MATH_MODE: SAFE
+        MTL_MATH_FP32_FUNCTIONS: FAST
         MTL_LANGUAGE_REVISION: Metal40
         MTL_TREAT_WARNINGS_AS_ERRORS: YES
 

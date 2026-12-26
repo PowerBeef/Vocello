@@ -19,6 +19,7 @@ let package = Package(
             path: "Sources/VocelloMetal4Core",
             exclude: [
                 "Shaders",
+                "ExactKernels",
             ],
             swiftSettings: [
                 .treatAllWarnings(as: .error),

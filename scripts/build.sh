@@ -374,15 +374,19 @@ build_cli() {
         echo "error: vocello binary not found at $CLI_BUILT" >&2
         exit 1
     fi
-    local cli_metal4_bundle="$DERIVED_DATA/Build/Products/Release/VocelloMetal4Shaders.bundle"
-    if [ ! -s "$cli_metal4_bundle/Contents/Resources/default.metallib" ]; then
-        echo "error: required AOT Metal 4 shader library is missing or empty beside CLI: $cli_metal4_bundle/Contents/Resources/default.metallib" >&2
-        return 1
-    fi
-    if find "$cli_metal4_bundle" -name '*.metal' -print -quit | grep -q .; then
-        echo "error: CLI shader bundle must not contain raw .metal shader sources: $cli_metal4_bundle" >&2
-        return 1
-    fi
+    # The exact-kernel bundles hold what 3.2.1 ran. Only this CLI build has them.
+    local shader_bundle cli_metal4_bundle
+    for shader_bundle in VocelloMetal4Shaders VocelloExactShaders VocelloExactAcceleratorShaders; do
+        cli_metal4_bundle="$DERIVED_DATA/Build/Products/Release/$shader_bundle.bundle"
+        if [ ! -s "$cli_metal4_bundle/Contents/Resources/default.metallib" ]; then
+            echo "error: required AOT Metal 4 shader library is missing or empty beside CLI: $cli_metal4_bundle/Contents/Resources/default.metallib" >&2
+            return 1
+        fi
+        if find "$cli_metal4_bundle" \( -name '*.metal' -o -name '*.h' \) -print -quit | grep -q .; then
+            echo "error: CLI shader bundle must not contain raw Metal shader sources: $cli_metal4_bundle" >&2
+            return 1
+        fi
+    done
     # Run IN PLACE: the AOT Metal 4 shader bundle (VocelloMetal4Shaders.bundle,
     # holding default.metallib) and the other SPM resource bundles live next to
     # this binary; copying it elsewhere breaks metallib lookup. Expose a convenience

@@ -174,6 +174,11 @@ cmd_metal_test {args}
                             dict(receipt, gpuToolchain={"xcode": "27.2", "swift": "6.4.4"})):
                 with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                     metal.validate(unavailable, source, fallback=invalid)
+        # A Metal 4 Mac without accelerators skips every accelerator test and nothing else.
+        rows = {n: "skipped" if n in metal.ACCELERATOR_TESTS else "passed" for n in cpu | gpu}
+        log = runtime_log(*[(name.replace("/", " "), result) for name, result in rows.items()])
+        self.assertEqual(metal.validate(xctest_summary.summarize(log, require_complete=True), source,
+                                        fallback=receipt), (receipt, False))
         for partial in (summary("passed", "skipped", "passed", "passed"),
                         summary("failed", "skipped", "skipped", "passed"),
                         summary("skipped", "skipped", "skipped", "failed"),

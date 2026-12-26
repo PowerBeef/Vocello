@@ -29,6 +29,24 @@ All five neural runtime stages execute directly on Metal 4 with IEEE-safe floati
   [memory policy](../../docs/ARCHITECTURE.md#45-memory-policy) for pressure and failure handling.
 - **Ahead-of-time Metal 4 shaders (`VocelloMetal4Shaders.bundle/default.metallib`).** All `.metal` kernels under `Sources/VocelloMetal4Core/Shaders/` compile ahead of time into the `VocelloMetal4Shaders` bundle target in `project.yml`. Shipping macOS, CLI, and iOS binaries load `default.metallib` directly with zero runtime shader source compilation and zero bundled `.metal` sources on iOS (App Store Guideline 2.5.19). Standalone package tests compile the shader directory on demand for standalone package development only.
 
+## Exact 3.2.1 kernels
+
+MLX picks a kernel from the row count, matrix shape, GPU generation and system version, and each
+kernel rounds differently. `ExactKernelRules` makes the same choices, `ExactKernelLibrary` loads the
+kernels and `ExactTalker` runs the 28 layers with BF16 activations and cache. The engine does not
+call this path yet, and no app or packaged CLI contains its shader bundles.
+
+- `ExactKernels/Upstream/` holds MLX's own MIT-licensed kernel sources from the mlx-swift revision
+  that 3.2.1 pinned, with their licence. They are never edited. `scripts/vendor_mlx_kernels.py
+  --check` proves it.
+- `ExactKernels/Base/` instantiates the kernels the model uses, plus Vocello's own joined steps, for
+  26.0 (`VocelloExactShaders`). `ExactKernels/Accelerator/` holds the neural accelerator kernels
+  (`VocelloExactAcceleratorShaders`), built for 26.2 because an older target changes their rounding.
+- Both bundles need safe math with fast FP32 functions. A joined kernel must keep every BF16
+  rounding that MLX's separate operations had.
+- On accelerator GPUs MLX computed the prompt's rotary phase in TF32, which keeps 11 significant
+  bits. One-row steps used full FP32. `ExactKernelRules.phaseFactorMask` keeps that difference.
+
 ## Build hygiene and concurrency
 
 `Package.swift` enforces Swift 6.2 tools with strict memory safety (`strictMemorySafety()`), warnings-as-errors (`treatAllWarnings(as: .error)`), `MemberImportVisibility`, `NonisolatedNonsendingByDefault`, and `InferIsolatedConformances` on both `VocelloMetal4Core` and `VocelloMetal4CoreTests`. In the product, `Metal4SpeechEngineActor` (`Sources/QwenVoiceCore/Metal4SpeechEngineActor.swift`) binds a dedicated `DispatchSerialQueue` executor so synchronous GPU waits never run on `MainActor` or Swift's cooperative thread pool.

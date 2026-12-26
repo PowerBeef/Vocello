@@ -100,7 +100,7 @@ copying evidence. Offline triage verifies that the verdict, receipt and summary
 belong to that run. Older receipts lack this extra binding.
 
 The full local synthetic lane requires every test to pass. The independent
-`config/metal4-synthetic-tests.json` roster currently lists 15 CPU and 76
+`config/metal4-synthetic-tests.json` roster currently lists 21 CPU and 81
 hardware-dependent cases. Review it whenever tests move, change names or gain a
 hardware requirement. Full results and replacement receipts must match the entire
 roster. No CPU skip qualifies for hardware fallback. Focused methods must appear
@@ -122,8 +122,8 @@ Focused and installed-model runs cannot update the receipt.
 
 The required Mac push job and the nightly Metal job run `metal-test --ci`. They compile and
 run the synthetic package on the runner. A complete execution needs no fallback. When both
-hardware checks (shader compilation and Philox dispatch) skip, or only the Apple10 NAX
-case skips, CI requires the matching reviewed Mac receipt and reports the skipped count.
+hardware checks (shader compilation and Philox dispatch) skip, or only the neural
+accelerator cases skip, CI requires the matching reviewed Mac receipt and reports the skipped count.
 The run keeps the actual runner counts and execution route in `metal-execution.json`.
 An absent receipt on that route, a failed case, a missing hardware check or a changed
 test set blocks it. The receipt is a source-bound local result reviewed with the code.

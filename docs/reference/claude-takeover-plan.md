@@ -13,7 +13,9 @@ sourceOfTruth:
 
 **Status, December 26, 2026.** Phase 0 is done, including the removal of the Codex and Antigravity
 files. The [Claude Code setup](development-workflow.md#claude-code-setup-and-tool-routing) describes
-the result. Later phases still need the decisions listed at the end.
+the result. Phase 1 has recorded every operation of one Clone request. Phase 2 has started: the
+ported Talker matches that recording, as the [checkpoint](../development-progress.md#resume-now)
+describes. Phases 3 and 4 still need the decisions listed at the end.
 `config/roadmap.json` assigns the work. The review covered `0bd7112f` and changed no product code.
 
 ## What the review found
@@ -42,7 +44,7 @@ On this Mac (`applegpu_g18g`), for a 2,048 by 2,048 projection:
 | --- | --- | --- |
 | 1 to 32 | `qmv` | Exact dequantized weights, FP32 sum, one BF16 rounding |
 | 55 | `qmm_t_splitk`, four parts | BF16 weights, each part rounded to BF16, then a BF16 running sum |
-| 236 | `qmm_t_nax` | Neural accelerator path. Not tested yet |
+| 236 | `qmm_t_nax` | Neural accelerator path. Exact with MLX's source built for 26.2 |
 
 A CPU calculation using the MLX inputs saved in `r400-10-f0-text-body-dec24-01` tested the rule:
 
@@ -53,7 +55,7 @@ A CPU calculation using the MLX inputs saved in `r400-10-f0-text-body-dec24-01` 
 
 The three-row role and special-token groups gave the opposite result: `qmv` matched every value.
 This accounts for the FC2 difference that the checkpoint planned to chase next. The one remaining
-FC2 value is unexplained; CPU summation order is a possible cause. Scripts and results are in the
+FC2 value came from the CPU model: MLX's own split-K kernel later matched on Metal. Scripts and results are in the
 private study `r400-10-splitk-dec26-01`. This is a CPU model of the kernel, not a Metal result.
 
 ### Other causes to remove
@@ -197,6 +199,6 @@ same source thresholds, but its numerical results are untested. Older GPUs and O
 | Decision | Recommendation | Needed before |
 | --- | --- | --- |
 | Remove Codex and Antigravity files | Done on December 26, 2026 | Phase 0, step 9 |
-| Lift the BF16, Philox and FP16-cache decisions for parity work | Yes | Phase 2 |
+| Lift the BF16, Philox and FP16-cache decisions for parity work | Done on December 26, 2026, behind an internal path that is off by default | Phase 2 |
 | Accept a sample-exact match to 3.2.1 in place of an RF-57 quality screen | Yes, only for exact matches | Phase 3 |
 | Free disk space from the 115 GiB of private studies | Done on December 26, 2026. 17.65 GiB of large model and audio files removed, results kept | Phase 1 |

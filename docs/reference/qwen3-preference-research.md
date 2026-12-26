@@ -110,7 +110,7 @@ each. Both showed variation in recognizer agreement. There were 1,580
 deliveries overall. Six other plans without a complete set of same-folder
 stage analyses were excluded from this count, including those reusing
 external references. No cross-study matching. The [earlier seven-study
-total](../development-progress.md#december-16-2026--optional-mac-voice-controls-and-qwen3-preparation)
+total](https://github.com/PowerBeef/Vocello/blob/0bd7112f/docs/development-progress.md#december-16-2026--optional-mac-voice-controls-and-qwen3-preparation)
 used a different selection. All of this is evaluation material. Never
 reuse even an attractive pair as a training example.
 
@@ -144,7 +144,7 @@ returned 0 and strict gates returned 4 (`NOT_ASSESSED`) on recheck.
 A disagreement is a reason to inspect a reading. A match can still
 conceal a mispronunciation or a different speaker.
 
-Two [local findings](../development-progress.md#december-16-2026--optional-mac-voice-controls-and-qwen3-preparation)
+Two [local findings](https://github.com/PowerBeef/Vocello/blob/0bd7112f/docs/development-progress.md#december-16-2026--optional-mac-voice-controls-and-qwen3-preparation)
 matter especially. Transcript conditioning improved speaker similarity
 in 31 of 34 Clone comparisons while losing five exact wording outcomes
 and gaining one. The verifier accepted 21 of 279 queries with the right

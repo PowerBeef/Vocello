@@ -54,7 +54,7 @@ The [roadmap](../ROADMAP.md) supersedes the earlier implementation instructions.
   voices shared one target script per language. One semitone describes
   that study only. Opposite instructions let us test a specific acoustic
   change while holding the script and intended speaker fixed.
-- **Keep the limits visible.** The [original Mac study](../development-progress.md#december-16-2026--optional-mac-voice-controls-and-qwen3-preparation)
+- **Keep the limits visible.** The [original Mac study](https://github.com/PowerBeef/Vocello/blob/0bd7112f/docs/development-progress.md#december-16-2026--optional-mac-voice-controls-and-qwen3-preparation)
   covered 30 language and mode combinations with 611 deliveries from
   620 requests, three refusals and six missing references. Both the
   pitch study (`89ad`) and the main voice stage (`a051`) returned
@@ -318,7 +318,7 @@ accent authenticity. Keep these unassessed without suitable evidence.
 The original weights remain unchanged. The source decision grants no
 permission for training, cloud processing or device use.
 
-The [Korean selection study](../development-progress.md#december-18-2026--korean-long-form-selection-across-seeds)
+The [Korean selection study](https://github.com/PowerBeef/Vocello/blob/0bd7112f/docs/development-progress.md#december-18-2026--korean-long-form-selection-across-seeds)
 finished on December 18. It missed both affected second sections.
 Keep the 300-unit default and all evaluation material outside training.
 Follow the [current checkpoint](../development-progress.md#resume-now) for engine work.

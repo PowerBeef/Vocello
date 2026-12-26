@@ -2782,7 +2782,7 @@ PCM for the model.
    comparison even if both orders favor the same reading. A clipped
    excerpt cannot establish that the complete recording stops abruptly.
 
-The [December 15 pilot](../development-progress.md#december-15-2026--model-listening-pilot) used only
+The [December 15 pilot](https://github.com/PowerBeef/Vocello/blob/0bd7112f/docs/development-progress.md#december-15-2026--model-listening-pilot) used only
 the blind, delivery and paired fields. It did not run full Q1 or Q2, disclose
 a script to the judge, evaluate speaker identity or qualify a new axis.
 

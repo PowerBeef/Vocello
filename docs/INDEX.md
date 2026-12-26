@@ -8,7 +8,7 @@
 ## docs
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): System architecture — pure Swift 6 + Metal 4 engine core, the in-process request lifecycle on macOS and iOS, model management, telemetry layers, and the engine invariants each surface must preserve.
-- [development-progress.md](development-progress.md): Current resume checkpoint; config/roadmap.json owns open work, config/roadmap-archive.json holds finished work, and older narrative lives in git history.
+- [development-progress.md](development-progress.md): Current resume checkpoint. config/roadmap.json owns open work, config/roadmap-archive.json holds finished work, and older checkpoints live in Git history.
 
 ## docs/reference
 

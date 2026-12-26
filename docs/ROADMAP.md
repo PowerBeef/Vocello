@@ -28,11 +28,11 @@ Narrative authority: [`docs/development-progress.md`](development-progress.md)
 
 **Progress on `R400-10` · 2026-12-26**
 
-**Private replays.** On French Clone frame 0, the [connected predictor](reference/metal4-mlx-audio-comparison.md#one-complete-predictor-frame-matches-mlx) matched 30,720 scores and 15 choices using the saved MLX state, primary 444 and recorded draws. All 12,288 final values on six short prompt rows and 112,640 lookup values on 55 text rows matched.
+**Cause of the prompt differences.** MLX picks a quantized kernel from the row count, matrix shape, GPU generation and OS, and each rounds differently. A CPU model of its split-K kernel matched 112,640 of 112,640 FC1 values and 112,639 of 112,640 FC2 values on 55 saved prompt rows. This is not a Metal result.
 
-**Next on Mac.** [Rounding the final projection to BF16](reference/metal4-mlx-audio-comparison.md#first-fc2-difference-after-bf16-rounding) matched channels 0 and 1 of reference row 0. Channel 2 still differed by three BF16 steps. Compare the saved SiLU outputs for this row from channel 0. Stop at the first difference and check rounding there. No build or generation is needed. Keep the 39 differing Clone reference codes separate.
+**Next.** The [parity plan](reference/claude-takeover-plan.md) ports whole kernel families instead of comparing single values. Its Phase 0 (Claude Code setup) is approved. Phase 1, one recording of every 3.2.1 operation for a request, needs maintainer approval.
 
-**Still open.** The full Talker state differs. The [independent comparison](reference/metal4-mlx-audio-comparison.md#first-decision-on-the-bounded-mac-comparison) matched 0 of 22 delivered recordings sample for sample. Efficiency remains unverified. Production and QC are unchanged. Keep 3.2.1 public and 4.0 on hold.
+**Still open.** The [independent comparison](reference/metal4-mlx-audio-comparison.md#first-decision-on-the-bounded-mac-comparison) matched 0 of 22 delivered recordings sample for sample. Efficiency remains unverified. Production and QC are unchanged. Keep 3.2.1 public and 4.0 on hold.
 
 - **`R400-10`** (in-flight) — Match 3.2.1 output and retain Metal 4 performance on the same workload.
   gate: Compare independent generations on the same device with identical model files, text, voice or reference, settings and seed. Match the delivery or refusal outcome. For delivered speech, require identical sample rate, channel count, length and every final PCM sample, including complete joined recordings. Exclude file metadata. Similar scores, matching transcripts or replayed codes alone cannot establish parity. Preserve time to first audio, sustained generation speed, peak physical memory and energy efficiency against comparable optimized Metal 4 results. Report unverified cases and performance tradeoffs explicitly. MLX is the reference only.

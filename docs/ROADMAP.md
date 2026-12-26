@@ -26,11 +26,11 @@ Narrative authority: [`docs/development-progress.md`](development-progress.md)
 
 ### Open items in detail
 
-**Progress on `R400-10` · 2026-12-24**
+**Progress on `R400-10` · 2026-12-26**
 
-**Verified in private replays.** On French Clone frame 0, the [connected predictor](reference/metal4-mlx-audio-comparison.md#one-complete-predictor-frame-matches-mlx) matched 30,720 scores and 15 choices using the saved MLX state, primary 444 and recorded draws. The [six short prompt rows](reference/metal4-mlx-audio-comparison.md#second-q4-text-projection) matched all 12,288 final values. The [55 reference and target rows](reference/metal4-mlx-audio-comparison.md#first-difference-in-the-55-text-rows) matched all 112,640 lookup values.
+**Private replays.** On French Clone frame 0, the [connected predictor](reference/metal4-mlx-audio-comparison.md#one-complete-predictor-frame-matches-mlx) matched 30,720 scores and 15 choices using the saved MLX state, primary 444 and recorded draws. All 12,288 final values on six short prompt rows and 112,640 lookup values on 55 text rows matched.
 
-**Next on Mac.** The first projected reference value matched after BF16 rounding. Use the saved rows to find the first difference that survives rounding. No rebuild or generation is needed. Keep the 39 differing Clone reference codes separate.
+**Next on Mac.** [Rounding the final projection to BF16](reference/metal4-mlx-audio-comparison.md#first-fc2-difference-after-bf16-rounding) matched channels 0 and 1 of reference row 0. Channel 2 still differed by three BF16 steps. Compare the saved SiLU outputs for this row from channel 0. Stop at the first difference and check rounding there. No build or generation is needed. Keep the 39 differing Clone reference codes separate.
 
 **Still open.** The full Talker state differs. The [independent comparison](reference/metal4-mlx-audio-comparison.md#first-decision-on-the-bounded-mac-comparison) matched 0 of 22 delivered recordings sample for sample. Efficiency remains unverified. Production and QC are unchanged. Keep 3.2.1 public and 4.0 on hold.
 

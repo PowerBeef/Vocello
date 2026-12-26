@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-24
+reviewed: 2026-12-26
 summary: Retained Mac comparisons between Metal 4 and the released MLX engine, including sampling differences, speech regressions and completed experiments.
 sourceOfTruth:
   - Sources/VocelloCLI/CLIBatchExecution.swift
@@ -1906,10 +1906,8 @@ at row 9 of the complete prompt (zero-based).
 | Tagged MLX BF16 | 0.04833984375 |
 | Metal rounded once to BF16 | 0.04833984375 |
 
-We stopped there. The other 112,639 projected values remain
-uncompared across engines, including the entire target. This one
-value cannot establish whether grouping affects the result or
-where the projection first diverges internally.
+The first comparison stopped there. The [rounded comparison](#first-fc2-difference-after-bf16-rounding)
+below resumes at the same value.
 
 **Controls.** Each build reproduced its own previous 2,048-value
 Talker state and 236-row input. Within each engine, adding its own
@@ -1918,12 +1916,43 @@ in those 55 prompt rows. The MLX readback excluded the appended
 end token and matched its separately recomputed FC2 output. The
 captures stopped before sampling. No shipping or QC code changed.
 
-**Resume.** Verify `r400-10-f0-text-body-dec24-01/evidence.sha256`
-and the model links. The study retains the two unpadded Metal groups,
-the combined tagged rows, intermediate values and the stop record.
-Use the saved rows to locate the first difference that survives
-rounding Metal to BF16. No build or new capture is needed for that
-comparison.
+## First FC2 difference after BF16 rounding
+
+**December 26 · Rounding the final Metal output alone fails at reference
+row 0, channel 2.** This is prompt row 9, before codec padding. All indices
+are zero-based. We verified the saved 38 reference and 17 target rows,
+excluded the appended MLX end token and rounded each tested Metal FP32
+value to the nearest BF16 value with ties to even. Channels 0 and 1
+matched tagged MLX 3.2.1 bit for bit. We stopped at channel 2.
+
+| Reference row 0, channel 2 | Value | Bits stored as FP32 |
+| --- | ---: | --- |
+| Metal FC2 | 0.006270682439208031 | `0x3bcd7a4c` |
+| Metal after rounding | 0.006256103515625 | `0x3bcd0000` |
+| Tagged MLX FC2 | 0.00616455078125 | `0x3bca0000` |
+
+The gap is exactly three BF16 steps at this magnitude. A second check
+selected the closer of the two neighboring BF16 values for each of the
+three channels. It confirmed the same result. Adding each engine's own
+codec padding reproduced all three values in its saved Talker input.
+The other 112,637 outputs, including the entire target, remain untested
+with this rounding rule.
+
+This rules out a fix limited to rounding the FC2 readback on this row.
+It leaves the input to FC2, the projection arithmetic and the effect
+of grouping open. The effect on speech is unknown. Each output channel
+uses the full input row, so the next comparison starts at **channel 0**
+of the saved SiLU outputs for reference row 0. Compare Metal's captured
+FC2 input with the tagged MLX recomputation that reproduced the original
+FC2 output. Check whether BF16 rounding removes the first difference.
+
+**Recovery.** At `732963da` we verified all 8,117 entries in 44 prior
+manifests and the 16 model links in `r400-10-f0-text-body-dec24-01`.
+That study holds the projections and the intermediate arrays
+`metal-01/bodyRows38Mid.json` and `mlx-01/bodyMid.json`. Verify its
+`evidence.sha256` and the five entries in
+`r400-10-f0-text-rounded-dec26-01/evidence.sha256` before reuse.
+No build, generation or QC changes were needed.
 
 ## Historical overview
 

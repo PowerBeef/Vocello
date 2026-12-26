@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-24
+reviewed: 2026-12-26
 summary: Current resume checkpoint; config/roadmap.json owns open work, config/roadmap-archive.json holds finished work, and older narrative lives in git history.
 sourceOfTruth:
   - config/roadmap.json
@@ -23,7 +23,7 @@ and energy advantages, especially on iPhone. The reference includes readings
 where 3.2.1 makes mistakes. A different reading with the same transcript still
 falls short of exact reproduction.
 
-**December 24 · Private Metal replay checkpoint through `8c390c08`.**
+**December 26 · Private replay evidence checked at `732963da`.**
 The first French cross-language Clone on frame 0 is the control.
 The following results come from separate replays. The shipping engine
 and QC harness are unchanged.
@@ -32,12 +32,14 @@ and QC harness are unchanged.
 | --- | --- |
 | [Connected predictor](reference/metal4-mlx-audio-comparison.md#one-complete-predictor-frame-matches-mlx) | 30,720 scores and 15 choices matched using the saved MLX Talker state, primary 444 and recorded draws. |
 | [Role and special tokens](reference/metal4-mlx-audio-comparison.md#second-q4-text-projection) | All 12,288 final projection values matched from saved Metal SiLU activations. |
-| [Reference and target text](reference/metal4-mlx-audio-comparison.md#first-difference-in-the-55-text-rows) | All 112,640 Q8 lookup values matched across 38 reference and 17 target rows. The first projected value differed in FP32 and matched after BF16 rounding. |
+| [Reference and target text](reference/metal4-mlx-audio-comparison.md#first-difference-in-the-55-text-rows) | All 112,640 Q8 lookup values matched across 38 reference and 17 target rows. |
+| [Final projection before codec padding](reference/metal4-mlx-audio-comparison.md#first-fc2-difference-after-bf16-rounding) | After BF16 rounding, reference row 0 matched at channels 0 and 1. Channel 2 remained three BF16 steps above MLX. The comparison stopped there with 112,637 outputs untested. |
 
-**Next on Mac.** Compare the saved FC2 projections before codec padding,
-rounding Metal to BF16. Start at reference row 0, channel 0 as a control,
-then stop at the first difference that survives rounding. The remaining
-112,639 values have yet to be compared. No build or generation is needed.
+**Next on Mac.** Compare the saved SiLU outputs feeding the second
+projection (FC2) for reference row 0. Start at input channel 0 because
+each output uses all 2,048 inputs. Stop at the first bit difference and
+check whether rounding that Metal value to BF16 removes it. Use the tagged
+MLX recomputation as the control. No build or generation is needed.
 Metal projects the two groups separately. MLX combines them. Keep the 39
 differing Clone reference codes separate. The full Talker state still differs.
 
@@ -49,15 +51,16 @@ the [independent comparison](reference/telemetry-and-benchmarking.md#compare-shi
 as the output check. Keep the same seeds and follow RF-57 before changing
 samples. No efficiency, quality or device conclusion follows from this run.
 
-**December 24 · Local recovery.** All 8,117 files verified across 44 parity
-studies, including the failed launches. Resume from
-`r400-10-f0-text-body-dec24-01`. Preserve the predictor control
+**December 26 · Local recovery.** All 8,122 entries verified across 45 parity
+studies, including the failed launches. Check the five entries in
+`r400-10-f0-text-rounded-dec26-01/evidence.sha256` and resume from the
+saved arrays in `r400-10-f0-text-body-dec24-01`. Preserve the predictor control
 `r400-10-f0-three-dec24-01` and
 [both local archive sets](reference/privacy-storage.md#safe-cleanup-and-recovery).
 No extraction is needed. The two warm [replay builds](reference/development-workflow.md#private-replay-builds)
 used 2.47 GiB of the 5 GiB cache budget. Verify product hashes before
-reuse. The latest patches are `metal.patch` and `mlx.patch` in the
-current study. The three-row shader patch remains in
+reuse. The latest patches are `metal.patch` and `mlx.patch` in
+`r400-10-f0-text-body-dec24-01`. The three-row shader patch remains in
 `r400-10-f0-text-wide-dec24-01/wide.patch`.
 The tagged package seed is
 `build/private/qc/r400-10-f0-layers-dec23-01/mlx`. The local reserve is now

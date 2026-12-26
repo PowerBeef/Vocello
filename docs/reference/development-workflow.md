@@ -619,6 +619,11 @@ scripts/dev.sh replay-build mlx --study example-01 \
   --packages-from build/private/qc/r400-10-f0-layers-dec23-01/mlx --plan
 ```
 
+   To observe MLX itself, pass `--mlx-patch` with a patch rooted at the mlx-swift
+   checkout. Only existing C++ host sources under `Source/Cmlx/mlx/mlx` may change.
+   Kernel sources are refused because they are the reference. The builder edits the
+   slot's private checkout for one build, restores it and refuses a checkout that
+   already has changes. Prove that such a build still gives the signed PCM.
 4. A cold slot needs a matching lockfile and populated Xcode package store.
    Point `--packages-from` at the source root containing the project lockfile.
    The default is the main checkout. A warm slot uses its own store. If the
@@ -654,7 +659,7 @@ before reclaiming space. The 5 GiB budget excludes retained study files.
 `AGENTS.md` owns the working agreement: the edit-verify-commit loop, push and authorization rules and
 the review routing. `native-engineering.md` (Swift/runtime) and `tooling-and-evidence.md` (contracts,
 CI, debugging, benchmarks, release) are referenced by glob-triggered domain rules under
-`.agents/plugins/vocello/rules/` when matching files are touched. Read them directly when planning.
+`.claude/rules/` when matching files are touched. Read them directly when planning.
 
 The Swift review (`vocello-swift-review`) checks the policy boundaries, then test adequacy for every
 behavioural change: a test that fails when the fix is reverted, fakes that reach the changed code,

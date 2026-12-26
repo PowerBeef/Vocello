@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -90,6 +91,45 @@ class StorageTests(unittest.TestCase):
         for name in ["scripts/dev.sh", "Packages/Package.swift", "Sources/../file.swift"]:
             with self.subTest(name=name), self.assertRaises(ValueError):
                 replay.patch_paths(f"--- a/{name}\n+++ b/{name}\n@@ -1 +1 @@\n-x\n+y\n".encode())
+
+    def test_mlx_patch_allows_host_sources_only(self):
+        base = "Source/Cmlx/mlx/mlx/"
+        def change(name):
+            return f"--- a/{name}\n+++ b/{name}\n@@ -1 +1 @@\n-x\n+y\n".encode()
+        name = base + "backend/metal/eval.cpp"
+        self.assertEqual(replay.patch_paths(change(name), replay.mlx_host_source), [name])
+        for name in [base + "backend/metal/kernels/quantized.h", base + "backend/metal/jit/includes.h",
+                     base + "backend/metal/kernels/quantized.metal", "Package.swift", "Sources/MLX/Ops.swift"]:
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                replay.patch_paths(change(name), replay.mlx_host_source)
+
+    def test_mlx_checkout_is_restored_after_failure_and_refused_when_dirty(self):
+        def run(*args):
+            subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True)
+        source = self.root / "eval.cpp"
+        source.write_text("original\n")
+        source.chmod(0o444)
+        run("init", "-q")
+        run("add", "eval.cpp")
+        run("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "seed")
+
+        def apply(*_args, data):
+            source.unlink()
+            source.write_bytes(data)
+            return b""
+
+        with patch.object(replay, "ROOT", self.root), patch.object(replay, "git", side_effect=apply):
+            with self.assertRaisesRegex(ValueError, "fixture"):
+                with replay.patched_package(self.root, b"patched\n", ["eval.cpp"]):
+                    self.assertEqual(source.read_text(), "patched\n")
+                    raise ValueError("fixture")
+            self.assertEqual(source.read_text(), "original\n")
+            self.assertEqual(source.stat().st_mode & 0o777, 0o444)
+            source.unlink()
+            source.write_text("left behind\n")
+            with self.assertRaisesRegex(ValueError, "local changes"), \
+                    replay.patched_package(self.root, b"", []):
+                self.fail("a changed checkout must be refused")
 
     def test_slot_reuse_and_failure_preserve_cache(self):
         # Supply an empty archive stand-in. No compiler, source checkout or network.

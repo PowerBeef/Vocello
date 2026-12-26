@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import fcntl
 import hashlib
 import json
@@ -15,7 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from typing import Iterator
+from typing import Callable, Iterator
 
 from build_output_policy import load_policy
 from lib.storage_preflight import GIB, developer_limits
@@ -27,6 +27,8 @@ LOCKFILE = Path("QwenVoice.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Pa
 PACKAGES = Path("build/cache/xcode/source-packages")
 OPTIMIZED = Path("build/cache/xcode/macos-optimized")
 ENGINES = ("metal", "mlx")
+MLX = Path("checkouts/mlx-swift")
+MLX_SOURCE = Path("Source/Cmlx/mlx/mlx")
 
 
 def digest(path: Path) -> str:
@@ -49,8 +51,19 @@ def git(*args: str, data: bytes | None = None) -> bytes:
                           stdout=subprocess.PIPE, check=True).stdout
 
 
-def patch_paths(patch: bytes) -> list[str]:
-    """Only existing Swift and Metal sources may be edited. Never patch tooling."""
+def project_source(path: Path) -> bool:
+    return (path.is_relative_to("Sources") or (path.is_relative_to("Packages") and "Sources" in path.parts)
+            ) and path.suffix in {".swift", ".metal"}
+
+
+def mlx_host_source(path: Path) -> bool:
+    """Host C++ only. The kernels are the reference, so none of their sources may change."""
+    return (path.is_relative_to(MLX_SOURCE) and path.suffix in {".cpp", ".h"}
+            and not {"kernels", "jit"} & set(path.parts))
+
+
+def patch_paths(patch: bytes, allowed: Callable[[Path], bool] = project_source) -> list[str]:
+    """Only existing sources the predicate allows may be edited. Never patch tooling."""
     if not patch:
         return []
     require(not git("apply", "--summary", "-", data=patch), "no moves, mode changes or new files")
@@ -60,9 +73,7 @@ def patch_paths(patch: bytes) -> list[str]:
     for name in paths:
         path = Path(name)
         require(path.as_posix() == name and ".." not in path.parts
-                and (path.is_relative_to("Sources") or (
-                    path.is_relative_to("Packages") and "Sources" in path.parts))
-                and path.suffix in {".swift", ".metal"}, "expected a source-only patch")
+                and allowed(path), "expected a source-only patch")
     return paths
 
 
@@ -92,6 +103,32 @@ def checkout(slot: Path, commit: str, patch: bytes, paths: list[str]) -> Iterato
             if owned(work / "build").exists():
                 (work / "build").rename(cached)
             work.rename(stage)
+
+
+def require_pristine(package: Path) -> None:
+    """An interrupted recorder build must never pass its edits to a later replay."""
+    state = subprocess.run(["git", "-C", str(owned(package)), "status", "--porcelain", "--ignore-submodules=none"],
+                           stdout=subprocess.PIPE, check=True).stdout
+    require(not state, "MLX package checkout has local changes, inspect before reuse")
+
+
+@contextmanager
+def patched_package(package: Path, patch: bytes, paths: list[str]) -> Iterator[None]:
+    """Edit the slot's private MLX checkout for one build, then restore it byte for byte."""
+    require_pristine(package)
+    saved = {owned(package / name): (package / name).stat().st_mode & 0o777 for name in paths}
+    originals = {path: path.read_bytes() for path in saved}
+    try:
+        if patch:
+            git("apply", "--no-index", "--directory=" + str(package.relative_to(ROOT)), "-", data=patch)
+        yield
+    finally:
+        # New modification times make the next build compile the originals again.
+        for path, mode in saved.items():
+            path.unlink(missing_ok=True)
+            path.write_bytes(originals[path])
+            path.chmod(mode)
+        require_pristine(package)
 
 
 def verify_products(work: Path, engine: str, evidence: Path, retain: bool) -> dict[str, str]:
@@ -160,6 +197,9 @@ def build(args: argparse.Namespace) -> None:
     pins = git("show", f"{commit}:{LOCKFILE}")
     patch = args.patch.read_bytes() if args.patch else b""
     paths = patch_paths(patch)
+    mlx_patch = args.mlx_patch.read_bytes() if args.mlx_patch else b""
+    require(args.engine == "mlx" or not mlx_patch, "only the mlx engine has an MLX package")
+    mlx_paths = patch_paths(mlx_patch, mlx_host_source)
     warm = owned(slot / PACKAGES).is_dir()
     marker = owned(slot / ".package-sha256")
     require(not os.path.lexists(slot / "work"), "interrupted workspace, inspect before reuse")
@@ -176,6 +216,7 @@ def build(args: argparse.Namespace) -> None:
     limit = limits["replayBudgetGiB"] * GIB
     plan = {"engine": args.engine, "commit": commit, "warm": warm, "sources": paths,
             "patchSHA256": hashlib.sha256(patch).hexdigest(), "pinsSHA256": hashlib.sha256(pins).hexdigest(),
+            "mlxSources": mlx_paths, "mlxPatchSHA256": hashlib.sha256(mlx_patch).hexdigest(),
             "command": "scripts/build.sh cli-optimized", "retainProducts": args.retain_products}
     if args.plan:
         print(json.dumps({**plan, "cacheBytes": check_budget(cache, floor, limit)}, sort_keys=True))
@@ -194,12 +235,14 @@ def build(args: argparse.Namespace) -> None:
         evidence.mkdir(parents=True)
         (evidence / "plan.json").write_text(json.dumps(plan, indent=2))
         (evidence / "source.patch").write_bytes(patch)
+        (evidence / "mlx-package.patch").write_bytes(mlx_patch)
         with checkout(slot, commit, patch, paths) as work:
             if not warm:
                 (work / PACKAGES).parent.mkdir(parents=True)
                 subprocess.run(["/bin/cp", "-cR", store, work / PACKAGES], check=True)
                 marker.write_text(plan["pinsSHA256"])
-            with (evidence / "build.log").open("xb") as log:
+            package = patched_package(work / PACKAGES / MLX, mlx_patch, mlx_paths) if args.engine == "mlx" else nullcontext()
+            with package, (evidence / "build.log").open("xb") as log:
                 subprocess.run(["scripts/build.sh", "cli-optimized"], cwd=work,
                                stdout=log, stderr=subprocess.STDOUT, check=True)
             require((work / LOCKFILE).read_bytes() == pins, "project pins changed")
@@ -224,6 +267,7 @@ def main() -> int:
     parser.add_argument("engine", choices=ENGINES)
     parser.add_argument("--study", required=True, help="new private QC study ID")
     parser.add_argument("--patch", type=Path, help="reviewed local changes to existing sources")
+    parser.add_argument("--mlx-patch", type=Path, help="reviewed host C++ changes to the private MLX checkout")
     parser.add_argument("--packages-from", type=Path, help="retained source root with matching pins")
     parser.add_argument("--retain-products", action="store_true", help="keep verified CLI and bundles")
     parser.add_argument("--plan", action="store_true", help="inspect inputs and budget without building")

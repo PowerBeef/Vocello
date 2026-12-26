@@ -748,12 +748,19 @@ read the relevant local archive README. These commands verify both sets from the
 checkout root without restoring files.
 
 ```sh
-(cd build/private/qc/archives/43e079dd && shasum -a 256 -c SHA256SUMS)
+(cd build/private/qc/archives/43e079dd && shasum -a 256 --ignore-missing -c SHA256SUMS)
 (cd build/private/qc/archives/6d3a7b64 && shasum -a 256 -c SHA256SUMS)
 ```
 
-The first set holds `build-support` and `bf16-parents`. The second holds
-`old-static`, `recent-static` and `symbols`. After checksum verification,
+The first set holds `build-support`. The second holds `old-static`,
+`recent-static` and `symbols`. On December 26, 2026 the maintainer approved
+deleting 17.65 GiB: the `bf16-parents` archive of official Qwen3 weights, four
+FLEURS audio archives and three rebuilt weight files in `dec16-native-d-01`.
+That is why the first command ignores missing files. The private record
+`build/private/qc/archives/retired-dec26-01.json` lists every removed path and
+SHA-256, with pinned Hugging Face sources for the official weights and FLEURS
+files. Rebuilding the three weight files is untested. Downloading anything
+again needs approval. After checksum verification,
 allow room for the full unpacked group above the reserve. For example,
 `bash build/private/qc/archives/6d3a7b64/restore.sh test recent-static`
 checks a temporary extraction under the native and QC locks. Use `restore` in

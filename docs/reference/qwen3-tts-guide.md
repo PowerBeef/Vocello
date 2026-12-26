@@ -173,8 +173,9 @@ matrices and checked every other tensor for exact equality after layout conversi
 
 These optional research commands use the three official revisions above
 in `build/private/qc/PRIVATE/parents/{pro_custom,pro_design,pro_clone}`.
-They never fetch files, install models or alter the production catalog. Get
-approval for any new download. Use a clean Mac checkpoint, check worker and
+They never fetch files, install models or alter the production catalog. The
+local parent weights were [removed on December 26, 2026](privacy-storage.md#safe-cleanup-and-recovery).
+Get approval for any new download. Use a clean Mac checkpoint, check worker and
 host ownership and run one command at a time. Allow room for three new local
 safetensors files in the ignored research area.
 

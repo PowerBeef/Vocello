@@ -61,8 +61,9 @@ B and E are the original and adapted BF16 parents used to check the
 conversion. D is a separate higher-precision investigation only if
 evidence points to packing. See the [comparison table](qwen3-fine-tuning-decision.md#4-decide-on-the-model-users-would-actually-run).
 
-**Existing evidence.** Keep `voice-engineering-dec16-01` (parents and
-private briefs), `dec16-export-01` (unchanged export), `dec16-teacher-02`
+**Existing evidence.** Keep `voice-engineering-dec16-01` (private briefs and
+parent configs, since the [parent weights were removed](privacy-storage.md#safe-cleanup-and-recovery)
+and need an approved download), `dec16-export-01` (unchanged export), `dec16-teacher-02`
 through `05` and `dec16-factors-02` through `05` (synthetic checks),
 `dec16-register-01` (pitch) and `dec16-voices-02` (three modes).
 Preserve the originals and failures. Recheck digests when consumed.

@@ -1051,7 +1051,9 @@ For an approved, local copy of [Google FLEURS](https://huggingface.co/datasets/g
 ([Conneau et al.](https://arxiv.org/abs/2205.12446), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)),
 retain the original train and test TSVs and audio archives under
 `build/private/qc/SOURCE/fleurs/data/{ja_jp,ru_ru}`. Keep the upstream
-subdirectory layout. These commands do not download anything.
+subdirectory layout. The local audio archives were
+[removed on December 26, 2026](privacy-storage.md#safe-cleanup-and-recovery), so
+this needs an approved download first. These commands do not download anything.
 
 ```sh
 QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls fleurs --source SOURCE --session NEW --step prepare

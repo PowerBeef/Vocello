@@ -58,7 +58,7 @@ readings where 3.2.1 makes mistakes. Parity is not reached: 0 of 22 delivered re
 - **Replay builds.** The two [warm slots](reference/development-workflow.md#private-replay-builds) use
   2.47 GiB of the 5 GiB budget. The tagged package seed is
   `build/private/qc/r400-10-f0-layers-dec23-01/mlx`. A cold build needs 23 GiB free, and 26 GiB was
-  free on December 26. Check `scripts/dev.sh storage` first.
+  free on December 26 before a cleanup raised it to 44 GiB. Check `scripts/dev.sh storage` first.
 - **CI.** The last recorded run, at `7a621f60`,
   [failed](https://github.com/PowerBeef/Vocello/actions/runs/51501919825) because two jobs waited
   15 minutes for a runner and never started. Local equivalents passed. Reruns need explicit approval.

@@ -728,7 +728,7 @@ client-neutral `agent_policy.py` and the guard scripts, which also run on their 
 | Event | Effect |
 | --- | --- |
 | SessionStart | Prints Git state, `dev.sh status`, cache health and the current checkpoint, plus the worker rules in a linked worktree. Registers the session |
-| PreToolUse, commands | Denies unsafe Git, staging, privacy, cache, generated-project and device commands, and worker limits. Asks before pushes, release tags, destructive Git, installs, downloads, UI and device lanes, and writes through `gh`, `hf`, `asc` or `vercel` |
+| PreToolUse, commands | Reads Bash, Monitor and terminal commands through wrappers, `cd` and nested shells. Denies unsafe Git, staging, privacy, cache, generated-project and device commands, and worker limits. Asks before pushes, release tags, destructive Git, installs, downloads, UI and device lanes, and writes through `gh`, `hf`, `asc` or `vercel` |
 | PreToolUse, edits | Refuses hand edits of generated and frozen files and names the generator. Workers cannot edit the roadmap or checkpoint |
 | PreToolUse, connectors | Denies the Simulator, builds outside repository scripts, and computer use on Vocello. Asks before external writes |
 | PostToolUse | Reports drift between Swift membership and the project, or the roadmap and its page |

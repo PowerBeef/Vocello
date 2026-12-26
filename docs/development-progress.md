@@ -24,7 +24,8 @@ on native Metal 4 and keep the Metal 4 speed, memory and energy advantages. The 
 readings where 3.2.1 makes mistakes. Parity is not reached: 0 of 22 delivered recordings match.
 
 - **Plan.** The [takeover and parity plan](reference/claude-takeover-plan.md) sets the method. Phase 0,
-  the Claude Code harness, is approved. Phases 1 to 4 need the maintainer's decisions listed there.
+  the [Claude Code harness](reference/development-workflow.md#claude-code-setup-and-tool-routing), is
+  done and is the only client. Phases 1 to 4 need the maintainer's decisions listed there.
 - **Cause found.** MLX picks a quantized kernel from the row count, matrix shape, GPU generation and
   OS, and each kernel rounds differently. On this Mac 55 prompt rows use split-K: BF16 weights, four
   partitions and a BF16 running sum. The Metal replay used one final rounding.

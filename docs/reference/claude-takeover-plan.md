@@ -196,7 +196,7 @@ same source thresholds, but its numerical results are untested. Older GPUs and O
 
 | Decision | Recommendation | Needed before |
 | --- | --- | --- |
-| Remove Codex and Antigravity files | Yes. Git keeps them | Phase 0, step 9 |
+| Remove Codex and Antigravity files | Done on December 26, 2026 | Phase 0, step 9 |
 | Lift the BF16, Philox and FP16-cache decisions for parity work | Yes | Phase 2 |
 | Accept a sample-exact match to 3.2.1 in place of an RF-57 quality screen | Yes, only for exact matches | Phase 3 |
 | Free disk space from the 115 GiB of private studies | Review a list first. Nothing is deleted without approval | Phase 1, if space runs short |

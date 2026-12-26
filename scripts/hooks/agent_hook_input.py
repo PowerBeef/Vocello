@@ -246,9 +246,7 @@ def file_policy(command: str, cwd: Path, root: Path, depth: int = 0) -> str:
 
     base: str | None = os.path.realpath(cwd)
     for words in _simple_commands(stripped):
-        while words and (words[0].rsplit("/", 1)[-1] in WRAPPERS
-                         or re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0])):
-            words = words[1:]
+        words, _ = unwrapped(words)
         if not words:
             continue
         name = words[0].rsplit("/", 1)[-1]
@@ -328,6 +326,52 @@ def _simctl_violation(words: list[str]) -> str:
             continue
         return f"simctl {sub}"
     return ""
+
+
+def unwrapped(words: list[str]) -> tuple[list[str], bool]:
+    """A simple command without its wrappers, their options and values, durations and assignments, and
+    whether `sudo` was one of them: `timeout 60 caffeinate -i git push` -> `git push`."""
+    privileged = False
+    while words:
+        name = words[0].rsplit("/", 1)[-1]
+        if git_commands.ASSIGNMENT.match(words[0]):
+            words = words[1:]
+            continue
+        if name not in WRAPPERS | git_commands.TRANSPARENT_PREFIXES:
+            break
+        privileged = privileged or name == "sudo"
+        values, words = git_commands.WRAPPER_VALUE_OPTIONS.get(name, set()), words[1:]
+        while words and (words[0].startswith("-") or git_commands.DURATION.match(words[0])):
+            option, words = words[0], words[1:]
+            if name == "command" and option in ("-v", "-V"):
+                return [], privileged                     # a lookup, not a run
+            split = option in ("-S", "--split-string") and name == "env"
+            if split and words:
+                words = [*git_commands._tokens(words[0]), *words[1:]]
+            elif option in values:
+                words = words[1:]
+    return words, privileged
+
+
+def moved(directory: str, words: list[str]) -> str:
+    """The working directory after a literal `cd`, so `cd scripts && ./build.sh` keeps its real name."""
+    operands = [word for word in words[1:] if not word.startswith("-")]
+    return os.path.normpath(os.path.join(directory, operands[0])) if operands else ""
+
+
+def located(directory: str, word: str) -> str:
+    """A script path seen from where the command started."""
+    return os.path.normpath(os.path.join(directory, word)) if directory else word
+
+
+def checks_syntax_only(args: list[str]) -> bool:
+    """`bash -n script` parses the script and runs nothing."""
+    for word in args:
+        if not word.startswith("-") or word.startswith("--"):
+            return False
+        if "n" in word[1:]:
+            return True
+    return False
 
 
 def _shell_script_index(args: list[str]) -> int:

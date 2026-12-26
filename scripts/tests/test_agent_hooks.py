@@ -481,6 +481,60 @@ class AgentPolicyTests(unittest.TestCase):
         self.assertEqual(self.cmd("git restore a && git push origin main"), "ask")
         self.assertEqual(self.cmd("git push origin main && scripts/release.sh"), "deny")
 
+    def test_wrappers_directories_and_nested_shells_do_not_hide_a_command(self):
+        for decision, commands in {
+            "deny": ("env -u FOO scripts/release.sh", "timeout 60 hf auth token", "cd scripts && ./release.sh",
+                     "cd scripts; bash release.sh", "gh -R o/r release create v1", "gh auth token",
+                     "env -S 'scripts/release.sh --tag x'"),
+            "ask": ("caffeinate -i scripts/ui_test.sh macos smoke", "timeout 60 git push origin main",
+                    "nice -n 5 git push", "cd scripts && ./ui_test.sh macos smoke", 'echo "$(git push origin main)"',
+                    "eval 'git push origin main'", "bash -lc 'git push'",
+                    'echo "$(echo "$(git push origin main)")"', "echo " + "$(" * 40 + "git push" + ")" * 40),
+            "allow": ("bash -n scripts/release.sh", "bash -n scripts/ui_test.sh", "command -v scripts/release.sh",
+                      "timeout 60 git status", "cd docs && ls", "echo '$(git push)'", "timeout 60 scripts/dev.sh check"),
+        }.items():
+            for command in commands:
+                with self.subTest(command=command):
+                    self.assertEqual(self.cmd(command), decision)
+        guard = importlib_module(HOOKS / "agent_guard.py")
+        for command in ("caffeinate -i scripts/build.sh", "cd scripts && ./build.sh", "eval scripts/build.sh",
+                        'echo "$(scripts/build.sh)"', "bash -lc scripts/build.sh"):
+            with self.subTest(worker=command):
+                self.assertTrue(guard.command_violation(command))
+        for command in ("bash -n scripts/build.sh", "cd docs && ls", "timeout 60 scripts/dev.sh lint"):
+            with self.subTest(worker=command):
+                self.assertEqual(guard.command_violation(command), "")
+
+    def test_external_tools_ask_for_writes_and_allow_reads(self):
+        for command in ("gh -R o/r pr merge 5", "gh run rerun 123", "gh issue comment 5 -b hi", "gh pr close 5",
+                        "gh secret set X", "gh repo delete o/r --yes", "gh api repos/o/r/issues -f title=x",
+                        "gh api graphql -f query='mutation { x }'", "npx vercel deploy --prod", "npx -y vercel@latest deploy",
+                        "npm i left-pad", "npm --prefix website i", "uv pip install x", "uv add x",
+                        "xcodebuild -downloadPlatform iOS", "build/vocello models install speed",
+                        "xcrun devicectl device install app --device X a.app"):
+            with self.subTest(ask=command):
+                self.assertEqual(self.cmd(command), "ask")
+        for command in ("gh pr create --help", "gh run list --json databaseId", "gh run watch 1 --exit-status",
+                        "gh release view v3.2.1 --json assets", "gh api repos/o/r/commits",
+                        "gh api --method GET search/issues -f q=x", "gh api graphql -f query='{ viewer { login } }'",
+                        "gh search issues x", "hf jobs ps", "npm ls install", "npm --prefix website run check",
+                        "npx playwright test", "scripts/ios_device.sh memory-field-report", "xcrun devicectl list devices",
+                        "build/vocello models list", "xcodebuild -version"):
+            with self.subTest(read=command):
+                self.assertEqual(self.cmd(command), "allow")
+
+    def test_connected_accounts_are_recognized_under_any_server_name(self):
+        for server, tool in (("claude_ai_Vercel", "create_deployment"), ("plugin_vercel-plugin_vercel", "update_project"),
+                             ("github", "resolve_review_thread"), ("ccd_pr", "set_auto_merge")):
+            with self.subTest(server=server, tool=tool):
+                self.assertEqual(self.mcp(server, tool), "ask")
+                self.assertEqual(self.mcp(server, tool, worker=True), "deny")
+        self.assertEqual(self.mcp("ccd_pr", "set_auto_merge", {"enabled": False}), "allow")
+        self.assertEqual(self.mcp("claude_ai_Vercel", "list_deployments"), "allow")
+        self.assertEqual(self.mcp("claude_ai_Context7", "resolve-library-id"), "allow")
+        for app in (f"com.apple.iphone{SIM.lower()}", SIM):
+            self.assertEqual(self.mcp("computer-use", "open_application", {"app": app}), "deny")
+
     def test_the_failure_issue_script_asks_including_normalized_spellings(self):
         arguments = "--label nightly --title 'Nightly lane failing' --heading 'Nightly run failed'"
         for command in (
@@ -1787,10 +1841,9 @@ class ClaudeHooksTests(unittest.TestCase):
             command = handlers[0]["command"]
             if interpreter:
                 command = command.replace("python3", interpreter, 1)
-            environment = {key: value for key, value in os.environ.items() if key != "CLAUDE_ENV_FILE"}
             result = subprocess.run(["sh", "-c", command], input=json.dumps(payload), text=True, capture_output=True,
                                     cwd=cwd or root, timeout=handlers[0]["timeout"],
-                                    env={**environment, "CLAUDE_PROJECT_DIR": str(root), "QVOICE_WORKER_DIRECTORY": workers})
+                                    env={**os.environ, "CLAUDE_PROJECT_DIR": str(root), "QVOICE_WORKER_DIRECTORY": workers})
         self.assertEqual((result.returncode, result.stderr), (0, ""))
         return json.loads(result.stdout)
 
@@ -1806,7 +1859,7 @@ class ClaudeHooksTests(unittest.TestCase):
             for hook in (hook for group in groups for hook in group["hooks"]):
                 self.assertEqual(hook["command"], 'python3 "$CLAUDE_PROJECT_DIR/scripts/hooks/claude_hook.py"', event)
         matcher = settings["hooks"]["PreToolUse"][0]["matcher"]
-        for tool in (*EDIT_TOOLS, "Bash", "mcp__xcode__BuildProject", "mcp__terminal__run_in_terminal"):
+        for tool in (*EDIT_TOOLS, "Bash", "Monitor", "mcp__xcode__BuildProject", "mcp__terminal__run_in_terminal"):
             self.assertTrue(matches(matcher, tool), tool)
         self.assertFalse(matches(matcher, "Read"))
         # Permission grants are the maintainer's to add; the project file only restricts.
@@ -1828,8 +1881,12 @@ class ClaudeHooksTests(unittest.TestCase):
                 ("Bash", {"command": "scripts/dev.sh build"}, {"agent_id": "a"}, "deny"),
                 ("Bash", {"command": "scripts/dev.sh build"}, {}, "allow"),
                 ("Bash", {"command": 7}, {}, "ask"),
+                ("Bash", {"command": "./release.sh"}, {"cwd": repo / "scripts"}, "deny"),
+                ("Monitor", {"command": "git push --force origin main"}, {}, "deny"),
+                ("Monitor", {"ws": {"url": "ws://localhost:1"}}, {}, "allow"),
                 ("mcp__terminal__run_in_terminal", push, {}, "ask"),
                 ("mcp__terminal__run_in_terminal", {**push, "cwd": str(side)}, {}, "deny"),
+                ("mcp__terminal__run_in_terminal", {**push, "cwd": str(repo)}, {"cwd": side}, "deny"),
                 ("Edit", {"file_path": "docs/ROADMAP.md"}, {}, "deny"),
                 ("Edit", {"file_path": "../docs/ROADMAP.md"}, {"cwd": repo / ".git"}, "deny"),
                 ("Write", {"file_path": "docs/note.md"}, {}, "allow"),
@@ -1888,8 +1945,9 @@ class ClaudeHooksTests(unittest.TestCase):
         with patch.object(sys, "path", sys.path.copy()):
             hook = importlib_module(HOOKS / "claude_hook.py")
         with tempfile.TemporaryDirectory(prefix="vocello leases ") as tmp:
-            workers, export = Path(tmp) / "workers", Path(tmp) / "env"
-            environment = {"QVOICE_WORKER_DIRECTORY": str(workers), "CLAUDE_ENV_FILE": str(export)}
+            workers = Path(tmp) / "workers"
+            environment = {"QVOICE_WORKER_DIRECTORY": str(workers), "QVOICE_WORKER_SESSION": "",
+                           "CLAUDE_CODE_SESSION_ID": "fixture"}
             identity = {"pid": 99999, "started": "Fri Nov 20 12:00:00 2026"}
             inspect = lambda pid: {**identity, "parent": 1, "command": "/opt/bin/claude"}
 
@@ -1899,14 +1957,11 @@ class ClaudeHooksTests(unittest.TestCase):
                         patch.object(sys, "stdout", io.StringIO()) as output, \
                         patch.object(hook.active_workers, "owner", return_value=identity):
                     hook.main()
-                    return json.loads(output.getvalue()), hook.active_workers.snapshot(
-                        base=workers, inspect=inspect, session=hook.active_workers.key("fixture"))
+                    return json.loads(output.getvalue()), hook.active_workers.snapshot(base=workers, inspect=inspect)
 
             answer, seen = send("SessionStart", source="startup")
             self.assertIn("AGENTS.md: Start here", answer["hookSpecificOutput"]["additionalContext"])
             self.assertTrue(seen["trackingAvailable"])
-            self.assertEqual(export.read_text(),
-                             f"export QVOICE_WORKER_SESSION={hook.active_workers.key('fixture')}\n")
             answer, seen = send("SubagentStart", agent_id="a")
             self.assertIn("never push", answer["hookSpecificOutput"]["additionalContext"])
             self.assertEqual(seen["activeWorkers"], 1)

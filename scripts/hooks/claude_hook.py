@@ -54,7 +54,7 @@ def refusal(result: subprocess.CompletedProcess) -> str:
     return "" if not result.returncode else (result.stderr or result.stdout or "a repository guard refused this").strip()
 
 
-def pre_command(payload: dict, command: str) -> dict:
+def pre_command(payload: dict, command: str, worker: bool) -> dict:
     payload = {**payload, "tool_name": "Bash", "tool_input": {"command": command}}
     cwd, advice = Path(payload["cwd"]), ""
     for script in ("policy_guard.sh", "commit_lint.sh"):
@@ -64,12 +64,12 @@ def pre_command(payload: dict, command: str) -> dict:
             return verdict("deny", reason)
         if result.stdout.strip():
             advice = json.loads(result.stdout).get("hookSpecificOutput", {}).get("additionalContext", "")
-    if is_worker(payload):
-        reason = (agent_guard.git_violation(command, cwd) or agent_guard.command_violation(command)
+    if worker:
+        reason = (agent_guard.git_violation(command, cwd) or agent_guard.command_violation(command, 0, str(cwd))
                   or agent_guard.roadmap_write_violation(command))
         if reason:
             return verdict("deny", f"{reason} ({agent_guard.RULE}). Report back to the lead.")
-    action, reason = policy.command_policy_decision(command)
+    action, reason = policy.command_policy_decision(command, 0, str(cwd))
     if action != "allow":
         return verdict(action, "\n".join(filter(None, (reason, advice))))
     return context("PreToolUse", advice)
@@ -88,15 +88,18 @@ def pre_tool(payload: dict) -> dict:
         raise ValueError("unreadable tool input")
     if tool in adapter.EDIT_PATH_KEYS:
         return pre_edit(payload)
-    if tool == "Bash" or tool == "mcp__terminal__run_in_terminal":
+    if tool == "Monitor" and "command" not in arguments:
+        return {}                              # it watches a socket and runs no shell
+    if tool in ("Bash", "Monitor", "mcp__terminal__run_in_terminal"):
         command = arguments["command"]
+        worker = is_worker(payload)            # judged before the call names another directory
         if not isinstance(command, str):
             raise ValueError("unreadable command")
         # A new terminal tab names its own directory; the guards must judge the command there.
-        directory = arguments.get("cwd") if tool != "Bash" else None
+        directory = arguments.get("cwd") if tool == "mcp__terminal__run_in_terminal" else None
         if isinstance(directory, str) and Path(directory).is_absolute():
             payload = {**payload, "cwd": directory}
-        return pre_command(payload, command)
+        return pre_command(payload, command, worker or is_worker(payload))
     if tool.startswith("mcp__"):
         action, reason = policy.connector_policy(tool, arguments, is_worker(payload))
         return verdict(action, reason) if action != "allow" else {}
@@ -119,10 +122,6 @@ def lifecycle(payload: dict) -> str:
 
 def session_start(payload: dict) -> dict:
     notice = lifecycle(payload)
-    export = os.environ.get("CLAUDE_ENV_FILE")
-    if export and not notice:
-        with open(export, "a", encoding="utf-8") as stream:
-            stream.write(f"export QVOICE_WORKER_SESSION={active_workers.key(payload['session_id'])}\n")
     banner = subprocess.run(["bash", str(HOOKS / "session_start.sh")], capture_output=True, text=True, cwd=str(ROOT),
                             timeout=12, check=False).stdout.strip()
     role = SIDE_SESSION + AGENT_RULES if is_worker(payload) else ""

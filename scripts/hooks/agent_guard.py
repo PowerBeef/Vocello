@@ -106,33 +106,45 @@ TAG_SCRIPT_HELP = re.compile(
 )
 
 
-def command_violation(command: str, depth: int = 0) -> str:
-    """Why a subagent may not run this shell text, else ''."""
+def command_violation(command: str, depth: int = 0, directory: str = "", nested: bool = True) -> str:
+    """Why a subagent may not run this shell text, else ''. `directory` is where it starts;
+    `nested` is false for a substitution's text, whose own substitutions the caller already holds."""
     if depth > 3:
         return ""
     if depth == 0 and TAG_SCRIPT.search(command) and not TAG_SCRIPT_HELP.fullmatch(command):
         return "`scripts/release_tag.py`, `scripts/ios_candidate_tag.py`, and `scripts/upload_promotion_manifest.py` mutate remote release state; agents never tag or push"
     stripped, bodies = adapter.shell_fed_bodies(command)
     for body in bodies:
-        reason = command_violation(body, depth + 1)
+        reason = command_violation(body, depth + 1, directory)
+        if reason:
+            return reason
+    for body in dict.fromkeys(git_commands._substitutions(stripped)) if nested else ():
+        reason = command_violation(body, depth + 1, directory, nested=False)
         if reason:
             return reason
     for words in adapter._simple_commands(stripped):
-        while words and (words[0].rsplit("/", 1)[-1] in adapter.WRAPPERS | git_commands.TRANSPARENT_PREFIXES
-                         or git_commands.ASSIGNMENT.match(words[0])):
-            words = words[1:]
+        words, _ = adapter.unwrapped(words)
         if not words:
             continue
         name = words[0].rsplit("/", 1)[-1]
+        if name == "cd":
+            directory = adapter.moved(directory, words)
+            continue
         args = git_commands._without_redirections(words[1:])
         operands = [word for word in args if not word.startswith("-")]
+        if name == "eval":
+            reason = command_violation(" ".join(args), depth + 1, directory)
+            if reason:
+                return reason
+            continue
         if name in git_commands.SHELLS:
-            if "-c" in args and args.index("-c") + 1 < len(args):
-                reason = command_violation(args[args.index("-c") + 1], depth + 1)
+            script_index = adapter._shell_script_index(args)
+            if script_index >= 0:
+                reason = command_violation(args[script_index], depth + 1, directory)
                 if reason:
                     return reason
                 continue
-            if not operands:
+            if not operands or adapter.checks_syntax_only(args):
                 continue
             words = args[args.index(operands[0]):]       # the script and all its arguments, flags included
             name, args = operands[0].rsplit("/", 1)[-1], words[1:]
@@ -143,9 +155,9 @@ def command_violation(command: str, depth: int = 0) -> str:
             words = args[args.index(operands[0]):]
             name, args = operands[0].rsplit("/", 1)[-1], words[1:]
             operands = [word for word in args if not word.startswith("-")]
-        script = _script(words[0])
+        script = _script(adapter.located(directory, words[0]))
         verb = operands[0] if operands else ""
-        if name in ("source", ".") and operands and _sources_lane_code(operands[0]):
+        if name in ("source", ".") and operands and _sources_lane_code(adapter.located(directory, operands[0])):
             return f"sourcing `{operands[0]}` defines its build, test and device functions in this shell"
         if name == "xcb_run":
             return "`xcb_run` is a native build"
@@ -208,9 +220,7 @@ def roadmap_write_violation(command: str, depth: int = 0) -> str:
     if named and INTERPRETERS.search(command) and SCRIPT_WRITE.search(command):
         return f"an inline script writes `{named[0]}`"
     for words in adapter._simple_commands(stripped):
-        while words and (words[0].rsplit("/", 1)[-1] in adapter.WRAPPERS | git_commands.TRANSPARENT_PREFIXES
-                         or git_commands.ASSIGNMENT.match(words[0])):
-            words = words[1:]
+        words, _ = adapter.unwrapped(words)
         if not words:
             continue
         name = words[0].rsplit("/", 1)[-1]

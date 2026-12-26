@@ -123,7 +123,9 @@ def invalidate(payload: dict, *, base: Path | None = None) -> None:
 def snapshot(*, base: Path | None = None, inspect=process, session: str | None = None) -> dict:
     base = base or directory()
     if session is None:
-        session = os.environ.get("QVOICE_WORKER_SESSION") or ""
+        # Claude Code gives every command its session id, the one the hooks receive.
+        current = os.environ.get("CLAUDE_CODE_SESSION_ID")
+        session = os.environ.get("QVOICE_WORKER_SESSION") or (key(current) if current else "")
     current_tracked = False
     workers = 0
     sessions = 0

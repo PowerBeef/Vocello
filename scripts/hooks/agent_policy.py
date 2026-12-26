@@ -53,9 +53,29 @@ HF_WRITE_SUBCOMMANDS = frozenset({
 HF_AUTH_ASK = frozenset({"login", "logout", "switch"})
 HF_CACHE_ASK = frozenset({"prune", "rm"})
 GH_RELEASE_DENY = frozenset({"create", "edit", "delete", "upload"})
-GH_PR_ASK = frozenset({"create", "merge"})
+# Reads by verb; anything else under `hf jobs`, `hf spaces` and the like writes or runs something.
+HF_READ_VERBS = frozenset({"ps", "logs", "inspect", "stats", "hardware", "list", "ls", "info", "diff", "describe"})
+# `gh` commands are allowed by name: every other one writes to GitHub or changes the local client.
+GH_READ_GROUPS = frozenset({"search", "status", "help", "version", "completion"})
+GH_READ_VERBS = frozenset({"list", "ls", "view", "status", "diff", "checks", "watch", "download", "clone", "get",
+                           "verify", "verify-asset"})
+GH_VALUE_OPTIONS = frozenset({"-R", "--repo", "--hostname"})
+GH_API_FIELDS = re.compile(r"^(-[fF].*|--(field|raw-field|input)(=.*)?)$")
 HELP = frozenset({"--help", "-h"})
-DEVICE_READS = frozenset({"help", "connection"})
+DEVICE_READS = frozenset({"help", "connection", "memory-field-report"})
+NPM_VALUE_OPTIONS = frozenset({"--prefix", "-C", "-w", "--workspace"})
+NPM_ASK = frozenset({"install", "i", "in", "add", "ci", "clean-install", "install-clean", "install-test", "it",
+                     "update", "up", "upgrade", "uninstall", "remove", "rm", "un", "unlink", "link", "ln", "dedupe",
+                     "init", "create", "publish"})
+NPX_VALUE_OPTIONS = frozenset({"-p", "--package"})
+BREW_ASK = frozenset({"install", "upgrade", "reinstall", "uninstall", "remove", "rm", "tap", "untap", "update",
+                      "link", "unlink", "services", "bundle", "cleanup", "autoremove"})
+UV_ASK = (["add"], ["sync"], ["remove"], ["lock"], ["pip", "install"], ["pip", "uninstall"], ["pip", "sync"],
+          ["tool", "install"], ["tool", "upgrade"], ["python", "install"], ["self", "update"])
+XCODE_DOWNLOADS = frozenset({"-downloadPlatform", "-downloadAllPlatforms", "-downloadComponent", "-importPlatform",
+                             "-importComponent", "-runFirstLaunch"})
+XCRUN_VALUE_OPTIONS = frozenset({"--sdk", "-sdk", "--toolchain", "-toolchain"})
+CLI_MODEL_WRITES = frozenset({"install", "install-recommended", "remove", "use", "prefer-lower-memory"})
 GH_API_WRITE_METHODS = frozenset({"POST", "PATCH", "PUT", "DELETE"})
 PYTHONS = re.compile(r"^python(3(\.\d+)?)?$")
 
@@ -90,50 +110,63 @@ def _merge_decision(current: tuple[str, str], candidate: tuple[str, str]) -> tup
     return current
 
 
-def command_policy_decision(command: str, depth: int = 0) -> tuple[str, str]:
-    """Return ('deny'|'ask'|'allow', reason) for authorization-bound shell commands."""
-    if depth > 3 or not command.strip():
+def _operands(args: list[str], value_options: frozenset[str] = frozenset()) -> list[str]:
+    """The words that are neither options nor the values of the listed options."""
+    found, skip = [], False
+    for word in args:
+        if skip:
+            skip = False
+        elif word in value_options:
+            skip = True
+        elif not word.startswith("-"):
+            found.append(word)
+    return found
+
+
+def command_policy_decision(command: str, depth: int = 0, directory: str = "", nested: bool = True) -> tuple[str, str]:
+    """Return ('deny'|'ask'|'allow', reason) for authorization-bound shell commands.
+
+    `directory` is where the command starts, so a script run from inside `scripts/` is recognized.
+    `nested` is false for a substitution's text, whose own substitutions the caller already holds."""
+    if not command.strip():
         return "allow", ""
+    if depth > 3:
+        return "ask", "This command nests too many shells to inspect; confirm before running."
     stripped, bodies = adapter.shell_fed_bodies(command)
     best: tuple[str, str] = ("allow", "")
     for body in bodies:
-        decision = command_policy_decision(body, depth + 1)
-        if decision[0] == "deny":
-            return decision
-        best = _merge_decision(best, decision)
+        best = _merge_decision(best, command_policy_decision(body, depth + 1, directory))
+    for body in dict.fromkeys(git_commands._substitutions(stripped)) if nested else ():
+        best = _merge_decision(best, command_policy_decision(body, depth + 1, directory, nested=False))
 
     for words in adapter._simple_commands(stripped):
-        while words and (
-            words[0].rsplit("/", 1)[-1] in adapter.WRAPPERS | git_commands.TRANSPARENT_PREFIXES
-            or git_commands.ASSIGNMENT.match(words[0])
-        ):
-            if words[0].rsplit("/", 1)[-1] == "sudo":
-                best = _merge_decision(
-                    best,
-                    ("ask", "Privileged command (`sudo`) requires explicit maintainer confirmation."),
-                )
-            words = words[1:]
+        words, privileged = adapter.unwrapped(words)
+        if privileged:
+            best = _merge_decision(
+                best, ("ask", "Privileged command (`sudo`) requires explicit maintainer confirmation."))
         if not words:
             continue
         raw_head = words[0]
         name = raw_head.rsplit("/", 1)[-1]
+        if name == "cd":
+            directory = adapter.moved(directory, words)
+            continue
         args = git_commands._without_redirections(words[1:])
-        operands = [w for w in args if not w.startswith("-")]
+        operands = _operands(args)
 
+        if name == "eval":
+            best = _merge_decision(best, command_policy_decision(" ".join(args), depth + 1, directory))
+            continue
         if name in git_commands.SHELLS:
             script_idx = adapter._shell_script_index(args)
             if script_idx >= 0:
-                decision = command_policy_decision(args[script_idx], depth + 1)
-                if decision[0] == "deny":
-                    return decision
-                best = _merge_decision(best, decision)
+                best = _merge_decision(best, command_policy_decision(args[script_idx], depth + 1, directory))
                 continue
-            if not operands:
+            if not operands or adapter.checks_syntax_only(args):
                 continue
-            raw_head = operands[0]
-            words = args[args.index(operands[0]):]
-            name, args = raw_head.rsplit("/", 1)[-1], words[1:]
-            operands = [w for w in args if not w.startswith("-")]
+            raw_head = adapter.located(directory, operands[0])
+            args = args[args.index(operands[0]) + 1:]
+            name, operands = raw_head.rsplit("/", 1)[-1], _operands(args)
         elif operands and (
             PYTHONS.match(name)
             or (raw_head.lstrip('"').startswith(("$(", "`")) and "python" in raw_head)
@@ -146,18 +179,21 @@ def command_policy_decision(command: str, depth: int = 0) -> tuple[str, str]:
                         ("ask", "Package installation (`python -m pip install`) requires explicit authorization (AGENTS.md: Specific authorization)."),
                     )
                     continue
-            raw_head = operands[0]
-            words = args[args.index(operands[0]):]
-            name, args = raw_head.rsplit("/", 1)[-1], words[1:]
-            operands = [w for w in args if not w.startswith("-")]
+            raw_head = adapter.located(directory, operands[0])
+            args = args[args.index(operands[0]) + 1:]
+            name, operands = raw_head.rsplit("/", 1)[-1], _operands(args)
+        elif "/" in raw_head:
+            raw_head = adapter.located(directory, raw_head)
 
         # Maintainer-run only.
         if _matches_repo_script(raw_head, "scripts/release.sh"):
             return "deny", "`scripts/release.sh` is maintainer-run only (AGENTS.md: Hard boundaries)."
-        if name == "gh" and len(operands) >= 2 and operands[0] == "release" and operands[1] in GH_RELEASE_DENY:
-            return "deny", f"`gh release {operands[1]}` is maintainer-run only (AGENTS.md: Hard boundaries)."
-        if name == "hf" and operands[:2] == ["auth", "token"]:
-            return "deny", "`hf auth token` prints stored credentials and is denied (AGENTS.md: Privacy)."
+        if name == "gh":
+            operands = _operands(args, GH_VALUE_OPTIONS)
+            if operands[:1] == ["release"] and operands[1:2] and operands[1] in GH_RELEASE_DENY and not HELP & set(args):
+                return "deny", f"`gh release {operands[1]}` is maintainer-run only (AGENTS.md: Hard boundaries)."
+        if name in ("gh", "hf") and operands[:2] == ["auth", "token"]:
+            return "deny", f"`{name} auth token` prints stored credentials and is denied (AGENTS.md: Privacy)."
 
         # Ask rules for external writes, destructive git, installs, and downloads.
         best = _merge_decision(best, _check_ask_command(raw_head, name, args, operands))
@@ -165,7 +201,51 @@ def command_policy_decision(command: str, depth: int = 0) -> tuple[str, str]:
     return best
 
 
+def _gh_decision(args: list[str], operands: list[str]) -> tuple[str, str]:
+    if not operands or operands[0] in GH_READ_GROUPS:
+        return "allow", ""
+    if operands[0] != "api":
+        if operands[1:2] and operands[1] in GH_READ_VERBS:
+            return "allow", ""
+        return "ask", f"`gh {' '.join(operands[:2])}` writes to GitHub or changes its client; confirm before running."
+    method, fields = "", False
+    for index, token in enumerate(args):
+        if token in ("-X", "--method"):
+            method = args[index + 1].upper() if index + 1 < len(args) else ""
+        elif token.startswith("--method="):
+            method = token.split("=", 1)[1].upper()
+        elif token.startswith("-X"):
+            method = token[2:].upper()
+        elif GH_API_FIELDS.match(token):
+            fields = True                     # `gh api` sends fields as a POST unless told otherwise
+    if operands[1:2] == ["graphql"]:
+        writes = any("mutation" in token or token.startswith("--input") or "=@" in token for token in args)
+    else:
+        writes = method in GH_API_WRITE_METHODS or (fields and not method)
+    return ("ask", "This `gh api` call writes to GitHub; confirm before running.") if writes else ("allow", "")
+
+
 def _check_ask_command(raw_head: str, name: str, args: list[str], operands: list[str]) -> tuple[str, str]:
+    if HELP & set(args[:args.index("--")] if "--" in args else args):
+        return "allow", ""
+    if name == "gh":
+        return _gh_decision(args, operands)
+    if name == "xcrun":
+        tool = _operands(args, XCRUN_VALUE_OPTIONS)
+        if tool[:1] == ["devicectl"] and tool[1:2] != ["list"] and tool[1:3] != ["device", "info"]:
+            return "ask", "`xcrun devicectl` drives the paired iPhone; confirm the device window before running."
+        if tool[:1] == ["xcodebuild"]:
+            name = "xcodebuild"
+    if name == "xcodebuild" and XCODE_DOWNLOADS & set(args):
+        return "ask", "This `xcodebuild` option downloads or installs Xcode components (AGENTS.md: Specific authorization)."
+    if name == "vocello" and operands[:1] in (["models"], ["model"]) and operands[1:2] and operands[1] in CLI_MODEL_WRITES:
+        return "ask", f"`vocello models {operands[1]}` changes the installed models (AGENTS.md: Specific authorization)."
+    if name == "npx" or (name == "npm" and _operands(args, NPM_VALUE_OPTIONS)[:1] in (["exec"], ["x"])):
+        # The tool it runs is judged as if it had been called directly.
+        rest = _operands(args, NPX_VALUE_OPTIONS | NPM_VALUE_OPTIONS)[1 if name == "npm" else 0:]
+        if "install" in rest:
+            return "ask", "`npx ... install` downloads tools; confirm before running."
+        return _check_ask_command(rest[0], rest[0].split("@")[0], rest[1:], rest[1:]) if rest else ("allow", "")
     if name == "git":
         sub, sub_args = _git_subcommand_and_args(args)
         if sub == "push":
@@ -229,38 +309,22 @@ def _check_ask_command(raw_head: str, name: str, args: list[str], operands: list
     if _matches_repo_script(raw_head, "scripts/ci/failure_issue.py"):
         return "ask", "`scripts/ci/failure_issue.py` files or comments on GitHub issues; confirm before running."
 
-    if name == "gh" and operands:
-        if operands[:2] == ["workflow", "run"]:
-            return "ask", "`gh workflow run` dispatches CI externally; confirm before running."
-        if operands[0] == "pr" and len(operands) >= 2 and operands[1] in GH_PR_ASK:
-            return "ask", f"`gh pr {operands[1]}` writes to GitHub; confirm before running."
-        if operands[:2] == ["issue", "create"]:
-            return "ask", "`gh issue create` writes to GitHub; confirm before running."
-        if operands[0] == "api":
-            for index, token in enumerate(args):
-                if token in ("-X", "--method") and index + 1 < len(args):
-                    if args[index + 1].upper() in GH_API_WRITE_METHODS:
-                        return "ask", f"`gh api {token} {args[index + 1]}` writes to GitHub; confirm before running."
-                elif token.startswith("--method="):
-                    if token.split("=", 1)[1].upper() in GH_API_WRITE_METHODS:
-                        return "ask", f"`gh api {token}` writes to GitHub; confirm before running."
-                elif token.startswith("-X") and len(token) > 2:
-                    if token[2:].upper() in GH_API_WRITE_METHODS:
-                        return "ask", f"`gh api {token}` writes to GitHub; confirm before running."
-        return "allow", ""
-
-    if name == "brew" and operands[:1] in (["install"], ["upgrade"]):
+    if name == "brew" and operands[:1] and operands[0] in BREW_ASK:
         return "ask", f"`brew {operands[0]}` modifies host packages; confirm before running."
-    if name in ("pip", "pip3") and operands[:1] == ["install"]:
-        return "ask", f"`{name} install` modifies Python packages; confirm before running."
-    if name == "npm" and ("install" in operands or ("ci" in operands and "run" not in operands)):
-        return "ask", "`npm install` and `npm ci` replace dependencies and local browsers; confirm before running."
-    if name == "npx" and "install" in operands:
-        return "ask", "`npx ... install` downloads tools; confirm before running."
+    if name in ("pip", "pip3", "pipx") and operands[:1] in (["install"], ["uninstall"], ["upgrade"]):
+        return "ask", f"`{name} {operands[0]}` modifies Python packages; confirm before running."
+    if name == "uv" and (operands[:1] in UV_ASK or operands[:2] in UV_ASK):
+        return "ask", "This `uv` command modifies Python packages; confirm before running."
+    if name == "npm":
+        verb = _operands(args, NPM_VALUE_OPTIONS)[:1]
+        if verb and verb[0] in NPM_ASK:
+            return "ask", f"`npm {verb[0]}` changes dependencies, browsers or a published package; confirm before running."
     if name == "swift" and operands[:2] == ["package", "update"]:
         return "ask", "`swift package update` repins Swift packages (AGENTS.md: Specific authorization)."
 
     if name == "hf" and operands:
+        if operands[1:2] and operands[0] in HF_WRITE_SUBCOMMANDS and operands[1] in HF_READ_VERBS:
+            return "allow", ""
         if operands[0] in HF_ASK_SUBCOMMANDS:
             return "ask", f"`hf {operands[0]}` downloads via Hugging Face; confirm before running."
         if operands[0] in HF_WRITE_SUBCOMMANDS:
@@ -291,9 +355,9 @@ def _check_ask_command(raw_head: str, name: str, args: list[str], operands: list
 # claude.ai connectors arrive under a per-install UUID, so the server name says nothing about them.
 UUID_SERVER = re.compile(r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
 READ_TOOL = re.compile(
-    r"^(aggregate|count|filter|find|get|guide|list|query|read|resolve|search|wait)([_-]|$)|_read$")
-READ_EXACT = frozenset({"artifact_query", "git_namespaces", "open_deployments", "run_secret_scanning",
-                        "web_fetch_vercel_url"})
+    r"^(aggregate|count|filter|find|get|guide|list|query|read|search|wait)([_-]|$)|_read$")
+READ_EXACT = frozenset({"artifact_query", "git_namespaces", "open_deployments", "resolve-library-id",
+                        "run_secret_scanning", "web_fetch_vercel_url"})
 # Named like reads, yet they create or share something.
 WRITE_EXACT = frozenset({"get_or_create_drive", "get_access_to_vercel_url"})
 HF_READ = re.compile(r"^(hf_fs|hf_whoami|hfnlweb|hub_repo_\w+|hf_doc\w*|paper_search|"
@@ -303,7 +367,7 @@ HF_READ = re.compile(r"^(hf_fs|hf_whoami|hfnlweb|hub_repo_\w+|hf_doc\w*|paper_se
 XCODE_READ = re.compile(r"^(documentationsearch|get\w+|localizationplanner|localizationstatus|"
                         r"stringcatalog\w+|xcodelist\w+|xcodeopenworkspace|xcodecloseworkspace)$")
 AXIOM_CAPTURE = frozenset({"axiom_xcprof_record", "axiom_xclog_launch"})
-UI_FORBIDDEN_APP = re.compile(r"vocello|qwenvoice|iphone mirroring|screencontinuity", re.IGNORECASE)
+UI_FORBIDDEN_APP = re.compile(r"vocello|qwenvoice|iphone mirroring|screencontinuity|sim" + r"ulator", re.IGNORECASE)
 
 
 def connector_name(tool_name: str) -> tuple[str, str]:
@@ -345,7 +409,7 @@ def connector_policy(tool_name: str, arguments: dict, worker: bool) -> tuple[str
         if worker:
             return "deny", "Agents never drive the host screen (AGENTS.md)."
         if any(UI_FORBIDDEN_APP.search(name) for name in _named_apps(arguments)):
-            return "deny", "Vocello UI checks run through `scripts/ui_test.sh`, and iPhone Mirroring is never operated (AGENTS.md)."
+            return "deny", "Vocello UI checks run through `scripts/ui_test.sh`, and iPhone Mirroring and virtual devices are never operated (AGENTS.md)."
         return "allow", ""
     if SIM_TOOL_PATTERN.search(f"mcp__{server}__{tool}"):
         return "deny", "Physical iPhone only (AGENTS.md): use the repository device scripts."
@@ -374,7 +438,10 @@ def connector_policy(tool_name: str, arguments: dict, worker: bool) -> tuple[str
         return ("allow", "") if HF_READ.match(tool) else write("changes Hugging Face resources or runs remote compute")
     if connector_write_guard.github_write(f"mcp__{server}__{tool}"):
         return write("writes to GitHub")
-    if UUID_SERVER.match(server) or server in ("github", "vercel", "colab"):
+    if (server, tool) == ("ccd_pr", "set_auto_merge") and arguments.get("enabled") is not False:
+        return write("lets GitHub merge without another approval")
+    if (UUID_SERVER.match(server) or server.startswith("claude_ai_")
+            or any(account in server for account in ("github", "vercel", "colab"))):
         if tool in WRITE_EXACT or not (tool in READ_EXACT or READ_TOOL.search(tool)):
             return write("changes a connected account or runs remote work")
     return "allow", ""

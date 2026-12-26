@@ -30,7 +30,7 @@ Narrative authority: [`docs/development-progress.md`](development-progress.md)
 
 **Cause of the prompt differences.** MLX picks a quantized kernel from the row count, matrix shape, GPU generation and OS, and each rounds differently. A CPU model of its split-K kernel matched 112,640 of 112,640 FC1 values and 112,639 of 112,640 FC2 values on 55 saved prompt rows. This is not a Metal result.
 
-**Next.** The [parity plan](reference/claude-takeover-plan.md) ports whole kernel families instead of comparing single values. Its Phase 0 (Claude Code setup) is approved. Phase 1, one recording of every 3.2.1 operation for a request, needs maintainer approval.
+**Next.** The [parity plan](reference/claude-takeover-plan.md) ports whole kernel families instead of comparing single values. Its Phase 0 (Claude Code setup) is done. Phase 1, one recording of every 3.2.1 operation for a request, needs maintainer approval.
 
 **Still open.** The [independent comparison](reference/metal4-mlx-audio-comparison.md#first-decision-on-the-bounded-mac-comparison) matched 0 of 22 delivered recordings sample for sample. Efficiency remains unverified. Production and QC are unchanged. Keep 3.2.1 public and 4.0 on hold.
 

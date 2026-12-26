@@ -11,8 +11,8 @@
 # closed.
 #
 # Commits are allowed in exactly two places: the main checkout on `main`, and a
-# registered linked worktree on a `subagent-*`, `swarm-*`, or `worktree-*` branch
-# (an Antigravity shared-workspace subagent or swarm worktree), which the lead integrates.
+# registered linked worktree on a `worktree-*` or `claude/*` branch
+# (a Claude Code subagent or desktop side session), which the lead integrates.
 # Pushes are allowed only from the main checkout on `main`. Commits also need
 # clean whitespace in the staged diff and no private path or credential in the
 # staged blobs; a commit that takes more than the index holds when the hook runs
@@ -359,11 +359,11 @@ while IFS= read -r line; do
   if (( in_main_checkout )); then
     [[ "$branch" == main ]] || block \
       "commits in the main checkout are made directly on main (current: ${branch:-detached HEAD})." \
-      "Return to main without discarding work; subagent work belongs in a registered Antigravity shared worktree."
+      "Return to main without discarding work; agent work belongs in a registered worktree."
   elif (( in_agent_worktree )); then
-    [[ "$branch" == subagent-* || "$branch" == swarm-* || "$branch" == worktree-* || "$branch" == claude/* ]] || block \
-      "agent worktrees commit only on their subagent-*, swarm-*, worktree-* or claude/* branch (current: ${branch:-detached HEAD})." \
-      "Create worktrees through Antigravity subagent/swarm Workspace: share; the lead integrates them."
+    [[ "$branch" == worktree-* || "$branch" == claude/* ]] || block \
+      "agent worktrees commit only on their worktree-* or claude/* branch (current: ${branch:-detached HEAD})." \
+      "Let Claude Code create the worktree (a side session or an isolated subagent); the lead integrates it."
   else
     block "commits happen on main or in a registered agent worktree (AGENTS.md: Main is the only published branch)." \
       "Use a registered worktree in this repository."

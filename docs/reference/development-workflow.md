@@ -2,7 +2,7 @@
 status: active
 owner: release-qa
 reviewed: 2026-12-23
-summary: Codex setup, day-to-day commands, dependency policy, testing, CI, reviewer roles and the separate Antigravity integration.
+summary: Mac setup, day-to-day commands, dependency policy, testing, CI, parallel agents and the Claude Code harness.
 sourceOfTruth:
   - scripts/dev.sh
   - scripts/replay_build.py
@@ -20,7 +20,7 @@ sourceOfTruth:
 # Development workflow
 
 Start with [AGENTS.md](../../AGENTS.md) and the [checkpoint](../development-progress.md#resume-now).
-Use [Codex setup](#codex-setup-and-tool-routing) for a new session and [Daily loop](#daily-loop)
+Use [Claude Code setup](#claude-code-setup-and-tool-routing) for a new session and [Daily loop](#daily-loop)
 to route a change. The local checks provide early feedback. Push CI on `main` owns the required
 verdict. The [commit lint](#the-commit-lint) is also callable without client hooks.
 
@@ -198,32 +198,18 @@ See [safe cleanup and recovery](privacy-storage.md#safe-cleanup-and-recovery).
   before and after the session. With the Apple ID signed in under Xcode → Settings →
   Accounts, the first `scripts/ios_device.sh build` creates the team development provisioning profile.
 
-### 8. Codex or Antigravity
+### 8. Claude Code
 
-Open the repository root in Codex. Run `scripts/dev.sh doctor --json` and follow
-[Codex setup and tool routing](#codex-setup-and-tool-routing). The Antigravity route remains available.
-
-Open the clone in Antigravity at the repository root; Antigravity automatically discovers `AGENTS.md`,
-`website/AGENTS.md` (when touching website files), `.agents/hooks.json` and the workspace plugin
-under `.agents/plugins/vocello/` (glob-triggered domain rules, seven `vocello-*` skills and two
-read-only subagents). Verify hooks and discovery in a fresh session following the
-[fresh-session procedure](#antigravity-setup-and-tool-routing).
+Open the repository root in Claude Code, in the desktop app or a terminal, and trust the folder. It
+loads `CLAUDE.md`, the hooks and permissions in `.claude/settings.json`, the project skills and the two
+reviewers. The first message shows the Vocello startup banner. See
+[Claude Code setup and tool routing](#claude-code-setup-and-tool-routing).
 
 `scripts/dev.sh doctor --json` inventories prerequisites without installing anything, downloading
 models or touching devices: tools and their pins, the selected Python and its test packages,
-Playwright's browser builds for the website check and both clients' harness files.
-Detect MCP tools in the live session.
+Playwright's browser builds for the website check and the harness files. Global plugins and
+connectors are assistance, never a CI dependency.
 
-The maintainer's global Antigravity toolset (optional MCP servers, plugins, `browser` subagent,
-and CLIs) is assistance, never a CI dependency; see the unified routing table and boundaries under
-[Antigravity setup and tool routing](#antigravity-setup-and-tool-routing).
-
-- **Terminal sandbox:** Antigravity's default sandbox hides host paths outside the repository.
-  Allowlist read access to `~/.qwenvoice-pinned-tools`, `~/Library/Python`,
-  `~/Library/Caches/ms-playwright` and `~/Library/Application Support/QwenVoice`, plus read/write
-  access to `~/Library/Caches/Vocello` (`native-build.lock`), so deterministic checks run smoothly
-  inside the sandbox; commands needing Xcode, CoreDevice, Keychain or network run outside the sandbox
-  with prefix-matchable command shapes.
 - **Symbol server (`buildServer.json`):** `buildServer.json` is gitignored because it holds machine
   paths. When explicitly setting up an installed `xcode-build-server` for `sourcekit-lsp`, target
   the warm `build/cache/xcode/macos` arena. Optional setup never replaces pinned repository tools or
@@ -365,7 +351,7 @@ be missed locally; the Linux CI job still runs the whole suite.
 
 `scripts/hooks/commit_lint.sh` is shared by the Codex and Antigravity adapters.
 Run `scripts/hooks/commit_lint.sh --staged` on the exact staged set. It requires
-branch `main` in the main checkout, or a `subagent-*`, `swarm-*` or `worktree-*` branch in a
+branch `main` in the main checkout, or a `worktree-*` or `claude/*` branch in a
 registered linked worktree; pushes only from `main` in the main checkout; a whitespace-clean staged
 diff (`git diff --cached --check`); and a clean `scripts/privacy_scan.py --staged` (no developer home
 path, no credential-shaped token, no key file). It never builds or tests.
@@ -691,110 +677,77 @@ active including the lead, inheriting the selected model for editing work (read-
 may use a lighter model). Run one full Python suite and one browser acceptance run at a time on the
 16 GB development host. Subagents stay code-only; the lead owns native builds and every measured lane.
 
-**Codex.** The lead performs edits on local main. Keep shared-checkout review read-only.
-Use the [Codex workflows](#codex-setup-and-tool-routing) for scope and worker checks.
-The linked-worktree instructions in the remainder of this section apply to Antigravity.
+**Workers.** Commit the lead checkpoint before starting an editing worker, because dirty files do not
+carry over. Start it with the Agent tool and `isolation: "worktree"`, which creates a registered
+worktree on a `worktree-*` branch, or as a desktop side session on a `claude/*` branch. Give each
+worker a disjoint file set and clear validation limits. Workers make scoped commits on their branch.
+They never push, edit the roadmap or checkpoint, or run models, devices, native UI or native builds.
+Hand-made branches and worktrees stay denied. A read-only subagent shares the main checkout, so its
+prompt must say that it edits nothing.
 
-**Antigravity subagents and swarms.** Create editing subagents with `invoke_subagent(..., Workspace: "share")` (or
-`swarm(..., workspace: "share")`). Antigravity creates a registered linked worktree under
-`~/.gemini/antigravity/worktrees/<conversation-id>/subagent-*` on a `subagent-*` (or `swarm-*`) branch
-from local HEAD, so commit the lead checkpoint first: dirty files do not carry over. Inspect Git
-metadata and commit identity; a directory name is not proof of repository identity. Give each worker a
-disjoint file set and clear validation limits. Subagents make scoped commits on their branch and never
-push, edit the roadmap or checkpoint, or run models, devices, native UI or native builds. Hand-made
-branches and worktrees stay denied. Read-only subagents (`Workspace: "inherit"`) share the main
-checkout unscreened, so their prompt must state that they edit nothing.
-
-**Guards.** `agy_hook_adapter.py` prepends the agent rules on `SessionStart` when a session starts in a
-linked worktree, and runs `agent_guard` in-process on every `run_command` / `edit_file` / `write_file`
-call whose `cwd` is a linked worktree. It refuses
-pushes, commits in the main checkout, native builds and tests, device, model and measured-lane scripts
-(sourcing a lane script or a `scripts/lib` shell library included) and writes to the roadmap files or
-`docs/development-progress.md`. It is a guardrail, not a sandbox. The commit lint accepts `subagent-*`,
-`swarm-*` and `worktree-*` branches there.
+**Guards.** `claude_hook.py` treats a call as a worker's when the payload names a subagent or its
+folder is a linked worktree. `agent_guard` then refuses pushes, commits in the main checkout, native
+builds and tests, device, model and measured-lane scripts (sourcing a lane script or a `scripts/lib`
+shell library included) and writes to the roadmap files or `docs/development-progress.md`. It is a
+guardrail, not a sandbox. The commit lint accepts `worktree-*` and `claude/*` branches there.
 
 **Integration.** The lead reviews each commit, integrates with `git cherry-pick` or
 `git merge --ff-only`, and validates the combined result on the warm main cache. Do not edit scripts
-used by a running lane. Note that `manage_subagents kill` does not delete `Workspace: "share"`
-worktrees or branches: after integration, remove the worktree with `git worktree remove <path>` and its
-branch with `git branch -d <branch>` (preserving needed ignored evidence first; `--force` and
-`git branch -D` `force_ask` first). A cherry-picked branch is never merged, so `-d` refuses it: when
+used by a running lane. After integration, remove the worktree with `git worktree remove <path>` and
+its branch with `git branch -d <branch>`, keeping needed ignored evidence first (`--force` and
+`git branch -D` ask first). A cherry-picked branch is never merged, so `-d` refuses it: when
 `git cherry main <branch>` prints only `-` lines, every commit is on `main` and `-D` loses nothing.
 
-**Worker tracking.** `scripts/active_workers.py` recognizes live `Antigravity` and `agy` host process
-ancestry (`OWNER_NAMES` also includes Codex and the legacy Claude client), and `agy_hook_adapter.py` registers
-best-effort linked-worktree worker leases on `SessionStart`/`PreToolUse` and clears them on `Stop`
-when `fullyIdle` is true (skipped silently when the default terminal sandbox blocks `ps`). Because
-Antigravity does not expose `SubagentStart`/`SubagentStop`/`SessionEnd` hooks and the sandbox blocks
-`ps`, the lead still joins or stops
-every subagent and swarm worker (`manage_subagents list`, `swarm status`), confirms no other sessions
-are active in this repository, and explicitly passes `QVOICE_LEAD_ONLY=1` to measured lanes. Never use
+**Worker tracking.** The session and subagent hooks register leases bound to a live Claude Code
+process and clear them when the worker or session ends. `python3 scripts/active_workers.py status`
+reports them. Before a measured lane the lead stops every worker, confirms that no other session is
+active in this repository and passes `QVOICE_LEAD_ONLY=1`. Never use
 `QVOICE_LEAD_ONLY=1` to bypass a known active worker or unknown lease. The host checks a measured lane
 runs before any model loads (`require_quiet_host`, `check_cache_only_host`, `QVOICE_ALLOW_BUSY_HOST`)
 are in [`tooling-and-evidence.md`](tooling-and-evidence.md), Host preflight.
 
-## Codex setup and tool routing
+## Claude Code setup and tool routing
 
-Codex reads [project instructions](https://learn.chatgpt.com/docs/agent-configuration/agents-md)
-from the repository root through the session's starting directory. From the root, open
-[website/AGENTS.md](../../website/AGENTS.md) explicitly for site work. When starting inside
-`website/`, both instruction files share the default 32 KiB limit. The repository also
-keeps each file below 24,000 bytes. Put detailed procedures in the domain guides.
-After editing either file, check both budgets with
-`scripts/dev.sh py scripts/tests/test_agent_hooks.py::RuleTests`. Start a fresh
-session to pick up the changed instructions.
+| File | Purpose |
+| --- | --- |
+| `CLAUDE.md`, `website/CLAUDE.md` | Import the matching `AGENTS.md`. The root file adds what is specific to Claude Code |
+| `.claude/settings.json` | Hook wiring plus `ask` and `deny` permission rules. It grants nothing |
+| `.claude/rules/` | Pointers to the native and tooling rules, loaded for matching files |
+| `.claude/skills/` | `vocello-parity`, `vocello-audio-qc`, `vocello-benchmark`, `vocello-debug`, `vocello-device-diagnostics`, `vocello-ios-validation`, `vocello-macos-ui`, `vocello-release-readiness` |
+| `.claude/agents/` | Read-only `vocello-swift-review` and `vocello-xcresult-triage` |
+| `.claude/launch.json` | Website dev and preview servers for the browser pane |
 
-Read the native rule for packages, Swift, Metal or project settings, and the tooling rule for
-harnesses, contracts and evidence.
+Every session loads the instruction files whole. Keep each under 200 lines and put procedures in the
+guides. Personal permissions belong in the ignored `.claude/settings.local.json`.
 
-Codex discovers eight [project skills](https://developers.openai.com/codex/skills/) through
-`.agents/skills/`. Seven links share the original procedures in `.agents/plugins/vocello/skills/`.
-The eighth, [vocello-workflows](../../.agents/skills/vocello-workflows/SKILL.md), supplies
-the four orchestration procedures below. The [project configuration](https://learn.chatgpt.com/docs/config-file/config-reference)
-limits spawned threads to three in addition to the lead. It grants no delegation or write authority.
-When discovery is unavailable, read the corresponding `SKILL.md` directly. Keep global settings,
-accounts, session files, models and toolchain pins outside this setup.
+### Hooks
 
-### Start a session
+`.claude/settings.json` sends every event to `scripts/hooks/claude_hook.py`. It calls the
+client-neutral `agent_policy.py` and the guard scripts, which also run on their own.
 
-1. Check `scripts/dev.sh doctor --json` for the Codex inventory and host prerequisites. It reports
-   files and commands present. Only a live session can confirm hook trust and plugin connections.
-   In a trusted local session check for the Vocello startup banner and inspect the available hooks.
-   Use the fallback in `AGENTS.md` if the banner is absent. For a safe smoke test, run
-   `scripts/dev.sh py scripts/tests/test_agent_hooks.py::CodexHooksTests`. These tests send fixtures
-   to the configured handlers without executing the actions in the fixtures.
-2. Local [Codex hooks](https://learn.chatgpt.com/docs/hooks) in `.codex/hooks.json` call
-   `scripts/hooks/codex_hook.py` from the Git root. They share the Git, generated-file, MCP and
-   commit checks below. The patch adapter checks every file and both sides of moves. PostToolUse
-   checks for project and roadmap drift after `apply_patch`. Shell edits still need manual
-   regeneration checks. Stop checks
-   staged whitespace once. Codex PreToolUse supports denial but cannot enforce Antigravity
-   `force_ask`. Approval-sensitive actions emit notices only. Check explicit authorization
-   **before** calling a tool. Never rely on a notice to pause an action. Keep all existing
-   maintainer approval and protected-action requirements. When hooks are unavailable run
-   `scripts/hooks/commit_lint.sh --staged` before committing.
-   The connector adapter recognizes both provider-qualified and flattened Desktop names.
-   Treat GitHub writes and reruns, Hugging Face writes, jobs and Space invocations, and
-   Vercel mutations as explicit-request operations in either client.
-3. Use the live agent list and `python3 scripts/active_workers.py status`. Session and subagent
-   hooks pair hashed identifiers with a native host PID and start time. When present,
-   `CODEX_THREAD_ID` identifies the current session unless `QVOICE_WORKER_SESSION` is supplied.
-   Session teardown cannot clear live worker leases. A sandbox may prevent process inspection.
-   Confirm workers are joined and other sessions absent before declaring lead-only. Unknown
-   ownership blocks measurements. Use a short initial command yield and poll the same session
-   through completion. Preserve the real exit status and never edit a running lane.
+| Event | Effect |
+| --- | --- |
+| SessionStart | Prints Git state, `dev.sh status`, cache health and the current checkpoint, plus the worker rules in a linked worktree. Registers the session |
+| PreToolUse, commands | Denies unsafe Git, staging, privacy, cache, generated-project and device commands, and worker limits. Asks before pushes, release tags, destructive Git, installs, downloads, UI and device lanes, and writes through `gh`, `hf`, `asc` or `vercel` |
+| PreToolUse, edits | Refuses hand edits of generated and frozen files and names the generator. Workers cannot edit the roadmap or checkpoint |
+| PreToolUse, connectors | Denies the Simulator, builds outside repository scripts, and computer use on Vocello. Asks before external writes |
+| PostToolUse | Reports drift between Swift membership and the project, or the roadmap and its page |
+| SubagentStart, SubagentStop, SessionEnd | Maintain the worker leases |
+| Stop | Asks once for a fix when staged changes contain whitespace errors or conflict markers |
 
-### Run the four workflows in Codex
+A hook that fails asks instead of blocking. The hooks cannot screen what an interpreter or external
+program does. An approval prompt does not replace the maintainer's request.
 
-Invoke `$vocello-workflows` followed by the task and scope. The skill runs through Codex
-and local commands. No Antigravity Python runner or remote model is required for these steps.
+Check the harness after editing it:
 
-| Antigravity entry point | Codex request | Required evidence |
-| --- | --- | --- |
-| `swift_adversarial_review.py` | Swift review with a base or working diff and optional files | Read-only review of architecture, concurrency, Metal ownership and shipping boundaries, cited findings and test gaps, including untracked sources |
-| `xcuitest_visual_qa.py` | Visual QA with a finished XCUITest run directory | Runner verdict plus separate frame coverage and defects |
-| `debt_burndown_pipeline.py` | Debt burndown with approved files, goals and checks | Serial lead edits, scoped checks and integrated gate on main |
-| `qc_experiment_synthesizer.py` | QC synthesis with hypothesis, lane, run IDs and optional retained trace | Coverage, baseline compatibility, RF-57 evidence and limits of inference |
+```sh
+scripts/dev.sh py scripts/tests/test_agent_hooks.py scripts/tests/test_active_workers.py
+scripts/hooks/commit_lint.sh --staged
+scripts/repo_invariants.sh
+```
+
+Then start a new session and confirm the banner, the eight skills and both reviewers.
+CI routes harness edits to the hook tests without native builds.
 
 ### Select the smallest useful check
 
@@ -811,193 +764,58 @@ and local commands. No Antigravity Python runner or remote model is required for
 | Mac memory | [Replay history capacity](telemetry-and-benchmarking.md#replay-history-capacity) for buffer sizing. For watermark residency see the [Clone lifetime test](telemetry-and-benchmarking.md#mac-clone-watermark-memory). | Separate a capacity estimate from observed process footprint. Only the lifetime test here requires a new model run. |
 | Audio investigation | `scripts/dev.sh qc report --run RUN --summary` | Effective aggregate coverage. Use the strict gate separately and preserve its exit code. |
 
-Use the read-only profiles under `.codex/agents/` for Swift review and native triage. They share
-the procedures under `.agents/plugins/vocello/agents/`. If named profiles are unavailable, pass
-the procedure and exact scope to a read-only reviewer. Codex agents sharing this checkout never
-edit or run lanes. Only Antigravity uses its worktree and `run_workflow` instructions below.
+### Tool routing
 
-Use Axiom for Swift, performance and testing guidance, Sosumi for Apple references, and the
-Metal 4 pipeline, resource and synchronization skills for their respective engine changes.
-Inspect retained traces with MemoryDetective or Axiom and keep capture inside repository lanes.
-MobileBuildMCP is limited to discovery and coverage. Use Context7 for library references and
-GitHub for authorized CI inspection. The website uses Playwright. No optional connector owns a
-verdict, receives private audio or grants publication authority. Gemini RF-72 calibration stays
-specific to that protocol. Never substitute a Codex judgment for a missing listening receipt.
+| Work | Authoritative route | Assistance |
+| --- | --- | --- |
+| Builds, tests and native UI | Repository scripts, owned caches and XCUITest (`scripts/ui_test.sh`) | MobileBuildMCP and Xcode tools for discovery and coverage reads only |
+| Parity with 3.2.1 | Pinned MLX source and `vocello-parity` | Read-only subagents for reading kernels |
+| Metal 4 runtime | Owned engine, ahead-of-time shaders and `docs/ARCHITECTURE.md` | Metal 4 pipeline, resource and synchronization skills |
+| Apple APIs | Source, Apple documentation and retained artifacts | Axiom skills and auditors, Sosumi |
+| Code review | The actual diff and the reference rules | `vocello-swift-review` (`Reviewed-by: vocello-swift-review`) |
+| Finished native run | `scripts/dev.sh triage RUN_DIR --json` | `vocello-xcresult-triage` |
+| Crashes and traces | Raw logs, crash reports and retained traces | Axiom `axsym` and `xcprof` on existing files |
+| Website | `npm --prefix website run check` | Browser pane, design skills, read-only Vercel inspection |
+| Repository and CI | Exact-commit checks and release scripts | `gh` reads, `gh run watch` in the background after an authorized push |
+| Libraries and model research | Pinned versions, receipts and contracts | Context7 and Hugging Face reads |
+| Audio quality | `scripts/qc.py`, following [offline QC](qc.md) | Never a connector. No private audio leaves the Mac |
 
-The developer router gives the maintainer's pinned bin directory priority when it is already
-on PATH. This affects only that invocation. Check `doctor` for version drift, including Ruff,
-Pyright and Periphery. An unavailable `agy` is optional for Codex. Verify the host inventory
-outside a restricted shell before treating an inaccessible SDK or worker lease as missing.
+Detect tools in the live session. Installation does not prove a connection. Missing optional tools
+never block the script workflow. `.mobilebuildmcp/config.yaml` enables only discovery and coverage.
+Never persist its session defaults, because that writes the tracked file. Never use Simulator,
+recording, build or test tools from a plugin. Do not change global configuration to satisfy this table.
 
-## Antigravity setup and tool routing
+### UI checks, waiting and privacy
 
-Antigravity reads `AGENTS.md` at the repository root and `website/AGENTS.md` when website files are
-touched. `.agents/plugins/vocello/` packages the glob-triggered domain rules (`rules/native.md`,
-`rules/tooling.md`), the seven `vocello-*` skills (`skills/`) and the two read-only subagents
-(`agents/vocello-swift-review.md`, `agents/vocello-xcresult-triage.md`). Reusable `run_workflow`
-orchestration scripts live in `.agents/workflows/` (excluded from Ruff/Pyright because they use
-top-level `await` and runtime-injected workflow primitives; see `.agents/workflows/README.md`). No
-skill or workflow grants external-write authority.
+- **UI checks are XCUITest lanes** through `scripts/ui_test.sh`. A check no lane covers gets its own
+  scenario. Never drive Vocello or iPhone Mirroring with computer use. The iOS `ui-preflight` refuses a
+  lane while iPhone Mirroring is open. The maintainer handles system settings, authentication,
+  permission prompts, audio routing, VoiceOver, app deletion, purchase confirmations, TestFlight
+  installs and [macOS privacy grants](macos-app-guide.md#7-macos-permissions-tcc), except a requested
+  [Auto-Lock lane](ios-device-testing.md#explicit-screen-protection-after-device-work).
+  Review `<run>/screenshots/index.json` after every lane and record coverage gaps.
+- **Waiting.** Run long lanes with `run_in_background` and wait for the notification. No shell `&` or
+  `sleep` polling.
+- **Maintainer commands.** Logins, release tags and model installs that need secrets go in a code
+  block for the maintainer's terminal. Never put secrets in chat.
+- **Privacy.** Summaries, artifacts and screenshots carry no raw diagnostics, private paths, prompts,
+  transcripts, reference audio or credentials.
 
-`.agents/hooks.json` is the Antigravity lifecycle hook definition, dispatching to
-`scripts/hooks/agy_hook_adapter.py` (working directory `.agents/`, so relative paths never depend on
-the agent's `cwd`). Opening a session installs nothing and never builds or touches a phone.
+### Metal traces
 
-| Event | Tool matcher | Handler (`agy_hook_adapter.py`) | Effect |
-| --- | --- | --- | --- |
-| SessionStart | — | `session-start` (`session_start.sh`) | Bounded local Git/status/cache-health/checkpoint `injectSteps` banner, plus agent rules and best-effort worker lease when starting in a linked worktree |
-| PreToolUse | `run_command` | `pre-command` (`policy_guard.sh`, `commit_lint.sh`, in-process `agent_guard`, command policy) | Checkout-aware Git, staging, whitespace, privacy, cache, generated-project and physical-device hard denies; subagent worktree limits; `force_ask` (uncacheable by Always Allow) on pushes, live `release_tag.py` / `ios_candidate_tag.py` / `upload_promotion_manifest.py`, destructive Git, `sudo`, `asc`, `vercel`, `gh`/`hf` writes and `failure_issue.py`; `ask` on local/reversible resets, installs and downloads |
-| PreToolUse | `edit_file\|write_file` | `pre-edit` (`generated_file_guard.sh`, in-process `agent_guard`) | Refuses hand edits of generated and frozen files, naming the generator; subagents never edit the roadmap or checkpoint |
-| PreToolUse | `call_mcp_tool` | `pre-mcp` | Hard-denies Simulator MCP routes, MobileBuildMCP build/UI/clean/`persist: true` calls, Axiom `xcui`/simulator agents, MemoryDetective out-of-lane recording/test/Simulator/cleanup tools, and `cua-driver` in linked worktrees (`cua-driver` is allowed on the lead checkout for maintainer-requested host GUI tasks, never for Vocello UI checks); `force_ask` on mutating `vercel-plugin_vercel` MCP tools, `colab` remote compute/execution tools, Hugging Face Space runs (`dynamic_space`, `gr*`), and GitHub connector writes (all denied in worktrees) |
-| PostInvocation | — | `post-invocation` | Main checkout only, silent unless drift exists: injects one concise notice when Swift membership under `Sources/`/`Tests/` changes without `project.pbxproj` or when `config/roadmap*.json` drifts from `docs/ROADMAP.md` |
-| Stop | — | `stop` | Releases linked-worktree worker leases when `fullyIdle`; on the main checkout (only when `terminationReason == "NO_TOOL_CALL"`, `fullyIdle == true`, and `continuationActive == false` so it never loops), returns `continue` if `git diff --cached --check` finds staged whitespace or conflict markers |
+With no active worker, run `scripts/macos_test.sh --lead-only profile --kind metal`, or
+`scripts/ios_device.sh profile --kind metal --lead-only` over a cable (Wi-Fi disconnects
+Instruments). It captures one cold and one warm medium take, with a 120 s default cap and a 15 GiB
+floor after the [local build preflight](privacy-storage.md#local-storage-limits). Read the retained
+trace offline with Axiom `xcprof analyze` or `compare`.
 
-`agy_hook_adapter.py` translates Antigravity's camelCase `toolCall` payloads into the repository's
-tested guard scripts and converts exit-2 blocks into `{"decision": "deny", "reason": ...}`,
-irreversible external/destructive commands into `{"decision": "force_ask", "reason": ...}` (ignoring
-Always Allow cache), and local installs/downloads/resets into `{"decision": "ask", "reason": ...}`.
-These cooperative guards cannot sandbox interpreter indirection or arbitrary external programs;
-`policy_guard.sh` fails closed when a command parser cannot read a shell command.
-
-### Model routing (Gemini 4) and reusable `run_workflow` scripts
-
-Use the lightest model tier that preserves engineering rigor (`AGENTS.md`: editing subagents inherit
-the lead's model; read-only research/visual/policy sweeps may use a lighter tier):
-
-- **Gemini 4 Carbon (`model="pro"` / lead):** architecture changes, Metal 4 runtime and concurrency fixes,
-  root-cause crash/Instruments triage, release-critical and adversarial Swift reviews.
-- **Gemini 4 Neon (`model="inherit"`):** daily Swift/Python/website implementation, editing worktree
-  subagents (`Workspace: "share"`), contract/test authoring, CI maintenance, and the calibrated
-  offline/report-only multimodal audio QC complement (`scripts/qc.py multimodal`, `vocello-audio-qc`,
-  blinded two-pass & dual-order `AB`/`BA` listening via `run_workflow` + native `read_file`).
-- **Gemini 4 Hydrogen (`model="flash"` / `"flash_lite"`):** parallel multimodal XCUITest screenshot QA,
-  read-only codebase discovery, privacy/release-policy sweeps, QC v2 metric fan-out, log summarization.
-
-Reusable `.agents/workflows/` scripts (invoked via `run_workflow(ScriptPath=..., Args={...})`):
-
-- `swift_adversarial_review.py` — collects the exact Swift diff in Python and fans out `vocello-swift-review`
-  (solving its shell-free diff visibility), an Apple/Swift 6 auditor (`axiom` + `sosumi` MCP), and a
-  Hydrogen privacy/release-policy sweep.
-- `xcuitest_visual_qa.py` — combines `vocello-xcresult-triage` with parallel Hydrogen multimodal checks
-  of `<run>/screenshots/index.json` PNGs.
-- `debt_burndown_pipeline.py` — runs at most 3 disjoint `workspace="share"` editing workers on the
-  inherited model and hands their worktree branches/SHAs back to the lead for cherry-pick integration.
-- `qc_experiment_synthesizer.py` — synthesizes retained QC v2 metrics, `RF-57` self-test/seed compliance,
-  and Metal/Instruments traces (`axiom_xcprof_*` when a `.trace` bundle is supplied).
-
-### Repeatable innovation playbook, Metal tracing and Xcode 27 cutover
-
-For any multi-file feature, runtime optimization or debt wave, run one deterministic four-stage loop:
-
-1. **Plan & de-risk (Carbon / lead):** read source, contracts and relevant `axiom` / `sosumi` Apple
-   references; for architectural or sample-altering changes use `/plan` + `/grill-me` and record
-   `RF-57` machine-screen decision rules before generating any takes.
-2. **Parallel disjoint execution (Neon workers + `run_workflow`):** commit the lead checkpoint on
-   `main`, then fan out at most 3 disjoint `Workspace: "share"` workers (or `.agents/workflows/debt_burndown_pipeline.py`)
-   that edit code and run non-native checks on their `subagent-*` branches without touching builds,
-   devices or the roadmap.
-3. **Lead integration & warm verification:** kill/join all workers, cherry-pick onto `main`, remove
-   worktrees (`git worktree remove`), and run the smallest meaningful native/contract lanes on the
-   warm main cache (`scripts/dev.sh check`, `macos_test.sh`, `dev.sh ios`, `build_ui_test_bundles.sh`).
-4. **Adversarial review & visual QA:** run `.agents/workflows/swift_adversarial_review.py` on every
-   substantive Swift diff (`Reviewed-by: vocello-swift-review`), and `.agents/workflows/xcuitest_visual_qa.py`
-   on every live XCUITest run directory.
-
-**GPU / Metal 4 profiling (`--kind metal`):** run `scripts/macos_test.sh --lead-only profile --kind metal`
-(`--lead-only` must precede the subcommand on `macos_test.sh`) or `scripts/ios_device.sh profile --kind
-metal --lead-only` (over wired USB on iPhone — Wi-Fi
-CoreDevice disconnects Instruments immediately), with zero active workers, to capture a bounded
-Metal System Trace + `os_signpost` `.trace` bundle (1 cold + 1 warm medium take, 120 s default cap,
-15 GiB tracer floor after the [local build preflight](privacy-storage.md#local-storage-limits),
-kept by default for history), then inspect it offline via `axiom_xcprof_analyze`
-/ `axiom_xcprof_compare` or `.agents/workflows/qc_experiment_synthesizer.py`.
+### Host and release prerequisites
 
 **Toolchain groups.** Native build, test and release lanes use `native` in
 `config/toolchain.json` (Xcode 27.2 and Swift 6.4.2 on `xcode-27`). The Swift job in
 `security.yml` uses the separate `codeql` group (Xcode 26.6 and Swift 6.3.3 on `macos-26`).
 `xcode-preview.yml` is a manual report-only comparison. Check each workflow's selected
 toolchain before interpreting a discrepancy.
-
-Safeguards remain directly callable without hook activation:
-
-```sh
-scripts/hooks/commit_lint.sh --staged
-git diff --check
-python3 scripts/privacy_scan.py --changes
-scripts/repo_invariants.sh
-python3 scripts/build_output_policy.py validate
-scripts/dev.sh py scripts/tests/test_agent_hooks.py scripts/tests/test_active_workers.py
-```
-
-CI classification, Python consumer selection and reference scanners include `.agents/`, `AGENTS.md`,
-`website/AGENTS.md` and the two rule sources, and route `.codex/`, skill links and legacy
-`.claude/` configuration to the hook tests; harness-only edits exercise
-behavioral checks without triggering native builds.
-
-For a fresh-session smoke check, start a new Antigravity conversation at the repository root. Confirm:
-the `SessionStart` banner ("AGENTS.md: Start here"); `AGENTS.md` loaded (and no `CLAUDE.md`); the seven
-`vocello-*` skills and both read-only subagents discoverable; harmless guard fixtures denied
-(`git switch -c smoke`, an `edit_file` on `docs/ROADMAP.md`, `call_mcp_tool` to `mobilebuildmcp`
-`list_sims`); an external write (`git push --dry-run` or
-`huggingface` `dynamic_space`) triggering a `force_ask` prompt; and `scripts/dev.sh doctor --json` reporting
-the Antigravity harness configured.
-
-| Work | Authoritative route | Optional assistance |
-| --- | --- | --- |
-| Builds/tests/native UI | Repository scripts, owned caches and XCUITest (`scripts/ui_test.sh`) | `mobilebuildmcp` discovery and coverage reads only; `impeccable` skill for UI design/audit polish (within Vocello's design tokens and XCUITest verification); agent review of lane screenshots (`<run>/screenshots/index.json`) |
-| Apple architecture/APIs | Source, Apple primary docs and retained artifacts | `axiom` MCP skills and read-only auditor agents; `sosumi`; `memorydetective` read-only Swift symbol lookups (`swift*`); Xcode's bundled documentation |
-| Libraries | Pinned versions in `config/toolchain.json` and package manifests | `context7_context7` (`context7-mcp` skill) |
-| Metal 4 runtime | Owned engine, AOT shaders and `docs/ARCHITECTURE.md` | Metal 4 pipeline, resource and synchronization skills. MLX material applies only to historical 3.x work. |
-| Code review | The actual diff and the reference rules | Read-only `vocello-swift-review` subagent (`Reviewed-by: vocello-swift-review`) |
-| Finished native run | `scripts/dev.sh triage <run-directory> --json` and `testing-runbook.md` | Read-only `vocello-xcresult-triage` subagent, `xcresulttool`, LLDB via repo scripts when indicated |
-| Build/crash/trace diagnosis | Raw logs, crash reports, existing traces | `axiom` MCP `xcsym`, `xcprof` and `xclog` tools; `memorydetective` read-only offline `.trace`/memgraph/hang/allocation/hitch/MetricKit analysis (`analyze*`, `find*`, `diffMemgraphs`, `inspectTrace`, `summarizeTrace`, `logShow` — never its recording/XCTest/Simulator/cleanup tools), with script-only fallback (`perfetto-mcp` is Android-only and out of scope) |
-| Website | `npm --prefix website run check` | `modern-web-guidance`, `react-best-practices`, `impeccable` and `vercel-plugin` skills/subagents (`deployment-expert`, `performance-optimizer`, `ai-architect`); local Vite dev/preview (`IsDaemon: true`) + Antigravity `browser` subagent or `chrome-devtools-plugin` skills; read-only `vercel-plugin_vercel` MCP inspection (Vercel deploys from Git; mutating Vercel MCP tools and `vercel` CLI `force_ask`) |
-| Repository/CI | Exact-commit checks and repository release scripts | `gh` CLI reads; `gh run watch` in the background after an authorized push |
-| App Store/deployment/publication | Explicitly requested release workflow and `scripts/verify_ios_release_artifacts.py` | Global `ios-app-store-conformance` skill (read-only conformance/binary audit guidance), `asc` plugin skills over Homebrew `/opt/homebrew/bin/asc`, and read-only `vercel-plugin_vercel` MCP (none authorize writes; writes `force_ask`) |
-| Model research | Receipts, exact pins and maintenance contracts | `huggingface` MCP reads (`hf_fs`, `hub_repo_search`, `hub_repo_details`, `hf_whoami`) and `hf` CLI reads; downloads, Space runs, `colab` remote compute and writes ask (`colab` never substitutes for local Apple Silicon validation) |
-| Audio quality | `scripts/qc.py` machine screens and report-only QC v2 (`docs/reference/qc.md`); nobody listens for 3.x (maintainer decision 2026-10-13) | Hugging Face discovery for candidate models; rendered evidence images; separate offline report-only `RF-72` multimodal advisory complement (`scripts/qc.py multimodal`, `vocello-audio-qc`, blinded two-pass and dual-order `AB`/`BA` listening on Gemini 4 Neon via `read_file` + `run_workflow`, strictly outside QC v2 `SCORING_SOURCES` and Fast QC, blocking personal audio by default — never a CI/release gate or human-listening substitute) |
-| Antigravity configuration | Tracked `.agents/`, `AGENTS.md`, `website/AGENTS.md` and `scripts/tests/test_agent_hooks.py` | Built-in `agy-customizations` skill |
-
-Detect capabilities in the current session rather than assuming installation means connection.
-`mobilebuildmcp` reads `.mobilebuildmcp/config.yaml`, which enables only its project-discovery and
-coverage workflows; if global MCP environment variables expose Simulator, build or UI tools anyway,
-`.agents/hooks.json` hard-denies them as a backstop. Never persist session defaults (`persist: true`
-writes the tracked file and is denied by the hook). Never use Axiom `xcui` or Axiom's
-simulator/test-runner agents, never use `memorydetective`'s recording, XCUITest/XCTest, Simulator
-or trace-cleanup tools (repository scripts own native builds, tests, Instruments recording and
-trace retention), and never use `cua-driver` for Vocello UI checks (`cua-driver` is
-allowed on the lead checkout for maintainer-requested host GUI tasks and is denied in linked
-worktrees). Personal plugins such as `gdrive` and Android-only `perfetto-mcp` are outside the
-Vocello native/web verification path. Keep raw native logs, original exit status, optimization flags and
-evidence manifests; compact helper output cannot replace their contracts. Missing optional tools never
-block the script workflow; personal plugins, skills, accounts and credentials are not CI dependencies.
-Never install or change global configuration simply to satisfy a routing table.
-
-### UI checks, waiting and privacy in Antigravity
-
-- **Vocello UI checks are XCUITest lanes** (maintainer decision 2026-11-17, retiring computer-use
-  and iPhone Mirroring routes for Vocello testing). Every Mac and iPhone UI check runs through
-  `scripts/ui_test.sh`; a check no lane covers gets its own scenario. Never use `cua-driver` for
-  Vocello UI verification (`cua-driver` is allowed on the lead checkout only for
-  maintainer-requested host GUI tasks, 2026-11-26). The iOS `ui-preflight` refuses a lane while
-  iPhone Mirroring is open. Project tools never use or control that app. The maintainer handles
-  system settings, authentication, permission prompts, audio routing, VoiceOver, app deletion,
-  purchase confirmations, TestFlight installs and [macOS privacy grants](macos-app-guide.md#7-macos-permissions-tcc).
-  The sole settings exception is the [Auto-Lock lane](ios-device-testing.md#explicit-screen-protection-after-device-work)
-  when the maintainer explicitly requests it. Any automation unlock stays on the phone.
-  Review `<run>/screenshots/index.json` after every lane. Record coverage gaps for any
-  older or private frames whose scope cannot be verified.
-- **Waiting and background lanes.** Use `run_command`'s native async execution (`WaitMsBeforeAsync: 500`,
-  or `IsDaemon: true` for Vite dev/preview servers) and reactive wakeup instead of shell `&` or `sleep`
-  polling loops.
-- **Maintainer-run commands.** Commands requiring interactive secrets or logins (`asc auth login`,
-  `hf auth login`, release tags, model installs) go in a plain `sh` block for the maintainer to run in
-  their terminal; never type secrets in chat.
-- **Artifacts and privacy.** Antigravity artifacts, screenshots and summaries carry no raw diagnostics,
-  private paths, prompts, transcripts, reference audio or credentials; failure text goes through
-  `DiagnosticPrivacy` summaries, and screenshots showing any of these stay local and untracked.
-
-### Host and release prerequisites
 
 When the development host runs a newer Xcode than the exact CI/release pin (`config/toolchain.json`),
 `doctor` reports the mismatch without changing the selected developer directory, and local success does

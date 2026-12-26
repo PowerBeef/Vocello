@@ -31,8 +31,8 @@ sourceOfTruth:
 >
 > This describes `main`. Device results, performance measurements and outstanding release gates
 > live in the [development checkpoint](development-progress.md) and [roadmap](ROADMAP.md).
-> Codex leads development. For startup, commands and the separate Antigravity integration see
-> [development workflow](reference/development-workflow.md#codex-setup-and-tool-routing).
+> For startup, commands and the Claude Code harness see the
+> [development workflow](reference/development-workflow.md#claude-code-setup-and-tool-routing).
 
 ## TL;DR
 
@@ -187,8 +187,8 @@ platform-specific and comes from the UI lanes run at coherent checkpoints, never
 The loop around this table is short. `scripts/dev.sh check` runs lint, contracts, the selected
 tests and the native lanes the dirty tree touches, and is advisory. `check --dry-run --json`
 provides the same routing without execution; `doctor` inventories prerequisites and `triage`
-reads retained evidence. In Codex, follow [the startup and guard checks](../AGENTS.md)
-directly. Antigravity also wires `.agents/hooks.json` to `scripts/hooks/agy_hook_adapter.py`.
+reads retained evidence. Claude Code runs the guards through
+`.claude/settings.json` and `scripts/hooks/claude_hook.py`.
 Commit scoped work on local `main` and push only on explicit request. Push CI on `main` is the gate —
 `scripts/ci/classify_changes.py` routes each push into the `contracts`, `python`, `macos-tests`,
 `macos-tsan`, `ios-compile`, `website` and `dependency-submission` jobs and `CI required` is the
@@ -1537,10 +1537,8 @@ sequences source/copy contracts, Node tests and rendered-contract checks, a prod
 Playwright browser smoke. Native compilation cannot validate web rendering or audio controls;
 website inputs outside `website/` must still select the web CI lane.
 
-[`scripts/dev.sh`](../scripts/dev.sh) routes local checks. [Codex setup](reference/development-workflow.md#codex-setup-and-tool-routing)
-covers `.codex/hooks.json`, the review profiles and `.agents/skills/`. Antigravity uses
-`.agents/hooks.json` and the plugin under `.agents/plugins/vocello/`. Both call the same
-repository scripts. Optional tools can inspect retained logs and traces. Repository scripts
+[`scripts/dev.sh`](../scripts/dev.sh) routes local checks. [Claude Code setup](reference/development-workflow.md#claude-code-setup-and-tool-routing)
+covers the hooks, skills and reviewers under `.claude/`, which call the same repository scripts. Optional tools can inspect retained logs and traces. Repository scripts
 own build provenance, native serialization, measurement checks and release evidence.
 
 Choose verification with [`reference/development-workflow.md`](reference/development-workflow.md)

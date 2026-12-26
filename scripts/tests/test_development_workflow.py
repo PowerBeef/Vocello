@@ -402,14 +402,11 @@ class LintTests(unittest.TestCase):
 
 class PythonSelectionTests(unittest.TestCase):
     def test_agent_configuration_selects_agent_hook_tests_even_when_added_or_deleted(self) -> None:
-        for path in (".agents/hooks.json", ".agents/plugins/vocello/skills/vocello-ios-validation/SKILL.md",
-                     ".agents/plugins/vocello/agents/vocello-xcresult-triage.md",
-                     ".agents/plugins/vocello/rules/native.md",
-                     "docs/reference/tooling-and-evidence.md", ".agents/removed.yaml",
-                     ".claude/settings.json", ".claude/skills/vocello-debug", "CLAUDE.md", "website/CLAUDE.md",
-                     ".codex/hooks.json", ".codex/config.toml", "AGENTS.md",
-                     ".agents/skills/vocello-workflows/SKILL.md",
-                     ".agents/skills/vocello-debug", ".codex/agents/vocello-swift-review.toml"):
+        # The last two are deletions of the retired clients' files.
+        for path in (".claude/settings.json", ".claude/skills/vocello-ios-validation/SKILL.md",
+                     ".claude/agents/vocello-xcresult-triage.md", ".claude/rules/native.md",
+                     "docs/reference/tooling-and-evidence.md", "CLAUDE.md", "website/CLAUDE.md", "AGENTS.md",
+                     ".agents/skills/vocello-debug", ".codex/hooks.json"):
             with self.subTest(path=path):
                 selection = MODULE.python_test_selection([path])
                 self.assertEqual(selection["mode"], "selected")

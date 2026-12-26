@@ -37,10 +37,9 @@ system settings, permission prompts, authorization codes on the phone and TestFl
 The one settings exception is explicitly requested Auto-Lock restoration. Follow the screen
 protection section of `docs/reference/ios-device-testing.md`. Inspect before unattended runs,
 enable the three-minute timer after all collection, then verify the actual lock independently.
-Never request a passcode in chat. For visual QA in Codex use `vocello-workflows` and start with
+Never request a passcode in chat. For visual QA start with
 `scripts/dev.sh triage <run> --screenshots --json` for frame positions and gaps.
-After the lane, review `<run>/screenshots/index.json` (or in Antigravity run
-`.agents/workflows/xcuitest_visual_qa.py`): each safe failure frame and each named state the row asserts,
+After the lane, review `<run>/screenshots/index.json`: each safe failure frame and each named state the row asserts,
 checking clipping, Dynamic Island / safe-area / tab-dock overlap, keyboard occlusion, AX-XXXL
 reflow, wrong state, untranslated text or unexpected dialogs. Skip and count older automatic
 or private frames whose scope is uncertain. Report release blockers and backlog items separately.

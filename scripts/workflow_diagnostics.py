@@ -25,7 +25,7 @@ TOOLS = {"python3": ["--version"], "git": ["--version"], "xcodegen": ["--version
          "rg": ["--version"], "shellcheck": ["--version"], "xcbeautify": ["--version"],
          "swiftlint": ["version"], "node": ["--version"], "npm": ["--version"],
          "ruff": ["--version"], "pyright": ["--version"], "periphery": ["version"],
-         "gh": ["--version"], "agy": ["--version"], "codex": ["--version"]}
+         "gh": ["--version"]}
 
 
 def _probe(command: list[str]) -> dict:
@@ -173,29 +173,31 @@ def ios_tooling_status(root: Path = ROOT) -> dict:
     return {"platformSupport": platform, "signing": signing}
 
 
-def codex_inventory(root: Path) -> dict:
-    directory = root / ".codex"
-    path = directory / "hooks.json"
-    events = []
+HOOK_EVENTS = {"PreToolUse", "PostToolUse", "SessionStart", "SessionEnd", "SubagentStart", "SubagentStop", "Stop"}
+
+
+def claude_inventory(root: Path) -> dict:
+    directory, path = root / ".claude", root / ".claude/settings.json"
+    events: list[str] = []
     error = None
     if path.is_file():
         try:
             hooks = json.loads(path.read_text(encoding="utf-8"))["hooks"]
-            for event, groups in hooks.items():
-                if any(item.get("type") == "command" and "scripts/hooks/codex_hook.py" in item["command"]
-                       for group in groups for item in group["hooks"]):
-                    events.append(event)
+            events = [event for event, groups in hooks.items()
+                      if any(item.get("type") == "command" and "scripts/hooks/claude_hook.py" in item["command"]
+                             for group in groups for item in group["hooks"])]
         except (OSError, ValueError, TypeError, AttributeError, KeyError) as exc:
             error = type(exc).__name__
-    required = {"PreToolUse", "PostToolUse", "SessionStart", "SessionEnd", "SubagentStart", "SubagentStop", "Stop"}
-    return {"instructionsPresent": (root / "AGENTS.md").is_file(),
-            "projectConfigPresent": (directory / "config.toml").is_file(),
-            "skills": sorted(p.parent.name for p in (root / ".agents/skills").glob("*/SKILL.md") if p.is_file()),
-            "agentDefinitions": sorted(p.name for p in (directory / "agents").glob("*.toml")),
+    return {"instructionsPresent": (root / "CLAUDE.md").is_file() and (root / "AGENTS.md").is_file(),
+            "websiteInstructionsPresent": (root / "website/CLAUDE.md").is_file(),
+            "skills": sorted(p.parent.name for p in (directory / "skills").glob("*/SKILL.md")),
+            "agentDefinitions": sorted(p.name for p in (directory / "agents").glob("*.md")),
+            "rules": sorted(p.name for p in (directory / "rules").glob("*.md")),
             "hooksFilePresent": path.is_file(), "hooksError": error, "hookEvents": sorted(events),
-            "hooksConfigured": error is None and required.issubset(events)
-                               and (root / "scripts/hooks/codex_hook.py").is_file(),
-            "hookActivation": "unconfirmed", "mcpAvailability": "session-only"}
+            "hooksConfigured": HOOK_EVENTS <= set(events) and (root / "scripts/hooks/claude_hook.py").is_file(),
+            "hookActivation": "unconfirmed",
+            "hookActivationNote": "Files alone do not prove that hooks run. The session banner does.",
+            "mcpAvailability": "session-only; inspect the live tools"}
 
 
 def doctor(root: Path = ROOT) -> dict:
@@ -230,39 +232,13 @@ def doctor(root: Path = ROOT) -> dict:
     xcode["pinnedVersion"] = manifest.get("native", {}).get("xcode", {}).get("version")
     xcode["matchesPin"] = (xcode["version"] == xcode["pinnedVersion"]
                             if xcode["version"] and xcode["pinnedVersion"] else None)
-    hooks_path, hooks_error = root / ".agents/hooks.json", None
-    hooks_configured = False
-    hook_events = ("SessionStart", "PreToolUse", "PostToolUse", "PreInvocation", "PostInvocation", "Stop")
-    if hooks_path.is_file():
-        try:
-            configured = json.loads(hooks_path.read_text(encoding="utf-8"))
-            if not isinstance(configured, dict):
-                raise ValueError("hooks.json must be a JSON object")
-            hooks_configured = any(
-                isinstance(spec, dict) and spec.get("enabled", True) is not False
-                and any(isinstance(spec.get(event), list) and bool(spec[event]) for event in hook_events)
-                for spec in configured.values()
-            )
-        except (OSError, ValueError, AttributeError) as error:
-            hooks_error = type(error).__name__
-    plugin_root = root / ".agents/plugins/vocello"
     return {"schemaVersion": 1, "readOnly": True, "tools": tools, "xcode": xcode,
             "ios": ios_tooling_status(root),
             "pythonModules": {name: entry["available"] for name, entry in python_module_inventory(manifest).items()},
             "pythonModuleDetails": python_module_inventory(manifest),
             "pythonSelection": {"executable": sys.executable, "override": os.environ.get("VOCELLO_PYTHON"),
                                 "minimumVersion": "3.11", "meetsMinimum": sys.version_info >= (3, 11)},
-            "codex": codex_inventory(root),
-            "antigravity": {"instructionsPresent": (root / "AGENTS.md").is_file(),
-                            "websiteInstructionsPresent": (root / "website/AGENTS.md").is_file(),
-                            "pluginPresent": (plugin_root / "plugin.json").is_file(),
-                            "skills": sorted(path.parent.name for path in (plugin_root / "skills").glob("*/SKILL.md")),
-                            "agentDefinitions": sorted(path.name for path in (plugin_root / "agents").glob("*.md")),
-                            "rules": sorted(path.name for path in (plugin_root / "rules").glob("*.md")),
-                            "hooksFilePresent": hooks_path.is_file(), "hooksError": hooks_error,
-                            "hooksConfigured": hooks_configured, "hookActivation": "unconfirmed",
-                            "hookActivationNote": "A fresh Antigravity session must confirm hook activation (SessionStart banner and PreToolUse guards); file presence is insufficient.",
-                            "mcpAvailability": "session-only; inspect exposed MCP servers and skills in the active Antigravity session"},
+            "claude": claude_inventory(root),
             "websiteBrowsers": playwright_browsers(root),
             "notes": ["No installations, downloads, package resolution, native builds or device probes were performed.",
                       "Optional plugins, MCP servers and helpers never replace repository checks or their native lock."]}
@@ -711,11 +687,9 @@ def print_report(report: dict) -> None:
             print(f"Playwright browsers: missing {', '.join(browsers['missing'])} ({required}) in {browsers['cache']}; "
                   f"npm --prefix website run check cannot run its browser tests. Install: "
                   f"{browsers['installCommand']} ({browsers['installNote']})")
-        codex = report["codex"]
-        print(f"Codex hooks: {'configured' if codex['hooksConfigured'] else 'incomplete'}; activation unconfirmed")
-        print(f"Codex project skills: {len(codex['skills'])}; agent profiles: {len(codex['agentDefinitions'])}")
-        print(f"Antigravity hooks: {'configured' if report['antigravity']['hooksConfigured'] else 'missing'}; activation unconfirmed")
-        print(report["antigravity"]["hookActivationNote"])
-        print(f"MCP availability: {codex['mcpAvailability']} (inspect live tools in the current client)")
+        claude = report["claude"]
+        print(f"Claude hooks: {'configured' if claude['hooksConfigured'] else 'incomplete'}; activation unconfirmed")
+        print(f"Claude project skills: {len(claude['skills'])}; reviewers: {len(claude['agentDefinitions'])}")
+        print(claude["hookActivationNote"])
         for note in report["notes"]:
             print(note)

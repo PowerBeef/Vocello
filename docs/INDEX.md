@@ -17,7 +17,7 @@
 - [cli.md](reference/cli.md): The vocello CLI, the user-facing generation surface and deterministic benchmark/test driver over the same in-process engine as the app.
 - [content-rights-review.md](reference/content-rights-review.md): The maintainer’s 3.x privacy and content-rights decisions, the assets they covered and the limits of the North American model-download evidence.
 - [development-history.md](reference/development-history.md): Point-in-time forensic development history and institutional memory from v1.0.0 through v3.1.0 (dea8ec6e, Nov 20, 2026) — architectural eras, releases, harness transitions, development-hell postmortems, measurement traps and anti-regression rules (predates the Nov 21-25 3.2.0 pivot).
-- [development-workflow.md](reference/development-workflow.md): Codex setup, day-to-day commands, dependency policy, testing, CI, reviewer roles and the separate Antigravity integration.
+- [development-workflow.md](reference/development-workflow.md): Mac setup, day-to-day commands, dependency policy, testing, CI, parallel agents and the Claude Code harness.
 - [emotion-reference-banks.md](reference/emotion-reference-banks.md): The design-then-clone workflow — what a curated emotion reference bank is, how curation selects and honestly refuses candidates, and how banks present as personas with a delivery choice in both apps.
 - [eu-ai-act-article50-assessment.md](reference/eu-ai-act-article50-assessment.md): Point-in-time research assessment (2026-08-06) of the EU AI Act's Article 50 synthetic-content marking obligations — what the law requires, whether and how it applies to Vocello, the gap at assessment time (since closed by the CP-2 marking seam; see the status updates), and maintainer decision points. Not legal advice.
 - [hybrid-model.md](reference/hybrid-model.md): Hybrid Qwen3-TTS artifacts shared by 3.1, 3.2.x and the 4.0 candidate, including the original mixed-precision recipe, identity proof and selection evidence.
@@ -55,8 +55,8 @@
 - [qwen3-tts-weights-and-limits.md](reference/qwen3-tts-weights-and-limits.md): Direct comparison of three official BF16 checkpoints with Vocello's hybrids, the reference generation path, published limits and what can explain an accuracy regression.
 - [release-first-execution-2026-09.md](reference/release-first-execution-2026-09.md): Metal 4 parity objective and release constraints, followed by the historical 3.x program, decisions and submission sequence.
 - [telemetry-and-benchmarking.md](reference/telemetry-and-benchmarking.md): Benchmark lanes, Metal 4 timing fields, per-generation telemetry, memory qualification, retained comparisons and evidence publication.
-- [testing-runbook.md](reference/testing-runbook.md): Choose local, CI and release checks, read retained results in Codex and distinguish synthetic kernel tests, evaluator verification and product evidence.
-- [tooling-and-evidence.md](reference/tooling-and-evidence.md): Repository checks, CI, release tooling, offline audio QC, benchmark and evidence rules for Codex and Antigravity.
+- [testing-runbook.md](reference/testing-runbook.md): Choose local, CI and release checks, read retained results and distinguish synthetic kernel tests, evaluator verification and product evidence.
+- [tooling-and-evidence.md](reference/tooling-and-evidence.md): Repository checks, CI, release tooling, offline audio QC, benchmark and evidence rules.
 - [voice-controls.md](reference/voice-controls.md): Optional local voice and speech experiments for the Mac, with known changes, synthetic generation and cache replay.
 
 ## docs/audits

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Upload a validated `quality-promotion.json` manifest to an existing draft GitHub Release.
 
-On explicit maintainer request (and behind Antigravity's `force_ask` hook), this is the
-sanctioned route for Antigravity to attach a validated macOS quality-promotion manifest to
+On explicit maintainer request (and behind the hook's approval prompt), this is the
+sanctioned route for an agent to attach a validated macOS quality-promotion manifest to
 an existing draft Release ahead of `promote-release.yml` (AGENTS.md: Hard boundaries).
 Raw `gh release create|edit|delete|upload` commands remain hard-denied by
 `agy_hook_adapter.py`.

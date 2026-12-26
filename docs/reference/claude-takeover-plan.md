@@ -6,13 +6,14 @@ summary: Plan for Claude Code to run development and to reach 3.2.1 parity by po
 sourceOfTruth:
   - config/roadmap.json
   - AGENTS.md
-  - scripts/hooks/codex_hook.py
+  - scripts/hooks/claude_hook.py
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Shaders/TalkerKernels.metal
 ---
 # Claude takeover and parity plan
 
-**Status, December 26, 2026.** The maintainer approved Phase 0, including the removal of the
-Codex and Antigravity files. Later phases still need the decisions listed at the end.
+**Status, December 26, 2026.** Phase 0 is done, including the removal of the Codex and Antigravity
+files. The [Claude Code setup](development-workflow.md#claude-code-setup-and-tool-routing) describes
+the result. Later phases still need the decisions listed at the end.
 `config/roadmap.json` assigns the work. The review covered `0bd7112f` and changed no product code.
 
 ## What the review found

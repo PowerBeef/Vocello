@@ -1,4 +1,4 @@
-"""Exercise repository safeguards through Codex and Antigravity payloads and checked-in configuration."""
+"""Exercise repository safeguards through Claude Code payloads and checked-in configuration."""
 
 from __future__ import annotations
 
@@ -18,8 +18,6 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 HOOKS = ROOT / "scripts/hooks"
-HOOKS_CONFIG = ROOT / ".agents/hooks.json"
-PLUGIN = ROOT / ".agents/plugins/vocello"
 EDIT_TOOLS = {"Edit": "file_path", "Write": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
 EDIT_MATCHER = "^(Edit|Write|MultiEdit|NotebookEdit)$"
 
@@ -316,7 +314,7 @@ class EditGuardTests(unittest.TestCase):
             with self.subTest(tool=tool_name, value=tool_input):
                 result = invoke("generated_file_guard.sh", tool_input, tool_name=tool_name)
                 self.assertEqual(result.returncode, 2, result.stderr)
-        # Codex splits patches into individual edits before the single-file guard.
+        # The single-file guard reads one path per call, so it refuses a multi-file patch.
         patch = {"command": "*** Begin Patch\n*** Update File: docs/ordinary.md\n@@\n-a\n+b\n*** End Patch\n"}
         for tool_name, tool_input in (("UnknownTool", edit("docs/ordinary.md")), ("apply_patch", patch)):
             with self.subTest(tool=tool_name):
@@ -327,284 +325,6 @@ class EditGuardTests(unittest.TestCase):
                 result = subprocess.run(["bash", str(HOOKS / "generated_file_guard.sh")], input=payload, text=True,
                                         capture_output=True, check=False, timeout=20)
                 self.assertEqual(result.returncode, 2)
-
-
-def invoke_agy(mode, payload, *, cwd=None, root=ROOT):
-    hooks = fixture_hooks(root)
-    return subprocess.run(
-        ["python3", str(hooks / "agy_hook_adapter.py"), mode],
-        input=json.dumps(payload), text=True, capture_output=True,
-        cwd=cwd or root, timeout=20,
-        env=dict(os.environ, VOCELLO_PROJECT_ROOT=str(root)),
-    )
-
-
-class HooksWiringTests(unittest.TestCase):
-    EXPECTED_PRETOOL = {
-        "run_command": "python3 ../scripts/hooks/agy_hook_adapter.py pre-command",
-        "edit_file|write_file": "python3 ../scripts/hooks/agy_hook_adapter.py pre-edit",
-        "call_mcp_tool": "python3 ../scripts/hooks/agy_hook_adapter.py pre-mcp",
-    }
-
-    def setUp(self):
-        self.config = json.loads(HOOKS_CONFIG.read_text(encoding="utf-8"))
-
-    def test_the_hook_matrix_is_exact_and_commands_resolve_from_agents_dir(self):
-        self.assertEqual(set(self.config), {"vocello-guards"})
-        spec = self.config["vocello-guards"]
-        self.assertEqual(spec.get("enabled", True), True)
-        for event, expected_cmd in (
-            ("SessionStart", "python3 ../scripts/hooks/agy_hook_adapter.py session-start"),
-            ("PostInvocation", "python3 ../scripts/hooks/agy_hook_adapter.py post-invocation"),
-            ("Stop", "python3 ../scripts/hooks/agy_hook_adapter.py stop"),
-        ):
-            with self.subTest(event=event):
-                self.assertEqual(len(spec[event]), 1)
-                entry = spec[event][0]
-                self.assertEqual(entry["type"], "command")
-                self.assertEqual(entry["command"], expected_cmd)
-                self.assertLessEqual(entry["timeout"], 15)
-                parts = entry["command"].split()
-                self.assertEqual(parts[0], "python3")
-                resolved = (HOOKS_CONFIG.parent / parts[1]).resolve()
-                self.assertEqual(resolved, (HOOKS / "agy_hook_adapter.py").resolve())
-                self.assertTrue(resolved.is_file())
-
-        seen = {}
-        for group in spec["PreToolUse"]:
-            matcher = group["matcher"]
-            re.compile(matcher)
-            self.assertEqual(len(group["hooks"]), 1)
-            hook = group["hooks"][0]
-            self.assertEqual(hook["type"], "command")
-            self.assertLessEqual(hook["timeout"], 15)
-            seen[matcher] = hook["command"]
-            parts = hook["command"].split()
-            self.assertEqual(parts[0], "python3")
-            resolved = (HOOKS_CONFIG.parent / parts[1]).resolve()
-            self.assertEqual(resolved, (HOOKS / "agy_hook_adapter.py").resolve())
-            self.assertTrue(resolved.is_file())
-        self.assertEqual(seen, self.EXPECTED_PRETOOL)
-
-    def test_python_hooks_run_under_the_host_default_interpreter(self):
-        # Hook commands run bare `python3`, which on macOS is often the system 3.9: a hook that
-        # needs a newer interpreter fails at import and silently registers nothing.
-        interpreters = {sys.executable}
-        system = shutil.which("python3", path="/usr/bin:/bin")
-        if system:
-            interpreters.add(system)
-        cases = [("agent_guard.py", {"tool_name": "Bash", "agent_id": "a", "cwd": str(ROOT),
-                                     "tool_input": {"command": "scripts/dev.sh build"}}, 2),
-                 ("agent_guard.py", {"tool_name": "Bash", "agent_id": "a", "cwd": str(ROOT),
-                                     "tool_input": {"command": "git status"}}, 0),
-                 ("agent_guard.py", {"tool_name": "Bash", "agent_id": "a", "cwd": str(ROOT),
-                                     "tool_input": {"command": "scripts/ui_test.sh help && xcodebuild -version"}}, 0)]
-        with tempfile.TemporaryDirectory(prefix="vocello hooks ") as tmp:
-            # Release packaging checks out a detached HEAD where `commit_lint.sh` blocks pushes;
-            # exercise `git push origin main` against an isolated `main` fixture repo so this test
-            # stays branch-independent on tag checkouts.
-            main_repo = Path(tmp).resolve() / "repo"
-            initialize_repo(main_repo)
-            main_hooks = fixture_hooks(main_repo)
-            for interpreter in sorted(interpreters):
-                for name, payload, expected in cases:
-                    with self.subTest(interpreter=interpreter, hook=name, payload=payload), \
-                            tempfile.TemporaryDirectory() as workers:
-                        result = subprocess.run(
-                            [interpreter, str(HOOKS / name)], input=json.dumps(payload), text=True,
-                            capture_output=True, timeout=20,
-                            env=dict(os.environ, QVOICE_WORKER_DIRECTORY=workers))
-                        self.assertEqual(result.returncode, expected, result.stderr)
-                        self.assertNotIn("Traceback", result.stderr)
-                for mode, agy_payload, expected_decision, hook_root, hooks_dir in (
-                    ("pre-command", {"toolCall": {"name": "run_command", "args": {"CommandLine": "git status"}}, "cwd": str(ROOT)}, "allow", ROOT, HOOKS),
-                    ("pre-command", {"toolCall": {"name": "run_command", "args": {"CommandLine": "git switch -c smoke"}}, "cwd": str(ROOT)}, "deny", ROOT, HOOKS),
-                    ("pre-command", {"toolCall": {"name": "run_command", "args": {"CommandLine": "git push origin main"}}, "cwd": str(main_repo)}, "force_ask", main_repo, main_hooks),
-                    ("pre-edit", {"toolCall": {"name": "edit_file", "args": {"Path": str(ROOT / "docs/ROADMAP.md")}}, "cwd": str(ROOT)}, "deny", ROOT, HOOKS),
-                    ("pre-mcp", {"toolCall": {"name": "call_mcp_tool", "args": {"ServerName": "mobilebuildmcp", "ToolName": "boot" + SIM_SUFFIX}}, "cwd": str(ROOT)}, "deny", ROOT, HOOKS),
-                ):
-                    with self.subTest(interpreter=interpreter, hook="agy_hook_adapter.py", mode=mode):
-                        result = subprocess.run(
-                            [interpreter, str(hooks_dir / "agy_hook_adapter.py"), mode],
-                            input=json.dumps(agy_payload), text=True, capture_output=True, timeout=20,
-                            env=dict(os.environ, VOCELLO_PROJECT_ROOT=str(hook_root)))
-                        self.assertEqual(result.returncode, 0, result.stderr)
-                        self.assertNotIn("Traceback", result.stderr)
-                        self.assertEqual(json.loads(result.stdout)["decision"], expected_decision, result.stdout)
-                for mode, agy_payload in (
-                    ("post-invocation", {"hookEventName": "PostInvocation", "cwd": str(ROOT)}),
-                    ("stop", {"hookEventName": "Stop", "terminationReason": "NO_TOOL_CALL",
-                              "fullyIdle": True, "continuationActive": True, "cwd": str(ROOT)}),
-                ):
-                    with self.subTest(interpreter=interpreter, hook="agy_hook_adapter.py", mode=mode):
-                        result = subprocess.run(
-                            [interpreter, str(HOOKS / "agy_hook_adapter.py"), mode],
-                            input=json.dumps(agy_payload), text=True, capture_output=True, timeout=20)
-                        self.assertEqual(result.returncode, 0, result.stderr)
-                        self.assertNotIn("Traceback", result.stderr)
-                        self.assertIsInstance(json.loads(result.stdout), dict)
-                for mode, command, expected in (("git-policy", "git status", ""),
-                                                ("simulator-policy", "rg 'simctl boot' && xcrun simctl list", ""),
-                                                ("simulator-policy", "xcrun simctl boot 1234", "`simctl boot`\n")):
-                    with self.subTest(interpreter=interpreter, hook="agent_hook_input.py", mode=mode, command=command):
-                        payload = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(ROOT)}
-                        result = subprocess.run([interpreter, str(HOOKS / "agent_hook_input.py"), mode],
-                                                input=json.dumps(payload), text=True, capture_output=True, timeout=20)
-                        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, expected, ""))
-
-    def test_configured_pretool_hooks_allow_ask_and_deny_from_root_and_website(self):
-        for cwd in (ROOT, ROOT / "website"):
-            prefix = "../" if cwd.name == "website" else ""
-            cases = [
-                ("pre-command", {"name": "run_command", "args": {"CommandLine": "git push --force origin main"}}, "deny"),
-                ("pre-command", {"name": "run_command", "args": {"CommandLine": "git push origin subagent-1"}}, "deny"),
-                ("pre-command", {"name": "run_command", "args": {"CommandLine": "gh workflow run ci.yml"}}, "force_ask"),
-                ("pre-command", {"name": "run_command", "args": {"CommandLine": "git restore notes.md"}}, "ask"),
-                ("pre-command", {"name": "run_command", "args": {"CommandLine": "git status --short"}}, "allow"),
-                ("pre-edit", {"name": "edit_file", "args": {"Path": f"{prefix}docs/ROADMAP.md"}}, "deny"),
-                ("pre-edit", {"name": "write_file", "args": {"Path": f"{prefix}docs/note.md"}}, "allow"),
-                ("pre-mcp", {"name": "call_mcp_tool", "args": {"ServerName": "mobilebuildmcp", "ToolName": "build" + SIM_SUFFIX}}, "deny"),
-                ("pre-mcp", {"name": "call_mcp_tool", "args": {"ServerName": "cua-driver_cua-driver", "ToolName": "list_apps"}}, "allow"),
-                ("pre-mcp", {"name": "call_mcp_tool", "args": {"ServerName": "mobilebuildmcp", "ToolName": "list_schemes"}}, "allow"),
-            ]
-            for mode, tool_call, expected in cases:
-                with self.subTest(cwd=cwd, mode=mode, tool_call=tool_call):
-                    result = invoke_agy(mode, {"hookEventName": "PreToolUse", "toolCall": tool_call, "cwd": str(cwd)}, cwd=cwd)
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual(json.loads(result.stdout)["decision"], expected, result.stdout)
-        # Verify `git push origin main` asks on `main` (root and website) and denies on detached HEAD
-        # regardless of whether the outer test runner checked out a branch or a release tag commit.
-        with tempfile.TemporaryDirectory(prefix="vocello push hooks ") as tmp:
-            repo = Path(tmp).resolve() / "repo"
-            initialize_repo(repo)
-            (repo / "website").mkdir()
-            push_call = {"name": "run_command", "args": {"CommandLine": "git push origin main"}}
-            for cwd in (repo, repo / "website"):
-                with self.subTest(branch="main", cwd=cwd.name):
-                    result = invoke_agy("pre-command", {"hookEventName": "PreToolUse", "toolCall": push_call, "cwd": str(cwd)}, cwd=cwd, root=repo)
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual(json.loads(result.stdout)["decision"], "force_ask", result.stdout)
-            subprocess.run(["git", "-C", str(repo), "checkout", "-q", "--detach", "HEAD"], check=True)
-            with self.subTest(branch="detached"):
-                result = invoke_agy("pre-command", {"hookEventName": "PreToolUse", "toolCall": push_call, "cwd": str(repo)}, cwd=repo, root=repo)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(json.loads(result.stdout)["decision"], "deny", result.stdout)
-
-    def test_session_start_adapter_returns_inject_steps(self):
-        result = invoke_agy("session-start", {"hookEventName": "SessionStart", "cwd": str(ROOT)})
-        self.assertEqual(result.returncode, 0, result.stderr)
-        data = json.loads(result.stdout)
-        text = data["injectSteps"][0]["systemMessage"]["systemMessage"]
-        self.assertIn("AGENTS.md: Start here", text)
-
-    def test_post_invocation_reports_swift_membership_and_roadmap_drift_only_when_stale(self):
-        with tempfile.TemporaryDirectory(prefix="vocello drift ") as tmp:
-            root = Path(tmp).resolve() / "repo"
-            initialize_repo(root)
-            (root / "Sources").mkdir()
-            (root / "QwenVoice.xcodeproj").mkdir()
-            (root / "QwenVoice.xcodeproj/project.pbxproj").write_text("// proj\n", encoding="utf-8")
-            (root / "config").mkdir()
-            (root / "docs").mkdir()
-            (root / "config/roadmap.json").write_text("{}\n", encoding="utf-8")
-            (root / "docs/ROADMAP.md").write_text("# Roadmap\n", encoding="utf-8")
-            subprocess.run(["git", "-C", str(root), "add", "QwenVoice.xcodeproj/project.pbxproj",
-                            "config/roadmap.json", "docs/ROADMAP.md"], check=True)
-            subprocess.run(["git", "-C", str(root), "commit", "-q", "-m", "seed"], check=True)
-
-            clean = invoke_agy("post-invocation", {"hookEventName": "PostInvocation", "cwd": str(root)}, root=root)
-            self.assertEqual(json.loads(clean.stdout), {})
-
-            (root / "Sources/NewFeature.swift").write_text("struct NewFeature {}\n", encoding="utf-8")
-            drifted = invoke_agy("post-invocation", {"hookEventName": "PostInvocation", "cwd": str(root)}, root=root)
-            msg = json.loads(drifted.stdout)["injectSteps"][0]["systemMessage"]["systemMessage"]
-            self.assertIn("regenerate_project.sh --fast", msg)
-
-            (root / "QwenVoice.xcodeproj/project.pbxproj").write_text("// updated\n", encoding="utf-8")
-            synced = invoke_agy("post-invocation", {"hookEventName": "PostInvocation", "cwd": str(root)}, root=root)
-            self.assertEqual(json.loads(synced.stdout), {})
-
-            (root / "config/roadmap.json").write_text('{"items": []}\n', encoding="utf-8")
-            rm_drifted = invoke_agy("post-invocation", {"hookEventName": "PostInvocation", "cwd": str(root)}, root=root)
-            msg = json.loads(rm_drifted.stdout)["injectSteps"][0]["systemMessage"]["systemMessage"]
-            self.assertIn("roadmap.py render", msg)
-
-            (root / "docs/ROADMAP.md").write_text("# Updated Roadmap\n", encoding="utf-8")
-            rm_synced = invoke_agy("post-invocation", {"hookEventName": "PostInvocation", "cwd": str(root)}, root=root)
-            self.assertEqual(json.loads(rm_synced.stdout), {})
-
-            worktree = root.parent / "wt-1"
-            subprocess.run(["git", "-C", str(root), "worktree", "add", "-q", "-b", "subagent-1", str(worktree)], check=True)
-            (worktree / "Sources").mkdir(exist_ok=True)
-            (worktree / "Sources/Worker.swift").write_text("struct Worker {}\n", encoding="utf-8")
-            wt_out = invoke_agy("post-invocation", {"hookEventName": "PostInvocation", "cwd": str(worktree)},
-                                cwd=worktree, root=root)
-            self.assertEqual(json.loads(wt_out.stdout), {})
-
-    def test_stop_catches_staged_whitespace_once_and_never_loops(self):
-        with tempfile.TemporaryDirectory(prefix="vocello stop ") as tmp:
-            root = Path(tmp).resolve() / "repo"
-            initialize_repo(root)
-            clean_payload = {"hookEventName": "Stop", "terminationReason": "NO_TOOL_CALL",
-                             "fullyIdle": True, "continuationActive": False, "cwd": str(root)}
-            self.assertEqual(json.loads(invoke_agy("stop", clean_payload, root=root).stdout), {})
-
-            (root / "notes.md").write_text("trailing   \n", encoding="utf-8")
-            subprocess.run(["git", "-C", str(root), "add", "notes.md"], check=True)
-            continued = json.loads(invoke_agy("stop", clean_payload, root=root).stdout)
-            self.assertEqual(continued["decision"], "continue")
-            self.assertIn("git diff --cached --check", continued["reason"])
-
-            # Never loop once continuationActive is True, or on non-normal termination.
-            for skip in (
-                {**clean_payload, "continuationActive": True},
-                {**clean_payload, "fullyIdle": False},
-                {**clean_payload, "terminationReason": "USER_CANCELED"},
-            ):
-                with self.subTest(payload=skip):
-                    self.assertEqual(json.loads(invoke_agy("stop", skip, root=root).stdout), {})
-
-    def test_antigravity_adapter_tracks_linked_worktree_worker_leases(self):
-        adapter_mod = importlib_module(HOOKS / "agy_hook_adapter.py")
-        with tempfile.TemporaryDirectory(prefix="vocello leases ") as tmp:
-            root = Path(tmp).resolve() / "repo"
-            workers_dir = Path(tmp).resolve() / "workers"
-            workers_dir.mkdir()
-            initialize_repo(root)
-            worktree = root.parent / "wt-worker"
-            subprocess.run(["git", "-C", str(root), "worktree", "add", "-q", "-b", "subagent-worker", str(worktree)],
-                           check=True)
-            identity = {"pid": 99999, "started": "Fri Nov 20 12:00:00 2026"}
-            from unittest.mock import patch
-            with patch.dict(os.environ, {"QVOICE_WORKER_DIRECTORY": str(workers_dir)}), \
-                    patch.object(adapter_mod.active_workers, "owner", return_value=identity):
-                adapter_mod.handle_pre_command(
-                    {"conversationId": "conv-1", "cwd": str(worktree),
-                     "toolCall": {"name": "run_command", "args": {"CommandLine": "git status"}}},
-                    root,
-                )
-                inspect_agy = lambda pid: {**identity, "pid": pid, "parent": 1,
-                                           "command": "/Applications/Antigravity.app/Contents/MacOS/Antigravity"}
-                snap = adapter_mod.active_workers.snapshot(base=workers_dir, inspect=inspect_agy, session="")
-                self.assertEqual(snap["activeWorkers"], 1)
-
-                # Stop while not fullyIdle keeps the worker lease active.
-                adapter_mod.handle_stop(
-                    {"conversationId": "conv-1", "cwd": str(worktree), "fullyIdle": False,
-                     "terminationReason": "NO_TOOL_CALL"},
-                    root,
-                )
-                snap = adapter_mod.active_workers.snapshot(base=workers_dir, inspect=inspect_agy, session="")
-                self.assertEqual(snap["activeWorkers"], 1)
-
-                # Stop with fullyIdle=True releases the worker lease.
-                adapter_mod.handle_stop(
-                    {"conversationId": "conv-1", "cwd": str(worktree), "fullyIdle": True,
-                     "terminationReason": "NO_TOOL_CALL"},
-                    root,
-                )
-                snap = adapter_mod.active_workers.snapshot(base=workers_dir, inspect=inspect_agy, session="")
-                self.assertEqual(snap["activeWorkers"], 0)
 
 
 class AgentGuardTests(unittest.TestCase):
@@ -1575,7 +1295,7 @@ class ReviewTrailerLintTests(unittest.TestCase):
                     self.assertIn(f"`{self.TRAILER}`", advice)
                     self.assertIn("vocello-swift-review agent", advice)
             # The trailer the hook asks for is the one the reviewer and the workflow tell the lead to record.
-            for document in (".agents/plugins/vocello/agents/vocello-swift-review.md", "docs/reference/development-workflow.md"):
+            for document in (".claude/agents/vocello-swift-review.md", "docs/reference/development-workflow.md"):
                 with self.subTest(document=document):
                     self.assertIn(f"`{self.TRAILER}`", (ROOT / document).read_text(encoding="utf-8"))
 
@@ -1770,29 +1490,23 @@ class WorktreeCommitLintTests(unittest.TestCase):
     commit = "git com" "mit -m x"
 
     def test_agent_worktree_on_its_branch_may_commit(self):
-        agent = self.worktree("wt/agent-1", "subagent-agent-1")
+        agent = self.worktree("wt/agent-1", "worktree-agent-1")
         self.stage(agent)
         result = self.lint(self.commit, agent)
         self.assertEqual(result.returncode, 0, result.stderr)
         result = self.lint("git -C wt/agent-1 com" "mit -m x", self.root)
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_swarm_worktree_on_its_branch_may_commit_but_never_push(self):
-        side = self.worktree("wt/swarm-1", "swarm-worker-1")
-        self.stage(side)
-        result = self.lint(self.commit, side)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        result = self.lint("git push origin swarm-worker-1", side)
-        self.assertEqual(result.returncode, 2, result.stderr)
-
-    def test_a_desktop_side_session_may_commit_on_its_claude_branch(self):
+    def test_a_desktop_side_session_may_commit_on_its_claude_branch_but_never_push(self):
         side = self.worktree(".claude/worktrees/side-1", "claude/side-1")
         self.stage(side)
         result = self.lint(self.commit, side)
         self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.lint("git push origin claude/side-1", side)
+        self.assertEqual(result.returncode, 2, result.stderr)
 
     def test_retired_legacy_branches_cannot_commit_in_a_linked_worktree(self):
-        for branch in ("codex/legacy", "feature/legacy"):
+        for branch in ("codex/legacy", "subagent-legacy", "swarm-legacy", "feature/legacy"):
             with self.subTest(branch=branch):
                 legacy = self.worktree(f"wt/{branch.replace('/', '-')}", branch)
                 self.stage(legacy)
@@ -2233,106 +1947,10 @@ class ClaudeHarnessTests(unittest.TestCase):
             self.assertEqual(subprocess.run(["git", "check-ignore", "-q", name], cwd=ROOT).returncode, 0, name)
 
 
-class CodexHooksTests(unittest.TestCase):
-    def run_hook(self, tool, args, event="PreToolUse"):
-        config = json.loads((ROOT / ".codex/hooks.json").read_text())["hooks"]
-        [handler] = [hook for group in config[event] if re.search(group.get("matcher", ""), tool)
-                     for hook in group["hooks"]]
-        with tempfile.TemporaryDirectory() as temp:
-            payload = {"hook_event_name": event, "session_id": "fixture", "agent_id": "worker",
-                       "cwd": str(ROOT / "docs"), "tool_name": tool, "tool_input": args}
-            result = subprocess.run(["sh", "-c", handler["command"]], cwd=ROOT / "docs",
-                                    input=json.dumps(payload), text=True, capture_output=True,
-                                    timeout=handler["timeout"], env=dict(os.environ, QVOICE_WORKER_DIRECTORY=temp))
-            self.assertEqual(result.returncode, 0, result.stderr)
-            return json.loads(result.stdout)
-
-    def test_codex_hook_routes_commands_and_connectors_without_approving(self):
-        self.assertEqual(self.run_hook("Bash", {"command": "git status --short"}), {})
-        for tool, args in (("Bash", {"command": "git switch -c fixture"}),
-                           ("mcp__mobilebuildmcp__list_sims", {}),
-                           ("mcp__mobilebuildmcp__session_set_defaults", {"persist": True}),
-                           ("mcp__axiom__axiom_xcprof_record", {}),
-                           ("mcp__memorydetective__recordTimeProfile", {})):
-            result = self.run_hook(tool, args)
-            self.assertEqual(result["hookSpecificOutput"]["permissionDecision"], "deny")
-        self.assertEqual(self.run_hook("mcp__axiom__axiom_xcprof_analyze", {}), {})
-        self.assertEqual(self.run_hook("mcp__mobilebuildmcp__get_coverage_report", {}), {})
-        for tool in ("github__create_issue", "github_create_issue", "github_add_comment_to_issue",
-                     "github_update_ref", "github_rerun_workflow_job", "vercel_create_deployment",
-                     "hugging_face_dynamic_space", "hugging_face_hf_job_run", "hugging_face_hf_repo_write_files"):
-            message = self.run_hook("mcp__codex_apps__" + tool, {})
-            self.assertIn("authorization", message["systemMessage"])
-            self.assertNotIn("permissionDecision", message["hookSpecificOutput"])
-        for tool in ("github_get_issue", "vercel_list_deployments", "hugging_face_hf_models_search",
-                     "hugging_face_hf_repo_info", "hugging_face_hf_job_get"):
-            self.assertEqual(self.run_hook("mcp__codex_apps__" + tool, {}), {})
-
-    def test_post_patch_reports_membership_drift_without_echoing_input(self):
-        self.assertNotIn("decision", self.run_hook("apply_patch", {}, "PostToolUse"))
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            initialize_repo(root)
-            (root / "Sources").mkdir()
-            (root / "Sources/Private.swift").write_text("private text")
-            result = invoke("codex_hook.py", {"command": "private text"}, tool_name="apply_patch",
-                            root=root, event="PostToolUse")
-            output = json.loads(result.stdout)
-            self.assertEqual(set(output), {"hookSpecificOutput"})
-            self.assertEqual(output["hookSpecificOutput"]["hookEventName"], "PostToolUse")
-            self.assertIn("regenerate_project.sh", output["hookSpecificOutput"]["additionalContext"])
-            self.assertNotIn("private", result.stdout.lower())
-
-    def test_codex_patch_checks_every_destination_relative_to_cwd(self):
-        patch = "*** Begin Patch\n*** Add File: ordinary file.md\n+text\n"
-        self.assertEqual(self.run_hook("apply_patch", {"command": patch + "*** End Patch"}), {})
-        for header in ("*** Update File: ROADMAP.md", "*** Delete File: INDEX.md",
-                       "*** Update File: notes.md\n*** Move to: ../benchmarks/HISTORY.md"):
-            result = self.run_hook("apply_patch", {"command": patch + header + "\n*** End Patch"})
-            self.assertEqual(result["hookSpecificOutput"]["permissionDecision"], "deny")
-        self.assertEqual(invoke("codex_hook.py", {"command": "bad patch"}, tool_name="apply_patch").returncode, 2)
-
-    def test_codex_stop_only_blocks_staged_whitespace_once(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            initialize_repo(root)
-            script = fixture_hooks(root) / "codex_hook.py"
-            payload: dict[str, object] = {"hook_event_name": "Stop", "cwd": str(root)}
-
-            def stop():
-                result = subprocess.run(["python3", str(script)], input=json.dumps(payload), text=True,
-                                        capture_output=True, cwd=root, check=True)
-                return json.loads(result.stdout)
-
-            (root / "ordinary.md").write_text("trailing whitespace  \n")
-            self.assertEqual(stop(), {})
-            subprocess.run(["git", "add", "ordinary.md"], cwd=root, check=True)
-            self.assertEqual(stop()["decision"], "block")
-            payload["stop_hook_active"] = True
-            self.assertEqual(stop(), {})
-
-    def test_codex_session_and_worker_context(self):
-        for event, phrase in (("SessionStart", "AGENTS.md"), ("SubagentStart", "Read only")):
-            context = self.run_hook("", {}, event)["hookSpecificOutput"]
-            self.assertEqual(context["hookEventName"], event)
-            self.assertIn(phrase, context["additionalContext"])
-        for event in ("SubagentStop", "SessionEnd"):
-            self.assertEqual(self.run_hook("", {}, event), {})
-
-
 class ProjectSkillTests(unittest.TestCase):
     SKILLS = {"vocello-ios-validation", "vocello-macos-ui", "vocello-device-diagnostics",
               "vocello-benchmark", "vocello-debug", "vocello-release-readiness",
               "vocello-audio-qc"}
-
-    def test_codex_discovers_shared_skills_and_native_workflow(self):
-        skills = ROOT / ".agents/skills"
-        self.assertEqual({path.name for path in skills.iterdir() if path.is_dir()}, self.SKILLS | {"vocello-workflows"})
-        workflow = frontmatter(skills / "vocello-workflows/SKILL.md")
-        self.assertEqual(workflow["name"], "vocello-workflows")
-        self.assertTrue(workflow["description"])
-        for name in self.SKILLS:
-            self.assertTrue((skills / name / "SKILL.md").samefile(PLUGIN / "skills" / name / "SKILL.md"))
 
     def test_skill_references_and_qc_examples(self):
         # Parse examples without executing anything supplied by the skill.
@@ -2341,9 +1959,9 @@ class ProjectSkillTests(unittest.TestCase):
 
         with patch.object(sys, "path", sys.path.copy()):
             parser = importlib_module(ROOT / "scripts/qc.py").build_parser()
-        for path in sorted((ROOT / ".agents/skills").glob("*/SKILL.md")):
+        for path in sorted((ROOT / ".claude/skills").glob("*/SKILL.md")):
             body = path.read_text()
-            for ref in re.findall(r"(?<![\w/])(?:docs|scripts|config|benchmarks|\.agents)/[\w./-]+\.(?:py|sh|md|json)\b", body):
+            for ref in re.findall(r"(?<![\w/])(?:docs|scripts|config|benchmarks|\.claude)/[\w./-]+\.(?:py|sh|md|json)\b", body):
                 self.assertTrue((ROOT / ref).is_file(), f"{path.parent.name}: {ref}")
             examples = re.findall(r"`scripts/dev\.sh qc ([^`]+)`", body)
             for example in examples:
@@ -2364,7 +1982,7 @@ class ProjectSkillTests(unittest.TestCase):
         config = detectors.load_config(layout)
         thresholds = fit.latest_thresholds(layout)
         assert thresholds is not None
-        body = (PLUGIN / "skills/vocello-audio-qc/SKILL.md").read_text()
+        body = (ROOT / ".claude/skills/vocello-audio-qc/SKILL.md").read_text()
         self.assertIn(thresholds.name, body)
         self.assertEqual(store.read_json(thresholds)["scoringSHA256"], detectors.scoring_identity(layout)["sha256"])
         levels = fit.levels_for(layout, thresholds)
@@ -2381,101 +1999,30 @@ class ProjectSkillTests(unittest.TestCase):
             full = sorted(lang for lang, count in counts.items() if count == len(required))
             self.assertIn(f"| {lane} | {max(counts.values())}/{len(required)} | {', '.join(full) or 'none'} |", body)
 
-    def test_advisory_status_agrees_across_workflows(self):
+    def test_the_audio_skill_states_the_advisory_status(self):
         rubric = json.loads((ROOT / "config/qc/multimodal-rubric-v2.json").read_text())
         self.assertTrue(rubric["neverGates"])
         self.assertEqual(rubric["status"], "report-only-advisory")
-        for name in ("vocello-workflows", "vocello-audio-qc"):
-            body = (ROOT / ".agents/skills" / name / "SKILL.md").read_text()
-            self.assertIn("uncalibrated", body)
-            self.assertNotIn("the calibrated judge", body)
+        body = (ROOT / ".claude/skills/vocello-audio-qc/SKILL.md").read_text()
+        self.assertIn("uncalibrated", body)
+        self.assertNotIn("the calibrated judge", body)
 
-    def test_skills_use_antigravity_plugin_discovery_and_supported_metadata(self):
-        skills = sorted((PLUGIN / "skills").glob("*/SKILL.md"))
-        self.assertEqual({p.parent.name for p in skills}, self.SKILLS)
-        for path in skills:
-            with self.subTest(skill=path.parent.name):
-                metadata = frontmatter(path)
-                self.assertEqual(set(metadata), {"name", "description"})
-                self.assertEqual(metadata["name"], path.parent.name)
-                self.assertTrue(metadata["description"])
-                body = path.read_text(encoding="utf-8")
-                self.assertNotIn("$ARGUMENTS", body)
-                self.assertIn("scripts/", body)
-                self.assertEqual([p.name for p in path.parent.iterdir()], ["SKILL.md"])
-
-
-class SubagentTests(unittest.TestCase):
-    WRITE_TOOLS = {"edit_file", "write_file", "invoke_subagent", "swarm", "Edit", "Write"}
-
-    def test_project_subagents_are_read_only_antigravity_definitions(self):
-        agents = sorted((PLUGIN / "agents").glob("*.md"))
-        self.assertEqual({p.stem for p in agents}, {"vocello-swift-review", "vocello-xcresult-triage"})
-        for path in agents:
-            with self.subTest(agent=path.stem):
-                metadata = frontmatter(path)
-                self.assertEqual(metadata["name"], path.stem)
-                self.assertTrue(metadata["description"])
-                self.assertEqual(metadata["subagent"], "true")
-                self.assertEqual(metadata["mainAgent"], "false")
-                tools = {tool.strip() for tool in metadata["tools"].strip("[]").split(",") if tool.strip()}
-                self.assertFalse(tools & self.WRITE_TOOLS)
-                self.assertIn("read_file", tools)
-                if path.stem == "vocello-swift-review":
-                    self.assertNotIn("run_command", tools)
 
 
 class RuleTests(unittest.TestCase):
     RULES = {"native.md": "docs/reference/native-engineering.md",
              "tooling.md": "docs/reference/tooling-and-evidence.md"}
 
-    def test_domain_guidance_is_glob_scoped_and_under_size_budget(self):
-        manifest = json.loads((PLUGIN / "plugin.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["name"], "vocello")
+    def test_instructions_stay_short_and_link_the_guides(self):
+        # Every session loads this file whole, so procedures belong in the linked guides.
         instructions = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
         self.assertTrue(instructions.startswith("# AGENTS.md\n"))
-        self.assertLess(len(instructions.encode("utf-8")), 24000)
-        tracked = set(subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True,
-                                     check=True).stdout.splitlines())
-        for rule, relative in self.RULES.items():
-            with self.subTest(rule=rule):
-                self.assertIn(relative, instructions)
-                rule_path = PLUGIN / "rules" / rule
-                self.assertTrue(rule_path.is_file())
-                meta = frontmatter(rule_path)
-                self.assertEqual(meta["trigger"], "glob")
-                patterns = [p.strip() for p in meta["globs"].strip('"').split(",") if p.strip()]
-                self.assertTrue(patterns)
-                for pattern in patterns:
-                    rel_pattern = pattern.removeprefix("**/")
-                    with self.subTest(pattern=pattern):
-                        self.assertTrue(any(fnmatch.fnmatch(name, rel_pattern) for name in tracked)
-                                        or rel_pattern in ("AGENTS.md", ".agents/**"), pattern)
-                self.assertIn(relative, rule_path.read_text(encoding="utf-8"))
-        self.assertEqual({p.name for p in (PLUGIN / "rules").iterdir()}, set(self.RULES))
+        self.assertLess(len(instructions.splitlines()), 200)
+        for relative in self.RULES.values():
+            self.assertIn(relative, instructions)
         website = (ROOT / "website/AGENTS.md").read_text(encoding="utf-8")
         self.assertIn("../AGENTS.md", website)
-        self.assertLess(len(website.encode("utf-8")), 24000)
-
-    def test_codex_can_load_the_full_website_instruction_chain(self):
-        # Codex shares project_doc_max_bytes across the root and nested AGENTS.md files.
-        chain = (ROOT / "AGENTS.md", ROOT / "website/AGENTS.md")
-        self.assertLessEqual(
-            sum(path.stat().st_size for path in chain), 32 * 1024,
-            "Move implementation details into the linked guides so website instructions fit in Codex.",
-        )
-
-    @unittest.skipIf(sys.version_info < (3, 11), "tomllib requires Python 3.11")
-    def test_codex_project_scope_and_review_profiles(self):
-        import tomllib
-
-        config = tomllib.loads((ROOT / ".codex/config.toml").read_text())
-        self.assertEqual(config, {"agents": {"max_concurrent_threads_per_session": 3}})
-        for path in (ROOT / ".codex/agents").glob("*.toml"):
-            profile = tomllib.loads(path.read_text())
-            self.assertEqual(profile["name"], path.stem)
-            self.assertTrue(profile["description"] and profile["developer_instructions"])
-            self.assertTrue((PLUGIN / "agents" / (path.stem + ".md")).is_file())
+        self.assertLess(len(website.splitlines()), 200)
 
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
 ---
 status: active
 owner: release-qa
-summary: Repository checks, CI, release tooling, offline audio QC, benchmark and evidence rules for Codex and Antigravity.
+summary: Repository checks, CI, release tooling, offline audio QC, benchmark and evidence rules.
 reviewed: 2026-12-23
 sourceOfTruth:
   - scripts/development_workflow.py
@@ -272,7 +272,7 @@ rules they enforce:
   to make it pass, and never relax the status without a new dated decision.
 - **Assistant state stays external.** Sessions, memory, credentials and personal settings never enter
   Git, CI or evidence. Track only shared instructions, project configuration, reviewed hooks,
-  rules, skills and subagents. Changes to Codex and Antigravity configuration route to the
+  rules, skills and subagents. Changes to `.claude/` and the instruction files route to the
   existing Python tests (`test_agent_hooks.py`).
 
 ## Common mistakes

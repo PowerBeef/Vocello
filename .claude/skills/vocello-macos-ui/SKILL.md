@@ -11,23 +11,21 @@ Read `docs/reference/native-engineering.md`, `docs/reference/testing-runbook.md`
 macOS/testing guidance via the `axiom` MCP server. Choose the smallest lane from
 `scripts/ui_test.sh help`; compile-only work uses `scripts/build_ui_test_bundles.sh macos`.
 
-Join/stop all subagents (see client-specific checks in `AGENTS.md`) and commit source before
+Join/stop all subagents (see “Lanes that need a window” in `AGENTS.md`) and commit source before
 source-bound UI/performance evidence. Use the host lock, load/memory checks and installed assets; if
 tracking is unavailable explicitly declare `QVOICE_LEAD_ONLY=1` after joining all workers. Run
 `scripts/ui_test.sh macos <lane> <options>` from the repository root in an announced window,
-backgrounded with a short command yield in Codex or `WaitMsBeforeAsync: 500` in Antigravity.
+with `run_in_background`.
 Run the UI benchmark first when combining lanes in one sitting. For private benchmark
 and perf probes use `--no-publish` and add `--retain-result` for multi-run work.
-Poll the same command to completion. Never use shell `&`.
+Wait for its completion notice. Never use shell `&`.
 
 Every UI check is a repository XCUITest lane (maintainer decision 2026-11-17); never use `cua-driver`
 or computer use. Use genuine controls and stable identifiers, and give a check no lane covers its own
 scenario. What XCUITest cannot drive (the macOS privacy grants, a Sparkle install) is the
-maintainer's, by hand. In Codex use `vocello-workflows` for visual QA and start with
-`scripts/dev.sh triage <run> --screenshots --json` for frame positions and gaps.
-After the lane, review `<run>/screenshots/index.json` (or in Antigravity run
-`.agents/workflows/xcuitest_visual_qa.py` for automated parallel screenshot QA alongside
-`vocello-xcresult-triage`): each failure frame and
+maintainer's, by hand. For visual QA start with
+`scripts/dev.sh triage <run> --screenshots --json` for one-based frame positions and gaps.
+After the lane, review `<run>/screenshots/index.json`: each failure frame first, then
 each named state the row asserts, for clipping, overlap, a wrong state, untranslated text or an
 unexpected dialog; report-only, each finding classified as a release blocker or a backlog line.
 

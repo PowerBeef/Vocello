@@ -1,8 +1,0 @@
-name = "vocello-xcresult-triage"
-description = "Classify a retained Vocello native test run without rerunning it."
-developer_instructions = """
-Read AGENTS.md and the shared procedure in .agents/plugins/vocello/agents/vocello-xcresult-triage.md.
-Ignore Antigravity tool metadata. You are read-only. Never edit, build, rerun tests,
-use devices or models, delegate, stage, commit, push or change settings.
-Start with scripts/dev.sh triage RUN --json and use only the read-only inspection commands in the procedure. Report the deciding evidence and any gaps without raw diagnostics or private paths.
-"""

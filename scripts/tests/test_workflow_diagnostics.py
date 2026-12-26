@@ -383,29 +383,20 @@ class TriageTests(unittest.TestCase):
 
 
 class DoctorTests(unittest.TestCase):
-    def test_codex_inventory_distinguishes_configuration_from_activation(self):
-        configured = MODULE.codex_inventory(ROOT)
-        self.assertTrue(configured["hooksConfigured"])
-        self.assertTrue(configured["projectConfigPresent"])
-        self.assertIn("PostToolUse", configured["hookEvents"])
-        self.assertIn("vocello-workflows", configured["skills"])
+    def test_claude_inventory_distinguishes_configuration_from_activation(self):
+        configured = MODULE.claude_inventory(ROOT)
+        self.assertTrue(configured["hooksConfigured"] and configured["instructionsPresent"])
+        self.assertLessEqual({"vocello-audio-qc", "vocello-parity"}, set(configured["skills"]))
+        self.assertIn("vocello-swift-review.md", configured["agentDefinitions"])
         self.assertEqual(configured["hookActivation"], "unconfirmed")
-        self.assertIn("vocello-audio-qc", configured["skills"])
-        self.assertIn("vocello-swift-review.toml", configured["agentDefinitions"])
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / ".codex").mkdir()
-            for content in ("[]", "not json", '{"hooks": {"PreToolUse": []}}'):
-                (root / ".codex/hooks.json").write_text(content)
-                self.assertFalse(MODULE.codex_inventory(root)["hooksConfigured"])
 
     def test_inventory_uses_only_readonly_probes_and_does_not_claim_active_hooks(self):
         with tempfile.TemporaryDirectory(prefix="vocello doctor ") as directory:
             root = Path(directory)
-            (root / ".agents").mkdir()
-            (root / ".agents/hooks.json").write_text(
-                '{"vocello-guards": {"SessionStart": [{"type": "command", "command": "true"}]}}'
-            )
+            settings = (ROOT / ".claude/settings.json").read_text()
+            write = lambda name, text: ((root / name).parent.mkdir(parents=True, exist_ok=True), (root / name).write_text(text))
+            write(".claude/settings.json", settings)
+            write("scripts/hooks/claude_hook.py", "")
             calls = []
             def fake_run(command, **kwargs):
                 calls.append(command)
@@ -418,30 +409,23 @@ class DoctorTests(unittest.TestCase):
                 report = MODULE.doctor(root)
             self.assertTrue(report["readOnly"])
             self.assertTrue({"ruff", "periphery", "pyright"} <= report["tools"].keys())
-            self.assertTrue(report["antigravity"]["hooksConfigured"])
-            self.assertEqual(report["antigravity"]["hookActivation"], "unconfirmed")
-            self.assertIn("session-only", report["antigravity"]["mcpAvailability"])
-            self.assertEqual(sorted(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()), [".agents/hooks.json"])
+            self.assertTrue(report["claude"]["hooksConfigured"])
+            self.assertEqual(report["claude"]["hookActivation"], "unconfirmed")
+            self.assertIn("session-only", report["claude"]["mcpAvailability"])
+            self.assertEqual(sorted(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()),
+                             [".claude/settings.json", "scripts/hooks/claude_hook.py"])
             self.assertTrue(calls)
 
     def test_malformed_or_hookless_settings_do_not_claim_hooks(self):
-        for content in (
-            "not JSON",
-            "[]",
-            "{}",
-            '{"vocello-guards": {"enabled": false, "SessionStart": [{"type": "command", "command": "true"}]}}',
-            '{"vocello-guards": {"SessionStart": []}}',
-        ):
-            with self.subTest(content=content), tempfile.TemporaryDirectory() as directory, \
-                    mock.patch.object(MODULE.shutil, "which", return_value=None), \
-                    mock.patch.object(MODULE.Path, "home", return_value=Path(directory)):
+        for content in ("not JSON", "[]", "{}", '{"hooks": {"PreToolUse": []}}'):
+            with self.subTest(content=content), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
-                (root / ".agents").mkdir()
-                (root / ".agents/hooks.json").write_text(content)
-                report = MODULE.doctor(root)
-                self.assertTrue(report["antigravity"]["hooksFilePresent"])
-                self.assertFalse(report["antigravity"]["hooksConfigured"])
-                self.assertEqual(report["antigravity"]["hooksError"] is not None, content in ("not JSON", "[]"))
+                (root / ".claude").mkdir()
+                (root / ".claude/settings.json").write_text(content)
+                report = MODULE.claude_inventory(root)
+                self.assertTrue(report["hooksFilePresent"])
+                self.assertFalse(report["hooksConfigured"])
+                self.assertEqual(report["hooksError"] is None, "PreToolUse" in content)
 
     def test_missing_optional_tools_are_reported_without_installing(self):
         with tempfile.TemporaryDirectory() as directory, \
@@ -449,10 +433,10 @@ class DoctorTests(unittest.TestCase):
                 mock.patch.object(MODULE.Path, "home", return_value=Path(directory)), \
                 mock.patch.object(MODULE.subprocess, "run", side_effect=AssertionError("nothing to probe")):
             report = MODULE.doctor(Path(directory))
-        self.assertFalse(report["tools"]["agy"]["available"])
+        self.assertFalse(report["tools"]["gh"]["available"])
         self.assertFalse(report["xcode"]["available"])
-        self.assertFalse(report["antigravity"]["hooksConfigured"])
-        self.assertFalse(report["antigravity"]["hooksFilePresent"])
+        self.assertFalse(report["claude"]["hooksConfigured"])
+        self.assertFalse(report["claude"]["hooksFilePresent"])
 
     def test_running_python_and_package_versions_are_reported(self):
         with tempfile.TemporaryDirectory() as directory:

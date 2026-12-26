@@ -9,7 +9,7 @@
 #   * whole build-cache deletion outside scripts/clean_build_caches.sh (Owned output)
 #   * force pushes, pushes of any ref but main or to any repository but origin,
 #     hand-made branches and worktrees, and ref rewrites (Main is the only
-#     published branch; agent worktrees come only from Antigravity shared-workspace
+#     published branch; agent worktrees come only from Claude Code
 #     subagents/swarms)
 #   * local history rewrites: `git commit --amend`/`--fixup`/`--squash`,
 #     `git rebase`, `git pull --rebase`, a `git reset` that moves the branch to
@@ -92,7 +92,7 @@ if [[ -n "$git_violation" ]]; then
         "Record a follow-up commit (or git revert) instead; integrate with git cherry-pick or git merge --ff-only; unstage a path with git reset -- <path>. A rewrite the maintainer wants is theirs to run." ;;
     *)
       block "$reason (AGENTS.md: Main is the only published branch)." \
-        "Work on main, or use an Antigravity shared-workspace subagent/swarm worktree; the lead integrates it." ;;
+        "Work on main, or in a worktree Claude Code created; the lead integrates it." ;;
   esac
 fi
 

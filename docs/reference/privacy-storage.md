@@ -559,10 +559,9 @@ unowned root or a tracked command that bypasses the contract.
 Assistant transcripts, memory, credentials and personal settings are user-scoped developer-tool
 data, not Vocello app data or repository build output. Repository workflows never read, edit,
 track or prune them. Shared instructions live in `AGENTS.md` and `website/AGENTS.md`.
-Reviewed `.agents/` definitions include hooks, plugin rules, skills and workflows.
-The shared Codex files are `.codex/config.toml`, `.codex/hooks.json` and the two read-only
-profiles in `.codex/agents/`. The harness tests enforce this allowlist. Keep personal
-state and external agent worktrees outside tracked configuration.
+The reviewed Claude Code files are `CLAUDE.md`, `website/CLAUDE.md`, and the settings, rules, skills
+and read-only reviewers under `.claude/`. Personal permissions stay in the ignored
+`.claude/settings.local.json`. Keep personal state and agent worktrees outside tracked configuration.
 
 The table below is rendered from the manifest by
 `python3 scripts/build_output_policy.py status --markdown`. Policy validation compares the marked

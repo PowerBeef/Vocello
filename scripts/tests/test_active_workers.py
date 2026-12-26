@@ -158,9 +158,7 @@ class ActiveWorkerTests(unittest.TestCase):
 
     def test_owner_walks_ancestors_and_rejects_missing_agent_owner(self) -> None:
         for command in (
-            "/Applications/Antigravity.app/Contents/MacOS/Antigravity",
-            "/opt/bin/agy",
-            "/opt/bin/codex",
+            "/Applications/Claude.app/Contents/MacOS/Claude",
             "/opt/bin/claude",
         ):
             with self.subTest(command=command), patch.object(workers.os, "getppid", return_value=7), \
@@ -173,31 +171,11 @@ class ActiveWorkerTests(unittest.TestCase):
                 self.assertRaises(RuntimeError):
             workers.owner()
         # Generic interpreters cannot establish ownership.
-        for command in ("/opt/bin/python3", "/opt/bin/node"):
+        for command in ("/opt/bin/python3", "/opt/bin/node", "/opt/bin/codex"):
             with self.subTest(command=command), patch.object(workers.os, "getppid", return_value=7), \
                     patch.object(workers, "process", side_effect=[{**self.identity, "parent": 1, "command": command}]), \
                     self.assertRaises(RuntimeError):
                 workers.owner()
-
-    def test_antigravity_owner_counts_as_active_in_snapshot(self) -> None:
-        self.apply("SessionStart")
-        self.apply("SubagentStart", "worktree-1")
-        for command in ("/Applications/Antigravity.app/Contents/MacOS/Antigravity", "/opt/bin/agy"):
-            with self.subTest(command=command):
-                report = self.snapshot(inspect=lambda pid, cmd=command: {**self.inspect(pid), "command": cmd})
-                self.assertTrue(report["trackingAvailable"])
-                self.assertEqual(report["activeWorkers"], 1)
-                self.assertEqual(report["staleRecords"], 0)
-
-    def test_codex_thread_id_recognizes_only_its_own_session(self) -> None:
-        self.apply("SessionStart")
-        self.apply("SubagentStart", "review")
-        self.apply("SessionStart", session="other")
-        with patch.dict(os.environ, {"CODEX_THREAD_ID": "current", "QVOICE_WORKER_SESSION": ""}):
-            report = workers.snapshot(base=self.base, inspect=lambda pid: {**self.inspect(pid), "command": "/opt/bin/codex"})
-        self.assertEqual(report["activeWorkers"], 1)
-        self.assertEqual(report["otherSessions"], 1)
-        self.assertTrue(report["trackingAvailable"])
 
 
 class ActiveWorkerCommandTests(unittest.TestCase):

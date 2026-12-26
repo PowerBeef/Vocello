@@ -1,10 +1,8 @@
 # Contributing to Vocello
 
 This is the human contribution path. For agent-assisted changes, read
-[AGENTS.md](AGENTS.md) and the [Codex workflow](docs/reference/development-workflow.md#codex-setup-and-tool-routing).
-The Codex lead owns local `main`. Shared reviewers read the checkout without editing it.
-[Antigravity instructions](docs/reference/development-workflow.md#antigravity-setup-and-tool-routing)
-apply only in that client.
+[AGENTS.md](AGENTS.md) and the [Claude Code workflow](docs/reference/development-workflow.md#claude-code-setup-and-tool-routing).
+The lead session owns local `main`. Reviewers read the checkout without editing it.
 
 ## Before starting
 

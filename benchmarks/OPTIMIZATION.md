@@ -100,7 +100,7 @@ QC findings:
 | B | The ~586 ms "dropout" investigation | ✅ done — root-caused | this doc + `641a541` baseline note |
 | C | Punctuation-aware audioQC recalibration | ✅ done + verified | `ac86b8a` (now `GenerationOutputAdapter.swift`) |
 | D | CodePredictor RoPE fusion | ✅ **done — closed by §H P3** (`f3cd2aa`): +26%, realtime crossed | §H |
-| E | MLXSwift / mlx-swift-lm version bump | ✅ done 2026-08-01 (§Q: 0.31.6 / 3.31.4, kept after the same-day A/B) | §Q + [.agents/plugins/vocello/rules/native.md](../.agents/plugins/vocello/rules/native.md) "MLX is the only backend" (the pins move together, benchmark-gated) |
+| E | MLXSwift / mlx-swift-lm version bump | ✅ done 2026-08-01 (§Q: 0.31.6 / 3.31.4, kept after the same-day A/B) | §Q + [the native rule at that time](https://github.com/PowerBeef/Vocello/blob/0bd7112f/.agents/plugins/vocello/rules/native.md) "MLX is the only backend" (the pins move together, benchmark-gated) |
 | F | iPhone 1.7B-4bit program — feasibility + WS0b profiling + compile/KV spikes | 🔬 see §F: compile rejected; **iOS RAM premise corrected — streaming peaks ~3 GB flat, KV windowing unneeded** | this doc + session plan |
 
 ## Grounding (the headline conclusion)
@@ -341,7 +341,7 @@ dormant dev/insurance capability that activates only if the token ceiling is eve
 - Don't pipeline the autoregressive 15-pass Code Predictor loop; don't quantize TTS KV; keep macOS
   event delivery lossless. The original unbounded-stream implementation recorded by this ledger has
   since been superseded by the current bounded, measured backpressure contract; see
-  `.agents/plugins/vocello/rules/native.md` ("Lossless core audio") and `config/runtime-refactor-contract.json`
+  the native rule at that time ("Lossless core audio") and `config/runtime-refactor-contract.json`
   rather than restoring the historical buffer choice.
 - Don't "fix" the phantom 1.7B arch bugs (projection / speaker-dim / MRoPE are correct).
 

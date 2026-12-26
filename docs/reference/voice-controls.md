@@ -175,7 +175,7 @@ the same recordings used to report a result.
 
 ## Before running a command
 
-- Use a clean local checkpoint. Follow the [quiet Mac procedure](../../AGENTS.md#codex-in-this-checkout).
+- Use a clean local checkpoint. Follow the [quiet Mac procedure](../../AGENTS.md#lanes-that-need-a-window).
   The examples assume the worker and host checks have already passed.
 - For **replay**, substitute the original session name for `NEW`, `CHECK`
   or another placeholder. Run only the report or replay command. For a

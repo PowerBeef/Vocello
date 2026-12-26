@@ -579,7 +579,7 @@ independent confirmation of a new detector or a new device.
 ## Chat confirmation
 
 **Historical workflow.** The maintainer closed this exercise in October 2026. The following
-steps explain retained batches and the available commands. They are not part of a Codex QC run.
+steps explain retained batches and the available commands. They are not part of a routine QC run.
 Never attach private audio or transcripts to chat. The original procedure used these steps.
 1. `confirm next --run <generated run>` picks up to `--n` (5) takes the run flagged with a detector that has a class (a loudness flag alone never sends a take). It prefers `--languages` (French and English), then the others, and spreads over detectors: round-robin by detector, the highest score first. With `--mix-agreement`, half the batch (rounded up) comes from takes two or more detectors flagged and the rest from takes one detector flagged (either half fills in when the other runs short), in an order shuffled by the batch name; the batch records `params.mixAgreement`. `--unflagged K` adds K takes no detector flagged (drawn at random, seeded by the batch name, the preferred languages first) and shuffles them in: the base rate of unusable takes that a flag must beat. The maintainer cannot tell them apart.
 2. It never sends a human control, a clone take (mode `clone`, or any take with a reference clip: corpus-voice clones are internal-only and are never sent), a take an earlier confirm batch sent (answered or not: an unanswered take stays answerable in its own batch) or a take labelled in any other batch (heard already, so no longer blind), and refuses a controls run.

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""GitHub MCP connector write classification helper for `agy_hook_adapter.py`.
+"""GitHub MCP connector write classification helper for `agent_policy.py`.
 
 GitHub connector tools can reach a session under client-chosen server names (for example
 `github` or a per-install UUID, BKL-62). `github_write()` judges the tool's own name (the
-segment after the last `__`) so `agy_hook_adapter.py` enforces `force_ask` (or `deny` in a
+segment after the last `__`) so `agent_policy.py` returns `ask` (or `deny` in a
 linked worktree) regardless of server naming. Reads (`get_*`, `list_*`, `search_*`, `*_read`)
 return `""`.
 

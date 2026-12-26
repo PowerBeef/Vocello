@@ -65,10 +65,10 @@ LANE_COMPANION_JOBS = {
     "swift": ("macOS ThreadSanitizer subset",),
 }
 
-# Codex and Antigravity share the skills. Include extensionless skill links and legacy deletions.
+# `.agents/` and `.codex/` held the retired clients; a diff that spans their removal still routes here.
 AGENT_CONFIG_PREFIXES = (".agents/", ".claude/", ".codex/")
 AGENT_CONFIG_SUFFIXES = (".json", ".md", ".py", ".sh", ".toml", ".yaml", ".yml")
-# Reference rules loaded through .agents/plugins/vocello/rules/.
+# Reference rules that .claude/rules/ points to.
 AGENT_INSTRUCTIONS = ("AGENTS.md", "CLAUDE.md", "website/AGENTS.md", "website/CLAUDE.md")
 RULE_SOURCES = ("docs/reference/native-engineering.md", "docs/reference/tooling-and-evidence.md")
 

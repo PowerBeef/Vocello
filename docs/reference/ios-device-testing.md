@@ -861,7 +861,7 @@ Treat older and other schemes' automatic frames as private and skip any whose sc
 After every XCUITest lane, review `<run>/screenshots/` (readable names, `index.json` with the
 test, time and failure flag). Inspect each safe failure frame and each safe named state the
 row asserts. Report clipping, overlap, a wrong state, untranslated text or an unexpected dialog.
-In Codex use `$vocello-workflows` for visual QA and report uncovered frames separately.
+For visual QA follow `vocello-ios-validation` and report uncovered frames separately.
 
 ### Control audit
 

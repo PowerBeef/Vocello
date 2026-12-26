@@ -443,7 +443,7 @@ def parser_failure(parser: str, error: Exception) -> int:
     Until 2026-11-15 the three policy checks ignored a parser exception and allowed the
     command, so a spelling that broke the parser also passed the guard (audit B7).
     policy_guard.sh runs under `set -e`: the failed substitution ends the hook with this
-    status and Antigravity surfaces the reason. Only the command the parser cannot read is refused."""
+    status and Claude Code shows the reason. Only the command the parser cannot read is refused."""
     print(f"policy guard: BLOCKED — the {parser} check could not parse this command ({error!r}), so it "
           "cannot be judged against the repository rules.", file=sys.stderr)
     print("Run it in a simpler form: one command per call, without nested quoting or substitutions. If a "

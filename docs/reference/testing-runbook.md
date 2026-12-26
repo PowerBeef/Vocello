@@ -2,7 +2,7 @@
 status: active
 owner: release-qa
 reviewed: 2026-12-23
-summary: Choose local, CI and release checks, read retained results in Codex and distinguish synthetic kernel tests, evaluator verification and product evidence.
+summary: Choose local, CI and release checks, read retained results and distinguish synthetic kernel tests, evaluator verification and product evidence.
 sourceOfTruth:
   - scripts/check_project_inputs.sh
   - scripts/lib/storage_preflight.py
@@ -572,11 +572,9 @@ QVOICE_LEAD_ONLY=1 "$(python3 scripts/select_python.py)" scripts/qwen3_reference
 
 ## Agent QA shortcuts
 
-Use [Codex setup](development-workflow.md#codex-setup-and-tool-routing) and the eight entries
-in `.agents/skills/`. Seven shared procedures cover iOS, macOS UI, device diagnostics,
-benchmarking, debugging, audio QC and release readiness. `vocello-workflows` covers review,
-visual QA, scoped maintenance and QC synthesis. [Antigravity](development-workflow.md#antigravity-setup-and-tool-routing)
-has a separate orchestration host. Both use the same repository checks.
+The eight skills in `.claude/skills/` cover parity, iOS, macOS UI, device diagnostics,
+benchmarking, debugging, audio QC and release readiness. See
+[Claude Code setup](development-workflow.md#claude-code-setup-and-tool-routing).
 
 | Question | Read-only starting point |
 | --- | --- |

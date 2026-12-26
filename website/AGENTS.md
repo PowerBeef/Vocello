@@ -37,20 +37,20 @@ Use a short initial yield for interactive servers and stop them when finished. R
 
 ## Review and deployment
 
-- In Codex, use Playwright. After a build, isolate a failing layout with
+- Use Playwright. After a build, isolate a failing layout with
   `npm --prefix website run test:browser -- layout-matrix.spec.mjs --project=chromium`.
   Inspect traces and failure images under `website/test-results/` before rerunning.
   Use `review:layouts` for local PNGs in `website/.review/layouts/`. Append
   `-- --grep 'review /cli/'` for one route. Supply a fresh `--output` to preserve earlier evidence.
 - Vercel React best practices, Impeccable, modern web guidance and Context7 can help when
-  available. In Antigravity, the `browser` subagent or Chrome DevTools skills can inspect the
-  local site. Use a fresh tab unless authenticated state is explicitly needed. Keep the full
-  Playwright suite in either client.
+  available. The browser pane can inspect the local site (`.claude/launch.json` starts it). Use a
+  fresh tab unless authenticated state is explicitly needed. This does not replace the full
+  Playwright suite.
 - Use browser tooling for website inspection. Never use `cua-driver`, computer use or native UI
   automation for site checks. Generate bitmap art only on request.
 - Vercel deploys from Git on push to `main`. Use read-only Vercel tools for diagnostics.
   Pushes, Vercel mutations, sandboxes and every `vercel` CLI command require an explicit
-  maintainer request. Antigravity uses `force_ask`. A Codex notice does not pause execution.
+  maintainer request. The approval prompt does not replace it.
 
 ## Verify every public claim
 

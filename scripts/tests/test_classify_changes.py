@@ -27,14 +27,11 @@ def git(cwd: Path, *arguments: str) -> str:
 
 class RoutingTests(unittest.TestCase):
     def test_agent_configuration_routes_to_python_without_native_lanes(self) -> None:
-        for path in (".agents/hooks.json", ".agents/plugins/vocello/skills/vocello-ios-validation/SKILL.md",
-                     ".agents/plugins/vocello/agents/vocello-xcresult-triage.md",
-                     ".agents/plugins/vocello/rules/native.md",
-                     "docs/reference/native-engineering.md", "docs/reference/tooling-and-evidence.md",
-                     ".claude/settings.json", ".claude/skills/vocello-debug", "CLAUDE.md",
-                     ".codex/hooks.json", ".codex/config.toml", "AGENTS.md",
-                     ".agents/skills/vocello-workflows/SKILL.md",
-                     ".agents/skills/vocello-debug", ".codex/agents/vocello-swift-review.toml"):
+        # The last two are deletions of the retired clients' files.
+        for path in (".claude/settings.json", ".claude/skills/vocello-ios-validation/SKILL.md",
+                     ".claude/agents/vocello-xcresult-triage.md", ".claude/rules/native.md", "docs/reference/native-engineering.md",
+                     "docs/reference/tooling-and-evidence.md", "CLAUDE.md", "AGENTS.md",
+                     ".agents/skills/vocello-debug", ".codex/hooks.json"):
             with self.subTest(path=path):
                 lanes = MODULE.classify([path])
                 self.assertTrue(lanes["python"])

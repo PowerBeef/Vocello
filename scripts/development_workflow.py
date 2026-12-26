@@ -170,6 +170,12 @@ def _test_consumers(affected: set[str], test_texts: dict[str, str]) -> set[str]:
     return tests
 
 
+# Edited records that many tests name only as an example path. These modules read the live files; the
+# contract gate validates their content on every check.
+RECORD_TESTS = dict.fromkeys(("config/roadmap.json", "config/roadmap-archive.json"),
+                             ("scripts/tests/test_roadmap.py",))
+
+
 def python_test_selection(paths: list[str], *, root: Path | None = None) -> dict:
     """Test modules that import a changed module, or name a changed or importing file.
 
@@ -219,6 +225,9 @@ def python_test_selection(paths: list[str], *, root: Path | None = None) -> dict
             continue  # Additions, modifications and deletions all use behavioral hook tests.
         if not (root / changed).is_file():
             return {"mode": "full", "tests": [], "reason": "deleted or missing tooling input"}
+        if changed in RECORD_TESTS:
+            selected.update(RECORD_TESTS[changed])
+            continue
         # The selector loads the router at run time, so their consumers are shared.
         seeds: set[str] = set(ROUTING_SOURCES) if changed in ROUTING_SOURCES else {changed}
         tests = _test_consumers(_with_importers(seeds, importers), test_texts)

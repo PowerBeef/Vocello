@@ -693,35 +693,31 @@ class AgentGuardTests(unittest.TestCase):
                                         root=root).returncode, 0)
 
 
-class AntigravityPolicyTests(unittest.TestCase):
+class AgentPolicyTests(unittest.TestCase):
+    """`agent_policy.py` decides; the Claude adapter only reports the decision."""
+
     def setUp(self):
-        self.adapter = importlib_module(HOOKS / "agy_hook_adapter.py")
+        self.policy = importlib_module(HOOKS / "agent_policy.py")
 
     def cmd(self, command: str) -> str:
-        decision, _ = self.adapter.command_policy_decision(command)
-        return decision
+        return self.policy.command_policy_decision(command)[0]
 
-    def mcp(self, server: str, tool: str, arguments: dict | None = None, *, cwd: Path = ROOT) -> str:
-        payload = {
-            "hookEventName": "PreToolUse",
-            "toolCall": {"name": "call_mcp_tool", "args": {"ServerName": server, "ToolName": tool, "Arguments": arguments or {}}},
-            "cwd": str(cwd),
-        }
-        return self.adapter.handle_pre_mcp(payload, ROOT)["decision"]
+    def mcp(self, server: str, tool: str, arguments: dict | None = None, *, worker: bool = False) -> str:
+        return self.policy.connector_policy(f"mcp__{server}__{tool}", arguments or {}, worker)[0]
 
     def test_pushes_ask_and_releases_and_credentials_are_denied(self):
-        self.assertEqual(self.cmd("git push"), "force_ask")
-        self.assertEqual(self.cmd("git push origin main"), "force_ask")
+        self.assertEqual(self.cmd("git push"), "ask")
+        self.assertEqual(self.cmd("git push origin main"), "ask")
         for denied in ("scripts/release.sh", "./scripts/release.sh --tag v3.1.0", "bash scripts/release.sh",
                        "sudo scripts/release.sh", "git push origin main && scripts/release.sh",
                        "gh release create v3.1.0", "gh release upload v3.1.0 a.dmg", "hf auth token"):
             with self.subTest(denied=denied):
                 self.assertEqual(self.cmd(denied), "deny")
-        self.assertEqual(self.cmd("sudo echo hi"), "force_ask")
-        self.assertEqual(self.cmd("python3 scripts/ios_candidate_tag.py"), "force_ask")
-        self.assertEqual(self.cmd("python3 scripts/release_tag.py"), "force_ask")
-        self.assertEqual(self.cmd("python3 scripts/release_tag.py --replace-unpublished"), "force_ask")
-        self.assertEqual(self.cmd("python3 scripts/upload_promotion_manifest.py --tag v3.2.0"), "force_ask")
+        self.assertEqual(self.cmd("sudo echo hi"), "ask")
+        self.assertEqual(self.cmd("python3 scripts/ios_candidate_tag.py"), "ask")
+        self.assertEqual(self.cmd("python3 scripts/release_tag.py"), "ask")
+        self.assertEqual(self.cmd("python3 scripts/release_tag.py --replace-unpublished"), "ask")
+        self.assertEqual(self.cmd("python3 scripts/upload_promotion_manifest.py --tag v3.2.0"), "ask")
         for allowed in ("python3 scripts/ios_candidate_tag.py --dry-run", "python3 scripts/ios_candidate_tag.py --help",
                         "python3 scripts/release_tag.py --dry-run",
                         "python3 scripts/release_tag.py --dry-run --replace-unpublished",
@@ -732,7 +728,7 @@ class AntigravityPolicyTests(unittest.TestCase):
             with self.subTest(allowed=allowed):
                 self.assertEqual(self.cmd(allowed), "allow")
 
-    def test_authorization_bound_commands_ask_or_force_ask(self):
+    def test_authorization_bound_commands_ask(self):
         for command in (
             "scripts/macos_test.sh models install", "scripts/macos_test.sh --lead-only models install",
             "scripts/macos_test.sh models ensure",
@@ -743,6 +739,8 @@ class AntigravityPolicyTests(unittest.TestCase):
             with self.subTest(ask=command):
                 self.assertEqual(self.cmd(command), "ask")
         for command in (
+            "npm --prefix website ci", "npx playwright install chromium", "scripts/ui_test.sh macos smoke",
+            "scripts/ios_device.sh --lead-only bench --no-publish",
             "python3 scripts/publish_benchmark_history.py",
             "python3 scripts/benchmark_history.py record a.json",
             "python3 scripts/ios_candidate_tag.py",
@@ -753,10 +751,14 @@ class AntigravityPolicyTests(unittest.TestCase):
             "vercel deploy", "asc apps list", "defaults write com.qwenvoice.app foo bar",
             "xcode-select -s /Applications/Xcode.app",
         ):
-            with self.subTest(force_ask=command):
-                self.assertEqual(self.cmd(command), "force_ask")
-        # Precedence: force_ask beats ask, deny beats force_ask.
-        self.assertEqual(self.cmd("git restore a && git push origin main"), "force_ask")
+            with self.subTest(ask=command):
+                self.assertEqual(self.cmd(command), "ask")
+        for command in ("git restore --staged notes.md", "scripts/ui_test.sh help", "scripts/ui_test.sh macos --help",
+                        "scripts/ios_device.sh connection", "npm --prefix website run ci", "scripts/macos_test.sh help"):
+            with self.subTest(allowed=command):
+                self.assertEqual(self.cmd(command), "allow")
+        # Precedence: the strictest command in the line decides.
+        self.assertEqual(self.cmd("git restore a && git push origin main"), "ask")
         self.assertEqual(self.cmd("git push origin main && scripts/release.sh"), "deny")
 
     def test_the_failure_issue_script_asks_including_normalized_spellings(self):
@@ -769,7 +771,7 @@ class AntigravityPolicyTests(unittest.TestCase):
             f"RESULTS='{{}}' RUN_URL=x python3 scripts/ci/failure_issue.py {arguments}",
         ):
             with self.subTest(command=command):
-                self.assertEqual(self.cmd(command), "force_ask")
+                self.assertEqual(self.cmd(command), "ask")
         for command in ("python3 scripts/ci/classify_changes.py --base origin/main",
                         "python3 scripts/ci/summarize_test_failures.py build/x",
                         "cat scripts/ci/failure_issue.py"):
@@ -792,15 +794,15 @@ class AntigravityPolicyTests(unittest.TestCase):
                         "hf cache rm model/owner/model", "hf skills add owner/skill", "hf update",
                         "huggingface-cli upload owner/model ."):
             with self.subTest(write=command):
-                self.assertEqual(self.cmd(command), "force_ask")
+                self.assertEqual(self.cmd(command), "ask")
         self.assertEqual(self.cmd("hf auth token"), "deny")
         for tool in ("hf_fs", "hub_repo_search", "hub_repo_details", "hf_whoami", "hf_job_get", "hf_sandbox_status"):
             self.assertEqual(self.mcp("huggingface", tool), "allow")
         for tool in ("dynamic_space", "gr1_z_image_turbo_generate", "hf_repo_write_files", "hf_job_run",
                      "hf_sandbox_exec", "hf_sandbox_fs_write", "hf_space_invoke"):
-            self.assertEqual(self.mcp("huggingface", tool), "force_ask")
+            self.assertEqual(self.mcp("huggingface", tool), "ask")
 
-    def test_mcp_guard_denies_simulators_worktree_cua_driver_and_mobilebuild_writes(self):
+    def test_connectors_keep_builds_devices_and_remote_writes_out_of_reach(self):
         for tool in (f"boot{SIM_SUFFIX}", f"build{SIM_SUFFIX}", f"build_run{SIM_SUFFIX}",
                      f"test{SIM_SUFFIX}", f"list{SIM_SUFFIX}s", f"record{SIM_SUFFIX}_video",
                      f"get{SIM_SUFFIX}_app_path", f"install_app{SIM_SUFFIX}",
@@ -816,19 +818,26 @@ class AntigravityPolicyTests(unittest.TestCase):
                 self.assertEqual(self.mcp("mobilebuildmcp", tool), "allow")
         for tool in ("list_apps", "click", "get_desktop_state", "browser_navigate"):
             with self.subTest(allowed_lead_cua=tool):
-                self.assertEqual(self.mcp("cua-driver_cua-driver", tool), "allow")
-        with tempfile.TemporaryDirectory(prefix="vocello cua worktree ") as tmp:
-            repo = Path(tmp).resolve() / "repo"
-            worktree = Path(tmp).resolve() / "subagent-cua"
-            initialize_repo(repo)
-            subprocess.run(["git", "-C", str(repo), "worktree", "add", "-q", "-b", "subagent-cua", str(worktree)], check=True)
-            for tool in ("list_apps", "click", "get_desktop_state", "browser_navigate"):
-                with self.subTest(denied_worktree_cua=tool):
-                    self.assertEqual(self.mcp("cua-driver_cua-driver", tool, cwd=worktree), "deny")
+                self.assertEqual(self.mcp("computer-use", tool), "allow")
+        self.assertEqual(self.mcp("computer-use", "app_click", {"app": "com.apple.TextEdit"}), "allow")
+        for app in ({"app": "com.qwenvoice.app"}, {"apps": ["iPhone Mirroring"]}, {"actions": [{"app": "Vocello"}]}):
+            with self.subTest(denied_app=app):
+                self.assertEqual(self.mcp("computer-use", "app_batch", app), "deny")
+        self.assertEqual(self.mcp("computer-use", "list_apps", worker=True), "deny")
         self.assertEqual(self.mcp("axiom", "axiom_xcui_tap"), "deny")
         for agent in (f"{SIM.lower()}-tester", "test-runner", "test-debugger"):
             self.assertEqual(self.mcp("axiom", "axiom_get_agent", {"name": agent}), "deny")
         self.assertEqual(self.mcp("axiom", "axiom_xcsym_crash"), "allow")
+        for tool in ("axiom_xcprof_record", "axiom_xclog_launch"):
+            self.assertEqual(self.mcp("plugin_axiom_axiom", tool), "deny")
+        for tool in ("BuildProject", "RunAllTests", "RunSomeTests", "RunProject", "RunCodeSnippet", "RenderPreview",
+                     "DeviceInteractionStartSession", "InvokeDebuggerCommand", "UpdateTargetBuildSetting", "XcodeRM"):
+            with self.subTest(denied_xcode=tool):
+                self.assertEqual(self.mcp("xcode", tool), "deny")
+        for tool in ("DocumentationSearch", "GetBuildLog", "XcodeListSchemes", "XcodeOpenWorkspace"):
+            with self.subTest(allowed_xcode=tool):
+                self.assertEqual(self.mcp("xcode", tool), "allow")
+        self.assertEqual(self.mcp(f"Claude_Code_iOS_{SIM}", "control"), "deny")
         self.assertEqual(self.mcp("sosumi", "searchAppleDocumentation"), "allow")
         for tool in ("analyzeMemgraph", "findCycles", "analyzeTimeProfile", "inspectTrace",
                      "summarizeTrace", "swiftGetSymbolDefinition", "swiftSearchPattern", "logShow"):
@@ -842,26 +851,27 @@ class AntigravityPolicyTests(unittest.TestCase):
         for tool in ("list_deployments", "get_runtime_logs", "get_runtime_errors",
                      "search_vercel_documentation", "web_fetch_vercel_url", "open_deployments"):
             with self.subTest(allowed_vercel_mcp=tool):
-                self.assertEqual(self.mcp("vercel-plugin_vercel", tool), "allow")
+                self.assertEqual(self.mcp("vercel", tool), "allow")
         for tool in ("create_deployment", "request_promote", "request_rollback", "buy_domain",
                      "update_project", "delete_sandbox", "run_session_command", "get_or_create_drive"):
-            with self.subTest(force_ask_vercel_mcp=tool):
-                self.assertEqual(self.mcp("vercel-plugin_vercel", tool), "force_ask")
+            with self.subTest(ask_vercel=tool):
+                self.assertEqual(self.mcp("vercel", tool), "ask")
         for tool in ("list_runtimes", "list_sessions", "get_subscription"):
             with self.subTest(allowed_colab=tool):
                 self.assertEqual(self.mcp("colab", tool), "allow")
         for tool in ("create_runtime", "create_session", "execute_code", "delete_runtime"):
-            with self.subTest(force_ask_colab=tool):
-                self.assertEqual(self.mcp("colab", tool), "force_ask")
-        with tempfile.TemporaryDirectory(prefix="vocello mcp worktree ") as tmp:
-            repo = Path(tmp).resolve() / "repo"
-            worktree = Path(tmp).resolve() / "subagent-mcp"
-            initialize_repo(repo)
-            subprocess.run(["git", "-C", str(repo), "worktree", "add", "-q", "-b", "subagent-mcp", str(worktree)], check=True)
-            self.assertEqual(self.mcp("vercel-plugin_vercel", "create_deployment", cwd=worktree), "deny")
-            self.assertEqual(self.mcp("vercel-plugin_vercel", "list_deployments", cwd=worktree), "allow")
-            self.assertEqual(self.mcp("colab", "execute_code", cwd=worktree), "deny")
-            self.assertEqual(self.mcp("colab", "list_runtimes", cwd=worktree), "allow")
+            with self.subTest(ask_colab=tool):
+                self.assertEqual(self.mcp("colab", tool), "ask")
+        uuid = "0f1e2d3c-4b5a-4697-8877-665544332211"
+        for server, tool, lead, worker in (
+            (uuid, "create_deployment", "ask", "deny"), (uuid, "get_or_create_drive", "ask", "deny"),
+            (uuid, "list_deployments", "allow", "allow"), (uuid, "query-docs", "allow", "allow"),
+            (uuid, "create_draft", "ask", "deny"), ("colab", "execute_code", "ask", "deny"),
+            ("huggingface", "hf_jobs", "ask", "deny"), ("huggingface", "hf_fs", "allow", "allow"),
+        ):
+            with self.subTest(connector=tool):
+                self.assertEqual(self.mcp(server, tool), lead)
+                self.assertEqual(self.mcp(server, tool, worker=True), worker)
 
 
 # The GitHub connector's tools (True: writes).
@@ -885,7 +895,7 @@ class ConnectorWriteGuardTests(unittest.TestCase):
     """BKL-62: a GitHub connector write triggers force_ask or deny whatever the connector's server name."""
 
     def setUp(self):
-        self.adapter = importlib_module(HOOKS / "agy_hook_adapter.py")
+        self.policy = importlib_module(HOOKS / "agent_policy.py")
         self.guard_mod = importlib_module(HOOKS / "connector_write_guard.py")
 
     def test_connector_writes_classified_under_any_server_name_and_reads_pass(self):
@@ -902,27 +912,14 @@ class ConnectorWriteGuardTests(unittest.TestCase):
             with self.subTest(tool=name):
                 self.assertEqual(self.guard_mod.github_write(name), "")
 
-    def test_antigravity_adapter_asks_on_github_writes_and_allows_reads(self):
-        for server in ("github", "0f1e2d3c-4b5a-4697-8877-665544332211"):
+    def test_github_writes_ask_the_lead_and_are_refused_to_agents(self):
+        for server in GITHUB_SERVERS:
             for tool, write in GITHUB_CONNECTOR_TOOLS.items():
                 with self.subTest(server=server, tool=tool):
-                    payload = {"toolCall": {"name": "call_mcp_tool", "args": {"ServerName": server, "ToolName": tool}},
-                               "cwd": str(ROOT)}
-                    decision = self.adapter.handle_pre_mcp(payload, ROOT)["decision"]
-                    self.assertEqual(decision, "force_ask" if write else "allow")
-
-    def test_antigravity_adapter_denies_subagent_worktree_github_writes(self):
-        with tempfile.TemporaryDirectory(prefix="vocello connector worktree ") as tmp:
-            root = Path(tmp).resolve() / "repo"
-            initialize_repo(root)
-            wt = root.parent / "wt-1"
-            subprocess.run(["git", "-C", str(root), "worktree", "add", "-q", "-b", "subagent-1", str(wt)], check=True)
-            write_payload = {"toolCall": {"name": "call_mcp_tool", "args": {"ServerName": "github", "ToolName": "create_pull_request"}},
-                             "cwd": str(wt)}
-            read_payload = {"toolCall": {"name": "call_mcp_tool", "args": {"ServerName": "github", "ToolName": "pull_request_read"}},
-                            "cwd": str(wt)}
-            self.assertEqual(self.adapter.handle_pre_mcp(write_payload, root)["decision"], "deny")
-            self.assertEqual(self.adapter.handle_pre_mcp(read_payload, root)["decision"], "allow")
+                    self.assertEqual(self.policy.connector_policy(server + tool, {}, False)[0], "ask" if write else "allow")
+                    self.assertEqual(self.policy.connector_policy(server + tool, {}, True)[0], "deny" if write else "allow")
+            for tool in ("update_ref", "rerun_workflow_job", "update_issue_status"):
+                self.assertEqual(self.policy.connector_policy(server + tool, {}, False)[0], "ask")
 
 
 class PolicyGuardTests(unittest.TestCase):
@@ -1744,14 +1741,6 @@ class FreezeSubjectLintTests(unittest.TestCase):
             self.assertIn("names no item of the focus plan", advice)
             self.assertEqual(len(advice.splitlines()), 2)
 
-    def test_the_recorded_freeze_has_the_shape_the_advisory_reads(self):
-        roadmap = json.loads((ROOT / "config/roadmap.json").read_text(encoding="utf-8"))
-        lock = roadmap["focusLock"]
-        self.assertRegex(lock["freeze"]["commit"], r"^[0-9a-f]{40}$")
-        archive = json.loads((ROOT / "config/roadmap-archive.json").read_text(encoding="utf-8"))
-        self.assertTrue(any(item.get("plan") == lock["plan"] and item.get("id")
-                            for item in roadmap["items"] + archive["items"]))
-
 
 class WorktreeCommitLintTests(unittest.TestCase):
     """Commits and pushes are judged in the checkout they act on, not the hook's."""
@@ -1796,20 +1785,26 @@ class WorktreeCommitLintTests(unittest.TestCase):
         result = self.lint("git push origin swarm-worker-1", side)
         self.assertEqual(result.returncode, 2, result.stderr)
 
+    def test_a_desktop_side_session_may_commit_on_its_claude_branch(self):
+        side = self.worktree(".claude/worktrees/side-1", "claude/side-1")
+        self.stage(side)
+        result = self.lint(self.commit, side)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_retired_legacy_branches_cannot_commit_in_a_linked_worktree(self):
-        for branch in ("codex/legacy", "claude/legacy"):
+        for branch in ("codex/legacy", "feature/legacy"):
             with self.subTest(branch=branch):
                 legacy = self.worktree(f"wt/{branch.replace('/', '-')}", branch)
                 self.stage(legacy)
                 result = self.lint(self.commit, legacy)
                 self.assertEqual(result.returncode, 2, result.stderr)
-                self.assertIn("subagent-*, swarm-* or worktree-* branch", result.stderr)
+                self.assertIn("worktree-* or claude/* branch", result.stderr)
 
     def test_wrong_branch_and_unrelated_repository_worktrees_are_blocked(self):
         checkout = self.worktree("wt/wrong-branch", "topic")
         result = self.lint(self.commit, checkout)
         self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertIn("subagent-*, swarm-* or worktree-* branch", result.stderr)
+        self.assertIn("worktree-* or claude/* branch", result.stderr)
         unrelated = self.root.parent / "unrelated repository"
         initialize_repo(unrelated)
         foreign = unrelated.parent / "foreign agent"
@@ -2062,6 +2057,182 @@ class SessionStartTests(unittest.TestCase):
                          ["build/vocello-enhanced-security"])
 
 
+class ClaudeHooksTests(unittest.TestCase):
+    """The commands `.claude/settings.json` registers, run the way Claude Code runs them."""
+
+    SETTINGS = ROOT / ".claude/settings.json"
+
+    def run_hook(self, event, tool="", args=None, *, root=ROOT, cwd=None, interpreter="", **extra):
+        groups = json.loads(self.SETTINGS.read_text(encoding="utf-8"))["hooks"].get(event, [])
+        handlers = [hook for group in groups if matches(group.get("matcher", ""), tool or "startup") for hook in group["hooks"]]
+        self.assertEqual(len(handlers), 1, f"{event} {tool}")
+        fixture_hooks(root)
+        payload = {"hook_event_name": event, "session_id": "fixture", "cwd": str(cwd or root),
+                   "tool_name": tool, "tool_input": args or {}, **extra}
+        with tempfile.TemporaryDirectory() as workers:
+            command = handlers[0]["command"]
+            if interpreter:
+                command = command.replace("python3", interpreter, 1)
+            environment = {key: value for key, value in os.environ.items() if key != "CLAUDE_ENV_FILE"}
+            result = subprocess.run(["sh", "-c", command], input=json.dumps(payload), text=True, capture_output=True,
+                                    cwd=cwd or root, timeout=handlers[0]["timeout"],
+                                    env={**environment, "CLAUDE_PROJECT_DIR": str(root), "QVOICE_WORKER_DIRECTORY": workers})
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        return json.loads(result.stdout)
+
+    def decide(self, tool, args, **options):
+        answer = self.run_hook("PreToolUse", tool, args, **options)
+        return answer.get("hookSpecificOutput", {}).get("permissionDecision", "allow")
+
+    def test_every_event_reaches_the_one_adapter(self):
+        settings = json.loads(self.SETTINGS.read_text(encoding="utf-8"))
+        self.assertEqual(set(settings["hooks"]), {"SessionStart", "SessionEnd", "SubagentStart", "SubagentStop",
+                                                  "PreToolUse", "PostToolUse", "Stop"})
+        for event, groups in settings["hooks"].items():
+            for hook in (hook for group in groups for hook in group["hooks"]):
+                self.assertEqual(hook["command"], 'python3 "$CLAUDE_PROJECT_DIR/scripts/hooks/claude_hook.py"', event)
+        matcher = settings["hooks"]["PreToolUse"][0]["matcher"]
+        for tool in (*EDIT_TOOLS, "Bash", "mcp__xcode__BuildProject", "mcp__terminal__run_in_terminal"):
+            self.assertTrue(matches(matcher, tool), tool)
+        self.assertFalse(matches(matcher, "Read"))
+        # Permission grants are the maintainer's to add; the project file only restricts.
+        self.assertEqual(set(settings["permissions"]), {"ask", "deny"})
+
+    def test_commands_edits_and_connectors_allow_ask_or_deny(self):
+        with tempfile.TemporaryDirectory(prefix="vocello claude hooks ") as tmp:
+            repo = Path(tmp).resolve() / "repo"
+            initialize_repo(repo)
+            side = repo / ".claude/worktrees/side-1"
+            subprocess.run(["git", "-C", str(repo), "worktree", "add", "-q", "-b", "claude/side-1", str(side)], check=True)
+            push = {"command": "git push origin main"}
+            for tool, args, options, expected in (
+                ("Bash", {"command": "git status --short"}, {}, "allow"),
+                ("Bash", push, {}, "ask"),
+                ("Bash", {"command": "git push --force origin main"}, {}, "deny"),
+                ("Bash", {"command": "git switch -c fixture"}, {}, "deny"),
+                ("Bash", push, {"cwd": side}, "deny"),
+                ("Bash", {"command": "scripts/dev.sh build"}, {"agent_id": "a"}, "deny"),
+                ("Bash", {"command": "scripts/dev.sh build"}, {}, "allow"),
+                ("Bash", {"command": 7}, {}, "ask"),
+                ("mcp__terminal__run_in_terminal", push, {}, "ask"),
+                ("mcp__terminal__run_in_terminal", {**push, "cwd": str(side)}, {}, "deny"),
+                ("Edit", {"file_path": "docs/ROADMAP.md"}, {}, "deny"),
+                ("Edit", {"file_path": "../docs/ROADMAP.md"}, {"cwd": repo / ".git"}, "deny"),
+                ("Write", {"file_path": "docs/note.md"}, {}, "allow"),
+                ("NotebookEdit", {"notebook_path": "docs/note.ipynb"}, {}, "allow"),
+                ("Edit", {"file_path": "config/roadmap.json"}, {}, "allow"),
+                ("Edit", {"file_path": "config/roadmap.json"}, {"agent_id": "a"}, "deny"),
+                ("mcp__xcode__BuildProject", {}, {}, "deny"),
+                ("mcp__github__create_pull_request", {}, {}, "ask"),
+                ("mcp__github__create_pull_request", {}, {"agent_id": "a"}, "deny"),
+            ):
+                with self.subTest(tool=tool, args=args, options=options):
+                    self.assertEqual(self.decide(tool, args, root=repo, **options), expected)
+
+    def test_the_adapter_runs_under_the_system_interpreter(self):
+        # Hook commands run bare `python3`, often the macOS system 3.9.
+        system = shutil.which("python3", path="/usr/bin:/bin")
+        if not system:
+            self.skipTest("no system python3")
+        self.assertEqual(self.decide("Bash", {"command": "git status"}, interpreter=system), "allow")
+        self.assertEqual(self.decide("Bash", {"command": "git switch -c x"}, interpreter=system), "deny")
+
+    def test_an_unreadable_call_asks_instead_of_locking_the_session(self):
+        result = subprocess.run(["python3", str(HOOKS / "claude_hook.py")], input="not JSON", text=True,
+                                capture_output=True, timeout=20)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"], "ask")
+
+    def test_edits_report_generated_files_that_lag_without_echoing_input(self):
+        with tempfile.TemporaryDirectory(prefix="vocello drift ") as tmp:
+            repo = Path(tmp).resolve() / "repo"
+            initialize_repo(repo)
+            (repo / "Sources").mkdir()
+            (repo / "Sources/Private.swift").write_text("private text")
+            swift = {"file_path": str(repo / "Sources/Private.swift"), "new_string": "private text"}
+            answer = self.run_hook("PostToolUse", "Write", swift, root=repo)
+            self.assertIn("regenerate_project.sh", answer["hookSpecificOutput"]["additionalContext"])
+            self.assertNotIn("private", json.dumps(answer).lower())
+            self.assertEqual(self.run_hook("PostToolUse", "Write", {"file_path": "notes.md"}, root=repo), {})
+            (repo / "QwenVoice.xcodeproj").mkdir()
+            (repo / "QwenVoice.xcodeproj/project.pbxproj").write_text("// updated")
+            self.assertEqual(self.run_hook("PostToolUse", "Write", swift, root=repo), {})
+
+    def test_stop_reports_staged_whitespace_once(self):
+        with tempfile.TemporaryDirectory(prefix="vocello stop ") as tmp:
+            repo = Path(tmp).resolve() / "repo"
+            initialize_repo(repo)
+            (repo / "notes.md").write_text("trailing  \n")
+            self.assertEqual(self.run_hook("Stop", root=repo), {})
+            subprocess.run(["git", "-C", str(repo), "add", "notes.md"], check=True)
+            self.assertEqual(self.run_hook("Stop", root=repo)["decision"], "block")
+            self.assertEqual(self.run_hook("Stop", root=repo, stop_hook_active=True), {})
+
+    def test_sessions_and_agents_are_tracked_and_told_their_rules(self):
+        import io
+        from unittest.mock import patch
+        with patch.object(sys, "path", sys.path.copy()):
+            hook = importlib_module(HOOKS / "claude_hook.py")
+        with tempfile.TemporaryDirectory(prefix="vocello leases ") as tmp:
+            workers, export = Path(tmp) / "workers", Path(tmp) / "env"
+            environment = {"QVOICE_WORKER_DIRECTORY": str(workers), "CLAUDE_ENV_FILE": str(export)}
+            identity = {"pid": 99999, "started": "Fri Nov 20 12:00:00 2026"}
+            inspect = lambda pid: {**identity, "parent": 1, "command": "/opt/bin/claude"}
+
+            def send(event, **extra):
+                payload = {"hook_event_name": event, "session_id": "fixture", "cwd": str(ROOT), **extra}
+                with patch.dict(os.environ, environment), patch.object(sys, "stdin", io.StringIO(json.dumps(payload))), \
+                        patch.object(sys, "stdout", io.StringIO()) as output, \
+                        patch.object(hook.active_workers, "owner", return_value=identity):
+                    hook.main()
+                    return json.loads(output.getvalue()), hook.active_workers.snapshot(
+                        base=workers, inspect=inspect, session=hook.active_workers.key("fixture"))
+
+            answer, seen = send("SessionStart", source="startup")
+            self.assertIn("AGENTS.md: Start here", answer["hookSpecificOutput"]["additionalContext"])
+            self.assertTrue(seen["trackingAvailable"])
+            self.assertEqual(export.read_text(),
+                             f"export QVOICE_WORKER_SESSION={hook.active_workers.key('fixture')}\n")
+            answer, seen = send("SubagentStart", agent_id="a")
+            self.assertIn("never push", answer["hookSpecificOutput"]["additionalContext"])
+            self.assertEqual(seen["activeWorkers"], 1)
+            self.assertEqual(send("SubagentStop", agent_id="a")[1]["activeWorkers"], 0)
+            self.assertFalse(send("SessionEnd")[1]["trackingAvailable"])
+
+
+class ClaudeHarnessTests(unittest.TestCase):
+    AGENTS = {"vocello-swift-review": {"Read", "Grep", "Glob"},
+              "vocello-xcresult-triage": {"Bash", "Read", "Grep", "Glob"}}
+
+    def test_claude_reads_the_shared_instructions(self):
+        # Once a CLAUDE.md exists, Claude Code loads AGENTS.md only through the import.
+        for name in ("CLAUDE.md", "website/CLAUDE.md"):
+            self.assertEqual((ROOT / name).read_text(encoding="utf-8").splitlines()[0], "@AGENTS.md")
+
+    def test_skills_reviewers_and_rules_are_discoverable(self):
+        skills = {path.parent.name: frontmatter(path) for path in (ROOT / ".claude/skills").glob("*/SKILL.md")}
+        self.assertEqual(set(skills), ProjectSkillTests.SKILLS | {"vocello-parity"})
+        for name, metadata in skills.items():
+            self.assertEqual((metadata["name"], bool(metadata["description"])), (name, True))
+        agents = {path.stem: frontmatter(path) for path in (ROOT / ".claude/agents").glob("*.md")}
+        self.assertEqual({name: {tool.strip() for tool in meta["tools"].split(",")} for name, meta in agents.items()},
+                         self.AGENTS)
+        tracked = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True,
+                                 check=True).stdout.splitlines()
+        for rule, reference in RuleTests.RULES.items():
+            path = ROOT / ".claude/rules" / rule
+            patterns = re.findall(r'^  - "(.+)"$', path.read_text(encoding="utf-8").split("---\n", 2)[1], re.M)
+            self.assertTrue(patterns)
+            self.assertIn(reference, path.read_text(encoding="utf-8"))
+            for pattern in patterns:
+                if not pattern.startswith((".claude", "CLAUDE")):
+                    self.assertTrue(any(fnmatch.fnmatch(name, pattern) for name in tracked), pattern)
+
+    def test_personal_claude_files_stay_untracked(self):
+        for name in (".claude/settings.local.json", ".claude/worktrees/agent-1/x"):
+            self.assertEqual(subprocess.run(["git", "check-ignore", "-q", name], cwd=ROOT).returncode, 0, name)
+
+
 class CodexHooksTests(unittest.TestCase):
     def run_hook(self, tool, args, event="PreToolUse"):
         config = json.loads((ROOT / ".codex/hooks.json").read_text())["hooks"]
@@ -2305,17 +2476,6 @@ class RuleTests(unittest.TestCase):
             self.assertEqual(profile["name"], path.stem)
             self.assertTrue(profile["description"] and profile["developer_instructions"])
             self.assertTrue((PLUGIN / "agents" / (path.stem + ".md")).is_file())
-
-    def test_only_shared_harness_files_are_tracked(self):
-        tracked = subprocess.run(
-            ["git", "ls-files", "--", ".claude", ".codex", "CLAUDE.md", "website/CLAUDE.md"],
-            cwd=ROOT, capture_output=True, text=True, check=True,
-        ).stdout.splitlines()
-        shared = {".codex/config.toml", ".codex/hooks.json", ".codex/agents/vocello-swift-review.toml",
-                  ".codex/agents/vocello-xcresult-triage.toml"}
-        self.assertFalse({name for name in tracked if (ROOT / name).exists()} - shared)
-        for name in shared:
-            self.assertTrue((ROOT / name).is_file())
 
 
 if __name__ == "__main__":

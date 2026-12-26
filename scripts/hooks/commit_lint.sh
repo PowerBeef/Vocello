@@ -361,8 +361,8 @@ while IFS= read -r line; do
       "commits in the main checkout are made directly on main (current: ${branch:-detached HEAD})." \
       "Return to main without discarding work; subagent work belongs in a registered Antigravity shared worktree."
   elif (( in_agent_worktree )); then
-    [[ "$branch" == subagent-* || "$branch" == swarm-* || "$branch" == worktree-* ]] || block \
-      "agent worktrees commit only on their subagent-*, swarm-* or worktree-* branch (current: ${branch:-detached HEAD})." \
+    [[ "$branch" == subagent-* || "$branch" == swarm-* || "$branch" == worktree-* || "$branch" == claude/* ]] || block \
+      "agent worktrees commit only on their subagent-*, swarm-*, worktree-* or claude/* branch (current: ${branch:-detached HEAD})." \
       "Create worktrees through Antigravity subagent/swarm Workspace: share; the lead integrates them."
   else
     block "commits happen on main or in a registered agent worktree (AGENTS.md: Main is the only published branch)." \

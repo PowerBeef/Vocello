@@ -406,7 +406,8 @@ class PythonSelectionTests(unittest.TestCase):
                      ".agents/plugins/vocello/agents/vocello-xcresult-triage.md",
                      ".agents/plugins/vocello/rules/native.md",
                      "docs/reference/tooling-and-evidence.md", ".agents/removed.yaml",
-                     ".claude/settings.json", ".codex/hooks.json", ".codex/config.toml", "AGENTS.md",
+                     ".claude/settings.json", ".claude/skills/vocello-debug", "CLAUDE.md", "website/CLAUDE.md",
+                     ".codex/hooks.json", ".codex/config.toml", "AGENTS.md",
                      ".agents/skills/vocello-workflows/SKILL.md",
                      ".agents/skills/vocello-debug", ".codex/agents/vocello-swift-review.toml"):
             with self.subTest(path=path):
@@ -449,7 +450,8 @@ class PythonSelectionTests(unittest.TestCase):
     def test_ordinary_inputs_select_the_tests_that_read_them(self) -> None:
         """W-02: generic stems as search words once selected 118-120 of 126 modules for each of these."""
         cases = {
-            "config/roadmap.json": (10, ("test_roadmap.py",)),
+            "config/roadmap.json": (1, ("test_roadmap.py",)),
+            "config/roadmap-archive.json": (1, ("test_roadmap.py",)),
             "scripts/roadmap.py": (10, ("test_roadmap.py",)),
             "scripts/macos_test.sh": (12, ("test_macos_test_evidence.py", "test_profile_capture_contract.py",
                                            "test_macos_gate.py")),

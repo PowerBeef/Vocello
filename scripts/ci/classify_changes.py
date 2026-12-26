@@ -69,6 +69,7 @@ LANE_COMPANION_JOBS = {
 AGENT_CONFIG_PREFIXES = (".agents/", ".claude/", ".codex/")
 AGENT_CONFIG_SUFFIXES = (".json", ".md", ".py", ".sh", ".toml", ".yaml", ".yml")
 # Reference rules loaded through .agents/plugins/vocello/rules/.
+AGENT_INSTRUCTIONS = ("AGENTS.md", "CLAUDE.md", "website/AGENTS.md", "website/CLAUDE.md")
 RULE_SOURCES = ("docs/reference/native-engineering.md", "docs/reference/tooling-and-evidence.md")
 
 # Owned sources that no iOS target compiles. Anything else under Sources/ or
@@ -267,8 +268,8 @@ def _is_ios_ui(path: str) -> bool:
 
 
 def is_agent_input(path: str) -> bool:
-    return (path in RULE_SOURCES or path in ("AGENTS.md", "website/AGENTS.md")
-            or path.startswith(".agents/skills/")
+    return (path in RULE_SOURCES or path in AGENT_INSTRUCTIONS
+            or path.startswith((".agents/skills/", ".claude/skills/"))
             or (path.startswith(AGENT_CONFIG_PREFIXES) and path.endswith(AGENT_CONFIG_SUFFIXES)))
 
 

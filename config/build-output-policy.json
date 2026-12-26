@@ -869,6 +869,8 @@
       "AGENTS.md",
       ".agents",
       ".codex",
+      ".claude",
+      "CLAUDE.md",
       ".github",
       ".mobilebuildmcp",
       "README.md",

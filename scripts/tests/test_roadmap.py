@@ -923,6 +923,15 @@ class DryRunAndGateTests(EditHarness):
 
 
 class FormatAndCliTests(EditHarness):
+    def test_the_recorded_freeze_has_the_shape_the_commit_advisory_reads(self):
+        """`scripts/hooks/commit_lint.sh` reads the freeze commit and the focus plan's item IDs."""
+        live, archive = (json.loads((REPO_ROOT / path).read_text(encoding="utf-8"))
+                         for path in (roadmap.ROADMAP_PATH, roadmap.ARCHIVE_PATH))
+        lock = live["focusLock"]
+        self.assertRegex(lock["freeze"]["commit"], r"^[0-9a-f]{40}$")
+        self.assertTrue(any(item.get("plan") == lock["plan"] and item.get("id")
+                            for item in live["items"] + archive["items"]))
+
     def test_the_real_files_round_trip_byte_identically(self):
         """Edits rewrite only their own lines because a load and dump changes nothing else."""
         for relative in (roadmap.ROADMAP_PATH, roadmap.ARCHIVE_PATH):

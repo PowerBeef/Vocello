@@ -31,7 +31,8 @@ class RoutingTests(unittest.TestCase):
                      ".agents/plugins/vocello/agents/vocello-xcresult-triage.md",
                      ".agents/plugins/vocello/rules/native.md",
                      "docs/reference/native-engineering.md", "docs/reference/tooling-and-evidence.md",
-                     ".claude/settings.json", ".codex/hooks.json", ".codex/config.toml", "AGENTS.md",
+                     ".claude/settings.json", ".claude/skills/vocello-debug", "CLAUDE.md",
+                     ".codex/hooks.json", ".codex/config.toml", "AGENTS.md",
                      ".agents/skills/vocello-workflows/SKILL.md",
                      ".agents/skills/vocello-debug", ".codex/agents/vocello-swift-review.toml"):
             with self.subTest(path=path):

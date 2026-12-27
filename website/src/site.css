@@ -481,6 +481,10 @@ a { color: inherit; text-decoration: none; }
   .hero-title {
     -webkit-hyphens: manual;
     hyphens: manual;
+    /* WebKit fits the syllable without its hyphen, then adds the hyphen and
+       overflows the line. Break at the same points with no hyphen. */
+    -webkit-hyphenate-character: "";
+    hyphenate-character: "";
   }
 }
 

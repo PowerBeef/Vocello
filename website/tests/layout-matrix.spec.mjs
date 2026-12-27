@@ -20,6 +20,7 @@ import {
   measureControls,
   measureOverflow,
   measureUnsizedImages,
+  settleLayout,
   stubAnalytics,
 } from "./browser-helpers.mjs";
 
@@ -41,6 +42,7 @@ for (const path of LAYOUT_PATHS) {
       const label = `${path} at ${size.width}x${size.height}`;
       await test.step(label, async () => {
         if (!testInfo.project.use.isMobile) await page.setViewportSize(size);
+        await page.evaluate(settleLayout);
         const overflow = await page.evaluate(measureOverflow);
         validateNoOverflow(overflow.offenders, label);
         expect(overflow.docOverflow, `${label}: document scrolls sideways`).toBeLessThanOrEqual(1);
@@ -68,6 +70,7 @@ for (const path of LAYOUT_PATHS) {
     const zoomWidths = testInfo.project.use.isMobile ? [page.viewportSize().width] : [320, 390];
     for (const width of zoomWidths) {
       if (!testInfo.project.use.isMobile) await page.setViewportSize({ width, height: 844 });
+      await page.evaluate(settleLayout);
       const label = `${path} at ${width} with 200% root text`;
       const overflow = await page.evaluate(measureOverflow);
       validateNoOverflow(overflow.offenders, label);

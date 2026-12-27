@@ -91,6 +91,22 @@ export function measureControls(selector) {
   }));
 }
 
+// Runs in the page: WebKit reports a new size while the text still has its
+// previous lines, then wraps it again up to two frames later. Wait for four
+// frames without a change.
+export async function settleLayout() {
+  const frame = () => new Promise((done) => requestAnimationFrame(done));
+  const heights = () => [...document.querySelectorAll("main h1, main h2, main h3")].map((node) => node.offsetHeight).join();
+  let last = heights();
+  for (let same = 0, frames = 0; same < 4; frames += 1) {
+    if (frames > 120) throw new Error("the layout did not settle within 120 frames");
+    await frame();
+    const now = heights();
+    same = now === last ? same + 1 : 0;
+    last = now;
+  }
+}
+
 // A heading can fit while a long word extends past a clipped ancestor. Check
 // each rendered line, including inline descendants, against the real bounds.
 export function measureHeadingClipping() {

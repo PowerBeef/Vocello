@@ -55,7 +55,9 @@ that has them, and keep supporting older devices.
 
 MLX used the accelerators from macOS and iOS 26.2 on GPU generation 17 or later, and on phones from
 generation 18. So 3.2.1 itself gives different speech on different chips for the same request and seed,
-and the reference is always 3.2.1 on the same chip.
+and the reference is always 3.2.1 on the same chip. Ten Voice Design requests showed how much: each kernel choice drew
+other codes from the first frame, and one text took 29.5 seconds with the accelerators and 17.3 as an M3/M4. The exact
+path repeated each of the 40 readings.
 
 | Device | Kernels in 3.2.1 | Compared with 3.2.1 |
 | --- | --- | --- |

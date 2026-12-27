@@ -34,10 +34,12 @@ delivered recordings.
 - **Phones and 8 GB Macs.** They decoded 7 frames first instead of 4. A private build of 3.2.1 made 20 readings
   with those steps, 5 each for iPhone 15 Pro, 16 and 17 and an 8 GB M1 or M2. All matched. That build first
   repeated two signed readings.
-- **All imitated devices.** 95 of 95 finished recordings, 15,444,960 samples, and 51 of 51 analyses of new voices, from 1.2 to
+- **Voice Design.** All ten requests now also match without accelerators, imitated as an iPhone 16, M3/M4 and M1/M2.
+- **All imitated devices.** 116 of 116 finished recordings, 19,874,400 samples, and 51 of 51 analyses of new voices, from 1.2 to
   59.9 seconds, are the same. The requests and seeds are those used before.
 - **3.2.1 differs between chips.** The same request and seed gave 278,400 samples as an M1, 349,440 as an M4 and
-  368,640 on this M6. An exact match therefore means 3.2.1 on the same chip.
+  368,640 on this M6. In Voice Design none of the ten requests gave the same reading with and without accelerators,
+  in 3.2.1 or here. All differ from the first frame. An exact match therefore means 3.2.1 on the same chip.
 - **Correction.** Earlier notes said that 3.2.1 did not use the accelerators of the A19. It did, from iOS 26.2. No device
   has to choose between the accelerators and an exact match. The
   [parity plan](reference/claude-takeover-plan.md#chips-with-and-without-neural-accelerators) lists the chips.

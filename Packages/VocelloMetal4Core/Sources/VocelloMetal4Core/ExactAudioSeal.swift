@@ -36,9 +36,6 @@ final class ExactAudioSeal {
     private let residency: any MTLResidencySet
 
     init(weightsURL: URL, library: ExactKernelLibrary) throws {
-        guard library.rules.usesAccelerator else {
-            throw Metal4Error.invalidInput("The exact watermark requires a GPU with neural accelerators.")
-        }
         self.library = library
         runtime = library.runtime
         network = try Network(SafetensorsFile(url: weightsURL), library.runtime)
@@ -159,7 +156,7 @@ final class ExactAudioSeal {
         let projected = try runtime.makeSharedBuffer(byteCount: min(block, frames) * gates * 4, label: "Exact.WatermarkGates")
         let recurrent = try runtime.makeSharedBuffer(byteCount: gates * 4, label: "Exact.WatermarkRecurrent")
         let start = try runtime.makeSharedBuffer(copying: [Float](repeating: 0, count: Self.hidden), label: "Exact.WatermarkStart")
-        let choice = try library.rules.denseProduct(rows: frames, inputs: Self.hidden, outputs: gates)
+        let choice = try library.rules.denseProduct(rows: frames, inputs: Self.hidden, outputs: gates, transposed: true)
         for (index, layer) in layers.enumerated() {
             let source = index == 0 ? sequence.gpuAddress : state.gpuAddress
             let cell = try runtime.makeSharedBuffer(copying: [Float](repeating: 0, count: Self.hidden), label: "Exact.WatermarkCell")
@@ -287,7 +284,7 @@ extension ExactAudioSeal {
             a = try make(shared, "A")
             b = try make(shared, "B")
             scratch = try make(8 << 20, "Scratch")
-            parts = try make(2 << 20, "Parts")
+            parts = try make(4 << 20, "Parts")
         }
     }
 

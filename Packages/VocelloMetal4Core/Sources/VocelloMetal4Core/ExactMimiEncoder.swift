@@ -21,9 +21,6 @@ final class ExactMimiEncoder {
     private let fixed: [any MTLBuffer]
 
     init(weights: MappedSafetensors, library: ExactKernelLibrary) throws {
-        guard library.rules.usesAccelerator else {
-            throw Metal4Error.invalidInput("The exact speech encoder requires a GPU with neural accelerators.")
-        }
         self.library = library
         runtime = library.runtime
         network = try Network(weights, library.runtime)
@@ -249,8 +246,9 @@ extension ExactMimiEncoder {
             codes = try make(frames * ExactMimiEncoder.codebooks, "Codes")
             // One codebook with its squares, and the length of every entry.
             scratch = try make(Network.entries * (2 * Network.entryWidth + 1), "Entries")
-            // The two halves of the product that ends a transformer layer.
-            parts = try make(2 * rows * Network.hidden, "Parts")
+            // The parts of a transformer layer's products. Without the accelerators a short
+            // reference takes up to eight.
+            parts = try make(max(2 * rows, 256) * Network.hidden, "Parts")
         }
     }
 }
@@ -303,15 +301,16 @@ extension ExactMimiEncoder {
                 [(2, try layers.layout(heads, dim, stride: rows, first: 0))],
                 threads: (dim, rows, heads), per: (dim, 1, 1)
             )
-            guard library.rules.attention(rows: rows, keys: rows, queryHeads: heads, keyHeads: heads) == .accelerated else {
+            let choice = library.rules.attention(rows: rows, keys: rows, queryHeads: heads, keyHeads: heads)
+            guard choice == .accelerated || choice == .steel else {
                 throw Metal4Error.invalidInput("The exact speech encoder does not support this reference.")
             }
             let attend = try layers.blockAttention(
                 heads: heads, keyHeads: heads, dim: dim, rows: rows, keys: rows, capacity: rows, mask: nil,
-                accelerated: true
+                accelerated: choice == .accelerated
             )
             func product(_ source: UInt64, _ weight: UInt64, _ out: UInt64, _ inputs: Int, _ outputs: Int) throws {
-                let choice = try library.rules.denseProduct(rows: rows, inputs: inputs, outputs: outputs)
+                let choice = try library.rules.denseProduct(rows: rows, inputs: inputs, outputs: outputs, transposed: true)
                 try multiply(choice, source, weight, nil, out, rows, inputs: inputs, outputs: outputs)
             }
             func add(_ source: UInt64, scaledBy scale: UInt64) throws {
@@ -358,7 +357,7 @@ extension ExactMimiEncoder {
 
             let table = scratch.gpuAddress
             let squares = table.floats(entries * width), lengths = squares.floats(entries * width)
-            let choice = try library.rules.denseProduct(rows: frames, inputs: width, outputs: entries)
+            let choice = try library.rules.denseProduct(rows: frames, inputs: width, outputs: entries, transposed: true)
             let length = try layers.rowSums(rows: entries, width: width)
             let nearest = try layers.smallest(rows: frames, width: entries)
             for (index, book) in network.codebooks.enumerated() {

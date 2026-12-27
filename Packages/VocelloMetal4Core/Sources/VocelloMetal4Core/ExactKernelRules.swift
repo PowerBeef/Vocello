@@ -94,15 +94,14 @@ struct ExactKernelRules: Sendable, Equatable {
         /// The input width cut into parts whose results are summed.
         case split(block: Int, inputBlock: Int, part: Int)
         case whole(rowBlock: Int, inputBlock: Int)
+        /// The same two without the accelerators.
+        case steelSplit(rowBlock: Int, outputBlock: Int, partitions: Int)
+        case steelWhole(rowBlock: Int, outputBlock: Int, inputBlock: Int)
     }
 
     /// The FP32 products of the speech decoder, the watermark and the voice analysis.
-    /// Other shapes and GPUs without the accelerator path take kernels that no
-    /// recording covers yet.
-    func denseProduct(rows: Int, inputs: Int, outputs: Int) throws -> DenseProduct {
-        guard usesAccelerator else {
-            throw Metal4Error.invalidInput("Exact FP32 products require a GPU with neural accelerators.")
-        }
+    /// Other shapes take kernels that no recording covers.
+    func denseProduct(rows: Int, inputs: Int, outputs: Int, transposed: Bool) throws -> DenseProduct {
         // The mel filters read 513 frequencies.
         guard rows > 0, inputs > 64, inputs.isMultiple(of: 64) || inputs == 513,
               outputs > 0, outputs.isMultiple(of: 32) else {
@@ -114,6 +113,9 @@ struct ExactKernelRules: Sendable, Equatable {
             }
             return .vector
         }
+        guard usesAccelerator else {
+            return steelProduct(rows: rows, inputs: inputs, outputs: outputs, transposed: transposed)
+        }
         let widest = max(rows, outputs)
         if inputs >= 3 * widest || (widest <= 1_024 && inputs > 2 * widest) {
             let small = (rows + outputs) / 2 < 512 || inputs <= 4_096
@@ -122,6 +124,24 @@ struct ExactKernelRules: Sendable, Equatable {
         }
         guard usesLargeProductBlocks else { return .whole(rowBlock: 128, inputBlock: 512) }
         return .whole(rowBlock: 64, inputBlock: inputs >= 8_192 && inputs > rows + outputs ? 64 : 256)
+    }
+
+    private func steelProduct(rows: Int, inputs: Int, outputs: Int, transposed: Bool) -> DenseProduct {
+        func tiles(_ size: Int) -> Int { ((rows + size - 1) / size) * ((outputs + size - 1) / size) }
+        let steps = inputs / 16
+        if tiles(16) <= (size == "s" || size == "d" ? 2_048 : 1_024), steps >= 8, inputs >= max(rows, outputs) {
+            // The next power of two of the steps for each tile, from 2 to 32.
+            var partitions = 2
+            while partitions < 32, partitions < steps / tiles(32) { partitions *= 2 }
+            return .steelSplit(rowBlock: rows < 40 ? 16 : 32, outputBlock: outputs < 40 ? 16 : 32, partitions: partitions)
+        }
+        let narrow = DenseProduct.steelWhole(rowBlock: 64, outputBlock: 32, inputBlock: 32)
+        let square = DenseProduct.steelWhole(rowBlock: 64, outputBlock: 64, inputBlock: 16)
+        if size == "d" {
+            guard rows * outputs < 1 << 20 else { return square }
+            return transposed ? .steelWhole(rowBlock: 32, outputBlock: 64, inputBlock: 16) : narrow
+        }
+        return transposed && !usesLargeProductBlocks ? narrow : square
     }
 
     /// Tile sizes of an FP32 convolution: output rows, then output channels.

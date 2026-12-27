@@ -49,6 +49,9 @@ The engine does not call this path yet, and no app or packaged CLI contains its 
   (`VocelloExactAcceleratorShaders`), built for 26.2 because an older target changes their rounding.
 - Both bundles need safe math with fast FP32 functions. A joined kernel must keep every BF16
   rounding that MLX's separate operations had.
+- Without the accelerators the FP32 products take MLX's SIMD kernels, whose blocks also depend on the size
+  letter of the GPU. `ExactKernelRules(architecture:systemHasAccelerator:)` gives the choices of any chip, so
+  this GPU can run them. Its arithmetic stays its own.
 - On accelerator GPUs MLX computed the prompt's rotary phase in TF32, which keeps 11 significant
   bits. One-row steps used full FP32. `ExactKernelRules.phaseFactorMask` keeps that difference.
 - `ExactRandomState` splits one Threefry key for each draw, first the Talker's and then the
@@ -58,16 +61,17 @@ The engine does not call this path yet, and no app or packaged CLI contains its 
 - The number of frames in a decoding step selects the kernels too, so `ExactMimiDecoder` must run the
   steps of 3.2.1 (`referenceSteps`, `takeSteps`). The voice codes took 25 frames at a time. A take started with
   4 on a Mac with more than 10 GB of memory and 7 on an iPhone, iPad or smaller Mac, then took twice as
-  many, or the same number for a Built-in Voice. Only the steps of the larger Macs are compared. It needs a GPU with neural accelerators and refuses others.
-- `ExactAudioSeal` also needs one. It takes samples that were already rounded to 16 bits, because 3.2.1
+  many, or the same number for a Built-in Voice. On Max and Ultra GPUs it refuses
+  1,024 frames or more, voice codes included.
+- `ExactAudioSeal` takes samples that were already rounded to 16 bits, because 3.2.1
   read them back from its file, and uses the windows of 3.2.1: 64 frames with 8 more on each side.
   The recurrent layers run over the whole reading.
 - `ExactPrompt` has three layouts. A Clone with a transcript puts the text before the voice codes. Built-in
   Voice and Voice Design read the whole script before they speak. A Clone without a transcript gets one
   token of the script for each frame, and its sample is not trimmed.
-- Both encoders take a 24 kHz sample of 0.7 to 60 seconds and need a GPU with neural
-  accelerators. The whole length selects the kernels: the mel product splits below 2.8 seconds, the
-  transformer's last product stops splitting at 41 and the softmax changes at 43.7. `ExactMimiEncoder`
+- Both encoders take a 24 kHz sample of 0.7 to 60 seconds. The whole length selects the kernels. With the
+  accelerators the mel product splits below 2.8 seconds, the transformer's last product stops splitting at 41 and
+  the softmax changes at 43.7. `ExactMimiEncoder`
   runs its convolutions in parts of 3.84 seconds with the kernels of the whole, which needs less memory.
   In memory they keep 48 MB of FP32 speaker weights and 54 MB of reordered filters.
 - An error before the GPU starts leaves the decoder's state unchanged. After a GPU failure the runtime

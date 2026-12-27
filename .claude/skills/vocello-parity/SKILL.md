@@ -65,6 +65,9 @@ become one rounding.
   metadata-only run hashes every operation in 4 to 5 minutes. Each drawn code is one integer, so its
   value can be recovered from its hash. Recorder and scripts: `r400-10-recorder-dec26-04`, and
   `record.py` and `codes.py` in `r400-10-port-dec26-07`.
+- **Other chips.** `MLX_METAL_GPU_ARCH=applegpu_g16g` makes the signed CLI choose the kernels of that chip on this Mac.
+  Give the exact path the same name through `ExactKernelRules(architecture:systemHasAccelerator:)`. Scripts:
+  `r400-10-port-dec27-15`. Enroll voices again for each chip.
 - **Inputs.** Give the engine what 3.2.1 gave it. The app first replaced curly apostrophes and quotes
   and normalized the text (`SpokenTextPlanning.swift` at `v3.2.1`). Check token hashes before blaming
   a kernel.
@@ -99,9 +102,9 @@ become one rounding.
 - Three attempts on one family without new matches: record it and move to the next family.
 - The accelerator kernel cannot be reproduced on saved prompt inputs: stop and report before
   porting more families.
-- State results per device class. Mac results say nothing about the iPhone. 3.2.1 did not use the
-  accelerators of an A19. The maintainer wants them used wherever a device has them, and older devices
-  supported, so report a conflict between the two instead of choosing.
+- State results per device class. An imitated chip is not that chip, and Mac results say nothing about a
+  real iPhone. The maintainer wants the accelerators used wherever a device has them, and older devices
+  supported.
 
 ## Recording results
 

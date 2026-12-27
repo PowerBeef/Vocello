@@ -55,9 +55,6 @@ final class ExactMimiDecoder {
     private let fixed: [any MTLBuffer]
 
     init(weights: MappedSafetensors, library: ExactKernelLibrary, cacheStep: Int = 256) throws {
-        guard library.rules.usesAccelerator else {
-            throw Metal4Error.invalidInput("The exact speech decoder requires a GPU with neural accelerators.")
-        }
         self.library = library
         self.runtime = library.runtime
         let network = try Network(weights, library.runtime)
@@ -521,18 +518,19 @@ extension ExactMimiDecoder {
                 threads: (dim, rows, heads), per: (dim, 1, 1)
             )
             let attention: (product: ExactDispatch, join: ExactDispatch?)
-            switch library.rules.attention(rows: rows, keys: keys, queryHeads: heads, keyHeads: heads) {
+            let choice = library.rules.attention(rows: rows, keys: keys, queryHeads: heads, keyHeads: heads)
+            switch choice {
             case .vector:
                 attention = try layers.vectorAttention(
                     heads: heads, keyHeads: heads, dim: dim, rows: rows, keys: keys, capacity: cache.capacity, mask: mask
                 )
-            case .accelerated:
+            case .accelerated, .steel:
                 guard let mask else { throw Metal4Error.invalidInput("Attention over several rows requires its mask.") }
                 attention = (try layers.blockAttention(
                     heads: heads, keyHeads: heads, dim: dim, rows: rows, keys: keys, capacity: cache.capacity,
-                    mask: mask, accelerated: true
+                    mask: mask, accelerated: choice == .accelerated
                 ), nil)
-            case .twoPass, .steel:
+            case .twoPass:
                 // Max and Ultra GPUs change kernels from 1,024 frames on.
                 throw Metal4Error.invalidInput("The exact speech decoder does not support a take this long on this GPU.")
             }
@@ -628,7 +626,9 @@ extension ExactMimiDecoder {
         // MARK: Layers
 
         private func multiply(_ layer: Dense, _ source: UInt64, _ out: UInt64, _ rows: Int) throws {
-            let choice = try library.rules.denseProduct(rows: rows, inputs: layer.inputs, outputs: layer.outputs)
+            let choice = try library.rules.denseProduct(
+                rows: rows, inputs: layer.inputs, outputs: layer.outputs, transposed: true
+            )
             try multiply(
                 choice, source, layer.weight, layer.bias, out, rows, inputs: layer.inputs, outputs: layer.outputs
             )

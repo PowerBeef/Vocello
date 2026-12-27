@@ -37,31 +37,15 @@ struct ExactDenseProduct {
             )
             (sum, partBytes) = (nil, 0)
         case .whole(let rowBlock, let inputBlock):
-            let across = (outputs + 127) / 128, down = (rows + rowBlock - 1) / rowBlock
-            let swizzle = library.rules.usesLargeProductBlocks ? 2 : down <= 3 ? 0 : 1
-            let area = Int64(rows * outputs)
-            var fixed = [(4, try parameters.add([
-                m, n, k, k, weightRow, n, Int32(across), Int32(down), 0, 0, 0, 0,
-                Int32(truncatingIfNeeded: area), Int32(truncatingIfNeeded: area >> 32),
-                Int32(swizzle), Int32(inputs / inputBlock), 1, 0,
-            ]))]
-            if biased {
-                let one = Int32(bitPattern: Float(1).bitPattern)
-                fixed.append((5, try parameters.add([Int32(0), 1, 0, 0, one, one])))
-            }
-            let width = rowBlock / 32
-            product = try ExactDispatch(
-                library.pipeline(
-                    "steel_gemm_fused_nax_\(order)_float32_float32_bm\(rowBlock)_bn128_bk\(inputBlock)_wm\(width)_wn4",
-                    [
-                        .flag(10, false), .flag(100, biased), .flag(110, false),
-                        .flag(200, rows.isMultiple(of: rowBlock)), .flag(201, outputs.isMultiple(of: 128)),
-                        .flag(202, inputs.isMultiple(of: inputBlock)),
-                    ]
-                ),
-                fixed, groups: (across << swizzle, (down + (1 << swizzle) - 1) >> swizzle, 1), per: (32, 4, width)
+            let down = (rows + rowBlock - 1) / rowBlock
+            (product, sum, partBytes) = (try whole(
+                "nax_", (rowBlock, 128, inputBlock), across: 4,
+                swizzle: library.rules.usesLargeProductBlocks ? 2 : down <= 3 ? 0 : 1
+            ), nil, 0)
+        case .steelWhole(let rowBlock, let outputBlock, let inputBlock):
+            (product, sum, partBytes) = (
+                try whole("", (rowBlock, outputBlock, inputBlock), across: 2, swizzle: 0), nil, 0
             )
-            (sum, partBytes) = (nil, 0)
         case .split(let block, let inputBlock, let part):
             let across = (outputs + block - 1) / block, down = (rows + block - 1) / block
             let count = (inputs + part - 1) / part, swizzle = down <= 3 ? 0 : 1
@@ -77,6 +61,56 @@ struct ExactDenseProduct {
                 ]))],
                 groups: (groups, 1, 1), per: (32, block / 32, block / 32)
             )
+            (sum, partBytes) = (try total(count), count * rows * outputs * 4)
+        case .steelSplit(let rowBlock, let outputBlock, let count):
+            let across = (outputs + outputBlock - 1) / outputBlock, down = (rows + rowBlock - 1) / rowBlock
+            let steps = inputs / 16 / count
+            let even = rows.isMultiple(of: rowBlock) && outputs.isMultiple(of: outputBlock)
+            product = try ExactDispatch(
+                library.pipeline(
+                    "steel_gemm_splitk_\(order)_float32_float32_bm\(rowBlock)_bn\(outputBlock)_bk16_wm2_wn2"
+                        + "_MN_\(even ? "t" : "n")aligned_K_\(inputs.isMultiple(of: 16) ? "t" : "n")aligned"
+                ),
+                [(3, try parameters.add([
+                    m, n, k, k, weightRow, n, Int32(across), Int32(down), Int32(count), m * n, Int32(steps * 16),
+                    0, Int32(steps),
+                ]))],
+                groups: (across, down, count), per: (32, 2, 2)
+            )
+            (sum, partBytes) = (try total(count), count * rows * outputs * 4)
+        }
+
+        /// One product over the whole input, with `across` SIMD groups along a tile's outputs.
+        func whole(
+            _ family: String, _ block: (rows: Int, outputs: Int, inputs: Int), across lanes: Int, swizzle: Int
+        ) throws -> ExactDispatch {
+            let across = (outputs + block.outputs - 1) / block.outputs, down = (rows + block.rows - 1) / block.rows
+            let area = Int64(rows * outputs), height = block.rows / 32
+            var fixed = [(4, try parameters.add([
+                m, n, k, k, weightRow, n, Int32(across), Int32(down), 0, 0, 0, 0,
+                Int32(truncatingIfNeeded: area), Int32(truncatingIfNeeded: area >> 32),
+                Int32(swizzle), Int32(inputs / block.inputs), 1, 0,
+            ]))]
+            if biased {
+                let one = Int32(bitPattern: Float(1).bitPattern)
+                fixed.append((5, try parameters.add([Int32(0), 1, 0, 0, one, one])))
+            }
+            return try ExactDispatch(
+                library.pipeline(
+                    "steel_gemm_fused_\(family)\(order)_float32_float32"
+                        + "_bm\(block.rows)_bn\(block.outputs)_bk\(block.inputs)_wm\(height)_wn\(lanes)",
+                    [
+                        .flag(10, false), .flag(100, biased), .flag(110, false),
+                        .flag(200, rows.isMultiple(of: block.rows)), .flag(201, outputs.isMultiple(of: block.outputs)),
+                        .flag(202, inputs.isMultiple(of: block.inputs)),
+                    ]
+                ),
+                fixed, groups: (across << swizzle, (down + (1 << swizzle) - 1) >> swizzle, 1), per: (32, lanes, height)
+            )
+        }
+
+        /// The sum of the parts of a split product.
+        func total(_ count: Int) throws -> ExactDispatch {
             var fixed = [
                 (2, try parameters.add(Int32(count))), (3, try parameters.add(m * n)), (4, try parameters.add(n)),
             ]
@@ -84,11 +118,10 @@ struct ExactDenseProduct {
                 let unit = try parameters.add(Float(1))
                 fixed += [(6, try parameters.add(Int32(0))), (7, try parameters.add(Int32(1))), (8, unit), (9, unit)]
             }
-            sum = try ExactDispatch(
+            return try ExactDispatch(
                 library.pipeline("steel_gemm_splitk_accum_float32_float32\(biased ? "_axbpy" : "")"), fixed,
                 threads: (outputs, rows, 1), per: (32, 8, 1)
             )
-            partBytes = count * rows * outputs * 4
         }
     }
 
@@ -99,9 +132,9 @@ struct ExactDenseProduct {
         switch choice {
         case .vector:
             pass.run(product, [weight, x, bias, out])
-        case .whole:
+        case .whole, .steelWhole:
             pass.run(product, [x, weight, bias, out])
-        case .split:
+        case .split, .steelSplit:
             pass.run(product, [x, weight, parts])
             pass.barrier()
             // The fixed parameters replace arguments 2 to 4.
@@ -268,9 +301,13 @@ extension ExactFloatSteps {
     func upsample(_ layer: ExactUpsampling, _ source: UInt64, _ out: UInt64, _ rows: Int) throws {
         let count = (rows - 1) * layer.stride + layer.taps
         let width = layer.taps * layer.inputs
-        let choice = try library.rules.denseProduct(rows: count, inputs: width, outputs: layer.outputs)
-        let fit = scratch.length / (width * 4)
+        let choice = try library.rules.denseProduct(rows: count, inputs: width, outputs: layer.outputs, transposed: true)
+        var fit = scratch.length / (width * 4)
+        if case .steelSplit(_, _, let partitions) = choice {
+            fit = min(fit, parts.length / (partitions * layer.outputs * 4))
+        }
         let tile = fit >= count ? count : fit / 128 * 128
+        guard tile > 0 else { throw Metal4Error.invalidInput("An upsampling exceeds its buffers.") }
         for first in stride(from: 0, to: count, by: tile) {
             let part = min(tile, count - first)
             try dispatch(

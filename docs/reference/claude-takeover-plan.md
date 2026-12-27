@@ -24,8 +24,8 @@ improve on its readings is out of scope. `config/roadmap.json` assigns the work,
 | --- | --- |
 | 0. Claude Code harness | Done. See the [setup](development-workflow.md#claude-code-setup-and-tool-routing) |
 | 1. Record every operation | Done for one Clone request. The other modes needed no recording |
-| 2. Port kernels by family | Done for every mode on GPUs with neural accelerators. The kernels of older chips and iPhones are **next** |
-| 3. Run freely | Started. 78 readings in all modes give the same finished audio as the signed 3.2.1 |
+| 2. Port kernels by family | Done for every mode, on GPUs with and without neural accelerators |
+| 3. Run freely | Started. 78 readings on this Mac and 95 on imitated devices give the same finished audio as 3.2.1. The iPhone, languages and long texts are **next** |
 | 4. Measure and decide | Not started. Needs a maintainer decision |
 
 | Part of the exact path | State |
@@ -34,17 +34,18 @@ improve on its readings is out of scope. `config/roadmap.json` assigns the work,
 | Code Predictor (`ExactPredictor`) | Matches |
 | Threefry keys and top-50 draws (`ExactSampler`) | Matches. Top-p is not ported |
 | Prompts of every mode and the generation loop (`ExactPrompt`, `ExactGenerator`) | Match for prompts of 10 rows or more |
-| Mimi decoder in FP32 (`ExactMimiDecoder`) | Matches on GPUs with neural accelerators. Refuses others |
+| Mimi decoder in FP32 (`ExactMimiDecoder`) | Matches. Refuses a take over 81 seconds on Max and Ultra GPUs |
 | Silence trimming and limiter | Match. The product code is unchanged since 3.2.1 |
-| AudioSeal watermark in FP32 (`ExactAudioSeal`) | Matches on GPUs with neural accelerators. Refuses others |
-| Speaker encoder and Mimi encoder for new Clone voices (`ExactSpeakerEncoder`, `ExactMimiEncoder`) | Match for samples of 1.2 to 59.9 seconds. Refuse GPUs without neural accelerators and samples under 0.7 seconds |
-| FP32 kernels without neural accelerators (decoder, watermark, both encoders) | **Next**. The BF16 parts have a route, but no such device has run it |
-| Longer decoding steps of iPhones and 8 GB Macs, and pieces of 25 without streaming (`--no-stream`, `vocello batch`) | Not compared |
+| AudioSeal watermark in FP32 (`ExactAudioSeal`) | Matches |
+| Speaker encoder and Mimi encoder for new Clone voices (`ExactSpeakerEncoder`, `ExactMimiEncoder`) | Match for samples of 1.2 to 59.9 seconds. Refuse samples under 0.7 seconds |
+| Longer decoding steps of iPhones and 8 GB Macs | Match, imitated on this Mac |
+| Pieces of 25 frames without streaming (`--no-stream`, `vocello batch`) | Not compared |
 | Long-form segments, which stream their text in every mode | Not compared |
 | Rotating cache, attention for 4,096 rows or more | Not compared |
 | 3.2.1 text planning in front of the engine | Not connected. It changes curly apostrophes to straight ones |
 
-"Matches" means bit for bit against recordings on one Mac (`applegpu_g18g`). The exact path is not
+"Matches" means bit for bit against recordings made on one Mac (`applegpu_g18g`), also while it imitated
+[other chips](#chips-with-and-without-neural-accelerators). No other device has run it. The exact path is not
 connected to the product, and its speed, memory and energy have not been measured.
 
 ### Chips with and without neural accelerators
@@ -52,16 +53,25 @@ connected to the product, and its speed, memory and energy have not been measure
 On December 27 the maintainer decided the order and the aim: use the neural accelerators on every device
 that has them, and keep supporting older devices.
 
-| Device | Kernels that MLX used in 3.2.1 |
-| --- | --- |
-| Mac with an M5 or newer, macOS 26.2 or later | Accelerator kernels |
-| Older Mac, or an older system | Without accelerators |
-| iPhone up to the A19 | Without accelerators, although the A19 has them |
-| iPhone with a newer GPU generation, iOS 26.2 or later | Accelerator kernels |
+MLX used the accelerators from macOS and iOS 26.2 on GPU generation 17 or later, and on phones from
+generation 18. So 3.2.1 itself gives different speech on different chips for the same request and seed,
+and the reference is always 3.2.1 on the same chip.
 
-So 3.2.1 itself can give different samples on two chips, and the reference is 3.2.1 on the same chip.
-On an A19 the aim and the exact match may conflict. Check first whether the accelerator kernels give the same
-bits there. One prompt test on this Mac did, for BF16 products of 520 rows. If they do not, the maintainer decides.
+| Device | Kernels in 3.2.1 | Compared with 3.2.1 |
+| --- | --- | --- |
+| Mac with an M5 or newer | Accelerator | The M6 of this Mac, and an imitated M5 Max |
+| iPhone 17 family and newer | Accelerator | Imitated iPhone 17 |
+| Mac or iPad with an M1 to M4 | Without accelerators | Imitated M1/M2 and M3/M4, with their Max and Ultra versions |
+| iPhone 15 Pro and iPhone 16 family | Without accelerators | Both imitated |
+| Any of these on a system older than 26.2 | Without accelerators | The base chips take the same choices as an iPhone 16. An M5 Max is not compared |
+
+**Imitated** means that the signed 3.2.1 CLI ran on this Mac with `MLX_METAL_GPU_ARCH` naming the other chip,
+such as `applegpu_g16g`. MLX then chooses the kernels of that chip. The arithmetic is still that of the M6, so
+a run on the real device must confirm each row. Phones and 8 GB Macs also decode in longer steps. A private build of
+3.2.1 with `QWENVOICE_FORCE_MEMORY_CLASS` takes them.
+
+Apple's device list names the GPU of the A19 `applegpu_g18p`, which passes MLX's test. So 3.2.1 used its
+accelerators, and no device has to choose between them and an exact match.
 
 ### What the port has taught
 

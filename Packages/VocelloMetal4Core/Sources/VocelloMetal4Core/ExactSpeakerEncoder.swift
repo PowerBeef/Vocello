@@ -29,9 +29,6 @@ final class ExactSpeakerEncoder {
     private var fixed: [any MTLBuffer] { [network.weights, window, filters] }
 
     init(weights: MappedSafetensors, library: ExactKernelLibrary) throws {
-        guard library.rules.usesAccelerator else {
-            throw Metal4Error.invalidInput("The exact speaker encoder requires a GPU with neural accelerators.")
-        }
         self.library = library
         runtime = library.runtime
         network = try Network(weights, library.runtime)
@@ -220,8 +217,8 @@ extension ExactSpeakerEncoder {
             a = try make(shared, "A")
             b = try make(shared, "B")
             scratch = try make(min(rows, Self.tile) * 3 * Network.joined * 4, "Scratch")
-            // The scores of a tile, the 32 sums of a long column, or the three parts of the
-            // mel product, which MLX splits below 257 rows.
+            // The scores of a tile, the 32 sums of a long column, or the parts of the mel
+            // product, which MLX splits below 257 rows, or 514 without the accelerators.
             parts = try make(3 * Self.tile * ExactSpeakerEncoder.bins * 4, "Parts")
             vectors = try make(4 * 2 * Network.joined * 4, "Vectors")
         }
@@ -266,7 +263,9 @@ extension ExactSpeakerEncoder {
                 [x, a]
             )
             try each("vocello_exact_magnitude", [a, b], rows * frequencies)
-            let choice = try library.rules.denseProduct(rows: rows, inputs: frequencies, outputs: bins)
+            let choice = try library.rules.denseProduct(
+                rows: rows, inputs: frequencies, outputs: bins, transposed: false
+            )
             let product = try ExactDenseProduct(
                 library, parameters, choice, rows: rows, inputs: frequencies, outputs: bins, biased: false,
                 transposed: false

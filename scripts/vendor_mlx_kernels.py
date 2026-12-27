@@ -52,6 +52,7 @@ ENTRY_POINTS = (
     "steel/conv/kernels/steel_conv.h",
     "steel/gemm/gemm.h",
     "steel/gemm/gemm_nax.h",
+    "steel/gemm/kernels/steel_gemm_fused.h",
     "steel/gemm/kernels/steel_gemm_fused_nax.h",
     "steel/gemm/kernels/steel_gemm_splitk.h",
     "steel/gemm/kernels/steel_gemm_splitk_nax.h",

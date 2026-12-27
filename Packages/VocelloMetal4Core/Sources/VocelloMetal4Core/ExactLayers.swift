@@ -314,7 +314,7 @@ struct ExactLayerBuilder {
     func blockAttention(
         heads: Int, keyHeads: Int, dim: Int, rows: Int, keys: Int, capacity: Int, mask: (any MTLBuffer)?, accelerated: Bool
     ) throws -> ExactDispatch {
-        let (queryBlock, keyBlock) = accelerated ? (64, 32) : (32, 16)
+        let (queryBlock, keyBlock) = accelerated ? (64, 32) : (32, dim < 128 ? 32 : 16)
         let shape: [Int32] = [
             1, Int32(heads), Int32(dim), Int32(rows), Int32(keys), Int32(heads / keyHeads),
             Int32(bitPattern: (1 / Float(dim).squareRoot()).bitPattern),

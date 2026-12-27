@@ -58,6 +58,7 @@
     "steel/defines.h": "b03cea6a7d5cfe814e6838d8536e2aacdcafd2744cb408e954fda336ce21759a",
     "steel/gemm/gemm.h": "38afa5d0241632ac0d936f7fb93169cc8dc07414957516d285ad0d25183b131e",
     "steel/gemm/gemm_nax.h": "9e541c32645bbc1155bec8d3b9aade6039ba085dd713280f1dbae050109d1863",
+    "steel/gemm/kernels/steel_gemm_fused.h": "ed49c8b9c73957f0cbc9dea30f484cf84fb821aece68233d6d1967856200d5c7",
     "steel/gemm/kernels/steel_gemm_fused_nax.h": "149ffe9006edd26daf8c1379ced976f39d929c2cf7cdb57d075be24fc1779765",
     "steel/gemm/kernels/steel_gemm_splitk.h": "2ada2a7ea548f6c4b0e7962b4a2f163e8a212620ecc46e078a06647df12b0635",
     "steel/gemm/kernels/steel_gemm_splitk_nax.h": "9486b177261f657bceae6437a18d412a0e361c3e6b418c78b4c067b463c84597",

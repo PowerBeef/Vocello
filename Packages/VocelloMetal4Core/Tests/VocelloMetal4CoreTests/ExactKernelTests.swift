@@ -60,24 +60,23 @@ final class ExactKernelTests: XCTestCase {
     /// Every shape here appears in the recorded 3.2.1 decodes except the last few.
     func testDecoderChoicesMatchTheRecorded321Requests() throws {
         let mac = try rules("applegpu_g18g")
-        XCTAssertEqual(try mac.denseProduct(rows: 1, inputs: 1_024, outputs: 512), .vector)
+        XCTAssertEqual(try mac.denseProduct(rows: 1, inputs: 1_024, outputs: 512, transposed: true), .vector)
         for (rows, inputs, outputs) in [(2, 1_024, 512), (25, 512, 1_024), (100, 1_024, 4_096), (12, 2_048, 1_024)] {
             XCTAssertEqual(
-                try mac.denseProduct(rows: rows, inputs: inputs, outputs: outputs), .whole(rowBlock: 128, inputBlock: 512)
+                try mac.denseProduct(rows: rows, inputs: inputs, outputs: outputs, transposed: true), .whole(rowBlock: 128, inputBlock: 512)
             )
         }
         XCTAssertEqual(
-            try mac.denseProduct(rows: 32, inputs: 4_096, outputs: 1_024), .split(block: 64, inputBlock: 256, part: 2_048)
+            try mac.denseProduct(rows: 32, inputs: 4_096, outputs: 1_024, transposed: true), .split(block: 64, inputBlock: 256, part: 2_048)
         )
         XCTAssertTrue(try mac.convolutionBlocks(rows: 8, inputs: 256, outputs: 512) == (32, 64))
         XCTAssertTrue(try mac.convolutionBlocks(rows: 7_680, inputs: 96, outputs: 96) == (32, 64))
         XCTAssertTrue(try mac.convolutionBlocks(rows: 48_000, inputs: 96, outputs: 1) == (64, 8))
         // Max and Ultra GPUs use smaller row blocks.
         XCTAssertEqual(
-            try rules("applegpu_g18s").denseProduct(rows: 8, inputs: 512, outputs: 1_024), .whole(rowBlock: 64, inputBlock: 256)
+            try rules("applegpu_g18s").denseProduct(rows: 8, inputs: 512, outputs: 1_024, transposed: true), .whole(rowBlock: 64, inputBlock: 256)
         )
-        XCTAssertThrowsError(try rules("applegpu_g16g").denseProduct(rows: 8, inputs: 512, outputs: 1_024))
-        XCTAssertThrowsError(try mac.denseProduct(rows: 8, inputs: 500, outputs: 1_024))
+        XCTAssertThrowsError(try mac.denseProduct(rows: 8, inputs: 500, outputs: 1_024, transposed: true))
         XCTAssertThrowsError(try mac.convolutionBlocks(rows: 8, inputs: 256, outputs: 24))
     }
 
@@ -92,24 +91,24 @@ final class ExactKernelTests: XCTestCase {
             XCTAssertTrue(try mac.convolutionBlocks(rows: rows, inputs: inputs, outputs: outputs) == block, "\(rows) \(inputs) \(outputs)")
         }
         XCTAssertEqual(
-            try mac.denseProduct(rows: 584, inputs: 8_192, outputs: 256), .split(block: 64, inputBlock: 256, part: 4_096)
+            try mac.denseProduct(rows: 584, inputs: 8_192, outputs: 256, transposed: true), .split(block: 64, inputBlock: 256, part: 4_096)
         )
         for (rows, inputs, outputs) in [(302, 512, 2_048), (2_885, 2_560, 128), (11_524, 1_024, 64), (23_042, 256, 32)] {
             XCTAssertEqual(
-                try mac.denseProduct(rows: rows, inputs: inputs, outputs: outputs), .whole(rowBlock: 128, inputBlock: 512)
+                try mac.denseProduct(rows: rows, inputs: inputs, outputs: outputs, transposed: true), .whole(rowBlock: 128, inputBlock: 512)
             )
         }
         // A last window of 25 frames or less makes MLX split the second upsampling too.
         for (frames, splits) in [(25, true), (26, false)] {
             XCTAssertEqual(
-                try mac.denseProduct(rows: (frames * 8 - 1) * 5 + 10, inputs: 2_560, outputs: 128),
+                try mac.denseProduct(rows: (frames * 8 - 1) * 5 + 10, inputs: 2_560, outputs: 128, transposed: true),
                 splits ? .split(block: 64, inputBlock: 256, part: 2_048) : .whole(rowBlock: 128, inputBlock: 512)
             )
         }
         // The third splits only in a reading of three frames or less.
         for (frames, splits) in [(3, true), (4, false)] {
             XCTAssertEqual(
-                try mac.denseProduct(rows: (frames * 40 - 1) * 4 + 8, inputs: 1_024, outputs: 64),
+                try mac.denseProduct(rows: (frames * 40 - 1) * 4 + 8, inputs: 1_024, outputs: 64, transposed: true),
                 splits ? .split(block: 64, inputBlock: 256, part: 512) : .whole(rowBlock: 128, inputBlock: 512)
             )
         }
@@ -117,11 +116,11 @@ final class ExactKernelTests: XCTestCase {
         for name in ["applegpu_g18s", "applegpu_g18c", "applegpu_g18d"] {
             let large = try rules(name)
             XCTAssertEqual(
-                try large.denseProduct(rows: 584, inputs: 8_192, outputs: 256), .split(block: 64, inputBlock: 256, part: 4_096)
+                try large.denseProduct(rows: 584, inputs: 8_192, outputs: 256, transposed: true), .split(block: 64, inputBlock: 256, part: 4_096)
             )
             for (rows, inputs, outputs) in [(302, 512, 2_048), (2_885, 2_560, 128), (23_042, 256, 32)] {
                 XCTAssertEqual(
-                    try large.denseProduct(rows: rows, inputs: inputs, outputs: outputs), .whole(rowBlock: 64, inputBlock: 256)
+                    try large.denseProduct(rows: rows, inputs: inputs, outputs: outputs, transposed: true), .whole(rowBlock: 64, inputBlock: 256)
                 )
             }
         }
@@ -141,28 +140,79 @@ final class ExactKernelTests: XCTestCase {
         }
         for (rows, inputs, outputs) in [(1_271, 513, 128), (340, 512, 512), (340, 512, 2_048), (170, 256, 2_048)] {
             XCTAssertEqual(
-                try mac.denseProduct(rows: rows, inputs: inputs, outputs: outputs), .whole(rowBlock: 128, inputBlock: 512)
+                try mac.denseProduct(rows: rows, inputs: inputs, outputs: outputs, transposed: true), .whole(rowBlock: 128, inputBlock: 512)
             )
         }
         XCTAssertEqual(mac.attention(rows: 340, keys: 340, queryHeads: 8, keyHeads: 8), .accelerated)
         for name in ["applegpu_g18s", "applegpu_g18c", "applegpu_g18d"] {
             let large = try rules(name)
-            XCTAssertEqual(try large.denseProduct(rows: 1_271, inputs: 513, outputs: 128), .whole(rowBlock: 64, inputBlock: 256))
+            XCTAssertEqual(try large.denseProduct(rows: 1_271, inputs: 513, outputs: 128, transposed: false), .whole(rowBlock: 64, inputBlock: 256))
             XCTAssertEqual(
-                try large.denseProduct(rows: 256, inputs: 513, outputs: 128), .split(block: 64, inputBlock: 256, part: 256)
+                try large.denseProduct(rows: 256, inputs: 513, outputs: 128, transposed: false), .split(block: 64, inputBlock: 256, part: 256)
             )
         }
         // The mel filters split below 2.8 seconds and the end of a transformer layer below 41.
         for (rows, inputs, outputs, part) in [(256, 513, 128, 256), (340, 2_048, 512, 1_024), (1_023, 2_048, 512, 1_024)] {
             XCTAssertEqual(
-                try mac.denseProduct(rows: rows, inputs: inputs, outputs: outputs), .split(block: 64, inputBlock: 256, part: part)
+                try mac.denseProduct(rows: rows, inputs: inputs, outputs: outputs, transposed: true), .split(block: 64, inputBlock: 256, part: part)
             )
         }
         for (rows, inputs, outputs) in [(257, 513, 128), (1_024, 2_048, 512)] {
             XCTAssertEqual(
-                try mac.denseProduct(rows: rows, inputs: inputs, outputs: outputs), .whole(rowBlock: 128, inputBlock: 512)
+                try mac.denseProduct(rows: rows, inputs: inputs, outputs: outputs, transposed: true), .whole(rowBlock: 128, inputBlock: 512)
             )
         }
+    }
+
+    /// From the pinned MLX source. The signed 3.2.1 CLI took the same choices when told that this Mac was another.
+    func testDenseChoicesWithoutAccelerators() throws {
+        typealias Choice = ExactKernelRules.DenseProduct
+        func check(
+            _ names: [String], _ shape: (rows: Int, inputs: Int, outputs: Int), transposed: Bool = true, _ expected: Choice,
+            line: UInt = #line
+        ) throws {
+            for name in names {
+                let choice = try rules(name, accelerator: false).denseProduct(
+                    rows: shape.rows, inputs: shape.inputs, outputs: shape.outputs, transposed: transposed
+                )
+                XCTAssertEqual(choice, expected, "\(name) \(shape)", line: line)
+            }
+        }
+        let small = ["applegpu_g13g", "applegpu_g16g", "applegpu_g17p", "applegpu_g18g"]
+        let max = ["applegpu_g13s", "applegpu_g16s"], ultra = ["applegpu_g13d", "applegpu_g15d"], every = small + max + ultra
+        try check(every, (1, 1_024, 512), .vector)
+        // Few rows, a few more, then the first upsampling of four frames.
+        try check(every, (4, 1_024, 512), .steelSplit(rowBlock: 16, outputBlock: 32, partitions: 4))
+        try check(every, (4, 4_096, 1_024), .steelSplit(rowBlock: 16, outputBlock: 32, partitions: 8))
+        try check(every, (40, 2_048, 1_024), .steelSplit(rowBlock: 32, outputBlock: 32, partitions: 2))
+        try check(every, (144, 24_576, 768), .steelSplit(rowBlock: 32, outputBlock: 32, partitions: 16))
+        try check(every, (100, 1_024, 32), .steelSplit(rowBlock: 32, outputBlock: 16, partitions: 16))
+        try check(every, (20, 24_576, 32), .steelSplit(rowBlock: 16, outputBlock: 16, partitions: 32))
+        // A square of 512 has the most tiles that every GPU splits. Max and Ultra GPUs split twice as many.
+        try check(every, (512, 512, 512), .steelSplit(rowBlock: 32, outputBlock: 32, partitions: 2))
+        try check(max + ultra, (513, 2_048, 512), .steelSplit(rowBlock: 32, outputBlock: 32, partitions: 2))
+        for (names, transposed, whole) in [
+            (small, true, Choice.steelWhole(rowBlock: 64, outputBlock: 32, inputBlock: 32)),
+            (small, false, .steelWhole(rowBlock: 64, outputBlock: 64, inputBlock: 16)),
+            (max, true, .steelWhole(rowBlock: 64, outputBlock: 64, inputBlock: 16)),
+            (max, false, .steelWhole(rowBlock: 64, outputBlock: 64, inputBlock: 16)),
+            (ultra, true, .steelWhole(rowBlock: 32, outputBlock: 64, inputBlock: 16)),
+            (ultra, false, .steelWhole(rowBlock: 64, outputBlock: 32, inputBlock: 32)),
+        ] {
+            try check(names, (8, 512, 1_024), transposed: transposed, whole)
+            try check(names, (514, 513, 128), transposed: transposed, whole)
+        }
+        try check(small, (513, 2_048, 512), .steelWhole(rowBlock: 64, outputBlock: 32, inputBlock: 32))
+        // Size `c` splits as few tiles as the small ones and has the blocks of the large ones.
+        try check(["applegpu_g17c"], (513, 2_048, 512), .steelWhole(rowBlock: 64, outputBlock: 64, inputBlock: 16))
+        try check(ultra, (512, 512, 2_048), .steelWhole(rowBlock: 64, outputBlock: 64, inputBlock: 16))
+        try check(every, (513, 513, 128), transposed: false, .steelSplit(rowBlock: 32, outputBlock: 32, partitions: 2))
+        // From 26.2 an iPhone 16 still takes none of the accelerator kernels.
+        XCTAssertEqual(
+            try rules("applegpu_g17p").denseProduct(rows: 340, inputs: 512, outputs: 2_048, transposed: true),
+            .steelWhole(rowBlock: 64, outputBlock: 32, inputBlock: 32)
+        )
+        XCTAssertThrowsError(try rules("applegpu_g16g").denseProduct(rows: 8, inputs: 500, outputs: 1_024, transposed: true))
     }
 
     func testWatermarkWindowsFollow321() {
@@ -277,8 +327,9 @@ final class ExactKernelTests: XCTestCase {
 
     @MainActor private static var shared: (Metal4Runtime, [any MTLLibrary], [any MTLLibrary], ExactKernelRules)?
 
+    /// The kernels that MLX chose for this GPU, or for another one that this GPU then runs.
     @MainActor
-    private func library(accelerator: Bool) throws -> ExactKernelLibrary {
+    private func library(accelerator: Bool, as architecture: String? = nil) throws -> ExactKernelLibrary {
         if Self.shared == nil {
             let runtime = try TestMetal4Runtime.make()
             guard let rules = try? ExactKernelRules(device: runtime.device) else {
@@ -293,9 +344,27 @@ final class ExactKernelTests: XCTestCase {
         if accelerator, !rules.usesAccelerator { throw XCTSkip("This Mac has no accelerator path") }
         return try ExactKernelLibrary(
             runtime: runtime,
-            rules: try ExactKernelRules(architecture: runtime.device.architecture.name, systemHasAccelerator: accelerator),
+            rules: try ExactKernelRules(
+                architecture: architecture ?? runtime.device.architecture.name, systemHasAccelerator: accelerator
+            ),
             base: base, accelerator: fast
         )
+    }
+
+    /// With the accelerators where this GPU has them, then without.
+    @MainActor
+    private func bothPaths() throws -> [ExactKernelLibrary] {
+        let plain = try library(accelerator: false)
+        guard try ExactKernelRules(device: plain.runtime.device).usesAccelerator else { return [plain] }
+        return [try library(accelerator: true), plain]
+    }
+
+    /// The tolerances of the comparisons below cannot see another rounding. These digests come from the
+    /// code that reproduced 3.2.1 on this GPU, with the accelerators and as on an iPhone 16, without them.
+    @MainActor
+    private func checkDigests(_ digests: [UInt64], _ expected: [UInt64]) {
+        guard Self.shared?.0.device.architecture.name == "applegpu_g18g" else { return }
+        XCTAssertEqual(digests, expected)
     }
 
     /// Every partial sum here is a small whole number, which BF16 holds exactly.
@@ -451,71 +520,126 @@ final class ExactKernelTests: XCTestCase {
     }
 
     @MainActor
-    func testDecoderProductsComputeTheProduct() throws {
-        let library = try library(accelerator: true)
-        var seen = Set<String>()
-        for (rows, inputs, outputs, biased) in [
-            (1, 1_024, 512, true), (1, 512, 1_024, false), (3, 512, 1_024, false), (25, 1_024, 512, true),
-            (130, 1_024, 4_096, true), (300, 1_152, 96, false), (6, 4_096, 1_024, true), (70, 4_096, 1_024, false),
-            // Over 384 rows, and the split that the first upsampling of eight frames takes.
-            (800, 1_152, 96, false), (272, 24_576, 768, false),
-        ] {
-            let choice = try library.rules.denseProduct(rows: rows, inputs: inputs, outputs: outputs)
-            seen.insert(String("\(choice)".prefix { $0 != "(" }))
-            let gap = inputs > 4_096 ? 97 : 5
-            let x = (0 ..< rows * inputs).map { $0 % gap == 0 ? Self.whole($0) : 0 }
-            let weight = (0 ..< outputs * inputs).map { Self.whole($0 &* 3) }
-            let bias = (0 ..< outputs).map { Self.whole($0 + 1) }
-            let parts = [Float](repeating: .nan, count: rows * outputs * 8)
-            let actual = try run(library, [x, weight, bias, parts], outputs: rows * outputs) { pass, layers, arrays, out in
-                let product = try ExactDenseProduct(
-                    library, layers.parameters, choice, rows: rows, inputs: inputs, outputs: outputs, biased: biased
-                )
-                XCTAssertLessThanOrEqual(product.partBytes, parts.count * 4)
-                product.encode(pass, x: arrays[0], weight: arrays[1], bias: biased ? arrays[2] : nil, out: out, parts: arrays[3])
-            }
-            var wrong = 0
-            for row in 0 ..< rows {
-                let columns = (0 ..< inputs).filter { x[row * inputs + $0] != 0 }
-                for output in 0 ..< outputs {
-                    var expected = biased ? bias[output] : 0
-                    for column in columns { expected += x[row * inputs + column] * weight[output * inputs + column] }
-                    if actual[row * outputs + output] != expected { wrong += 1 }
-                }
-            }
-            XCTAssertEqual(wrong, 0, "\(choice) \(rows)x\(inputs)x\(outputs)")
+    private func checkDenseProduct(
+        _ library: ExactKernelLibrary, rows: Int, inputs: Int, outputs: Int, biased: Bool, transposed: Bool = true
+    ) throws -> ExactKernelRules.DenseProduct {
+        let choice = try library.rules.denseProduct(rows: rows, inputs: inputs, outputs: outputs, transposed: transposed)
+        let gap = inputs > 4_096 ? 97 : 5
+        let x = (0 ..< rows * inputs).map { $0 % gap == 0 ? Self.whole($0) : 0 }
+        let weight = (0 ..< outputs * inputs).map { Self.whole($0 &* 3) }
+        let bias = (0 ..< outputs).map { Self.whole($0 + 1) }
+        let parts = [Float](repeating: .nan, count: rows * outputs * Self.partitions(choice, inputs: inputs))
+        let actual = try run(library, [x, weight, bias, parts], outputs: rows * outputs) { pass, layers, arrays, out in
+            let product = try ExactDenseProduct(
+                library, layers.parameters, choice, rows: rows, inputs: inputs, outputs: outputs, biased: biased,
+                transposed: transposed
+            )
+            XCTAssertLessThanOrEqual(product.partBytes, parts.count * 4)
+            product.encode(pass, x: arrays[0], weight: arrays[1], bias: biased ? arrays[2] : nil, out: out, parts: arrays[3])
         }
-        XCTAssertEqual(seen, ["vector", "whole", "split"])
+        var wrong = 0
+        for row in 0 ..< rows {
+            let columns = (0 ..< inputs).filter { x[row * inputs + $0] != 0 }
+            for output in 0 ..< outputs {
+                var expected = biased ? bias[output] : 0
+                for column in columns {
+                    expected += x[row * inputs + column]
+                        * weight[transposed ? output * inputs + column : column * outputs + output]
+                }
+                if actual[row * outputs + output] != expected { wrong += 1 }
+            }
+        }
+        XCTAssertEqual(wrong, 0, "\(library.rules.generation)\(library.rules.size) \(choice) \(rows)x\(inputs)x\(outputs)")
+        return choice
+    }
+
+    /// Arrays that a split product sums.
+    private static func partitions(_ choice: ExactKernelRules.DenseProduct, inputs: Int) -> Int {
+        switch choice {
+        case .split(_, _, let part): (inputs + part - 1) / part
+        case .steelSplit(_, _, let partitions): partitions
+        case .vector, .whole, .steelWhole: 1
+        }
+    }
+
+    @MainActor
+    func testDecoderProductsComputeTheProduct() throws {
+        for library in try bothPaths() {
+            var seen = Set<String>()
+            for (rows, inputs, outputs, biased) in [
+                (1, 1_024, 512, true), (1, 512, 1_024, false), (3, 512, 1_024, false), (25, 1_024, 512, true),
+                (130, 1_024, 4_096, true), (300, 1_152, 96, false), (6, 4_096, 1_024, true), (70, 4_096, 1_024, false),
+                // Over 384 rows, and the split that the first upsampling of eight frames takes.
+                (800, 1_152, 96, false), (272, 24_576, 768, false),
+            ] {
+                let choice = try checkDenseProduct(library, rows: rows, inputs: inputs, outputs: outputs, biased: biased)
+                seen.insert(String("\(choice)".prefix { $0 != "(" }))
+            }
+            XCTAssertEqual(
+                seen, library.rules.usesAccelerator ? ["vector", "whole", "split"] : ["vector", "steelWhole", "steelSplit"]
+            )
+        }
+    }
+
+    /// Every block that MLX gave GPUs without accelerators, with whole and partial tiles.
+    @MainActor
+    func testOlderGPUProductsComputeTheProduct() throws {
+        var seen = Set<String>()
+        for name in ["applegpu_g14g", "applegpu_g14s", "applegpu_g14d"] {
+            let library = try library(accelerator: false, as: name)
+            for (rows, inputs, outputs, transposed) in [
+                (16, 1_024, 32, true), (37, 1_024, 32, true), (64, 1_024, 32, true), (75, 1_024, 32, true),
+                (32, 1_024, 512, true), (37, 1_024, 512, true), (64, 1_024, 512, true), (70, 1_024, 96, true),
+                (64, 512, 1_024, true), (70, 512, 1_056, true), (260, 512, 4_096, true),
+                (32, 513, 128, false), (37, 513, 128, false), (64, 513, 128, false), (200, 513, 128, false),
+                (576, 513, 128, false), (600, 513, 160, false),
+            ] {
+                let choice = try checkDenseProduct(
+                    library, rows: rows, inputs: inputs, outputs: outputs, biased: rows.isMultiple(of: 5), transposed: transposed
+                )
+                guard case .steelSplit(let rowBlock, let outputBlock, _) = choice else {
+                    seen.insert("\(choice) \(transposed)")
+                    continue
+                }
+                let even = rows.isMultiple(of: rowBlock) && outputs.isMultiple(of: outputBlock)
+                seen.insert("\(rowBlock) \(outputBlock) \(transposed) \(even)")
+            }
+        }
+        // Five blocks of a whole product, and six of a split one with two kernels each.
+        XCTAssertEqual(seen.count, 17, "\(seen.sorted())")
     }
 
     /// Upsampling multiplies its rows in tiles with the kernel of the whole product.
     /// These values round, so another kernel or row block would show.
     @MainActor
     func testTiledProductsMatchTheWholeProduct() throws {
-        let library = try library(accelerator: true)
-        for (rows, inputs, outputs, tile) in [(800, 1_152, 96, 256), (272, 24_576, 768, 128)] {
-            let choice = try library.rules.denseProduct(rows: rows, inputs: inputs, outputs: outputs)
-            var noise = Noise(3)
-            let x = noise.floats(rows * inputs, 1), weight = noise.floats(outputs * inputs, 0.05)
-            let parts = [Float](repeating: .nan, count: rows * outputs * 8)
-            func multiply(_ tile: Int) throws -> [Float] {
-                try run(library, [x, weight, parts], outputs: rows * outputs) { pass, layers, arrays, out in
-                    for first in stride(from: 0, to: rows, by: tile) {
-                        let product = try ExactDenseProduct(
-                            library, layers.parameters, choice, rows: min(tile, rows - first), inputs: inputs,
-                            outputs: outputs, biased: false
-                        )
-                        XCTAssertLessThanOrEqual(product.partBytes, parts.count * 4)
-                        product.encode(
-                            pass, x: arrays[0] + UInt64(first * inputs * 4), weight: arrays[1], bias: nil,
-                            out: out + UInt64(first * outputs * 4), parts: arrays[2]
-                        )
+        for library in try bothPaths() {
+            for (rows, inputs, outputs, tile) in [(800, 1_152, 96, 256), (1_300, 1_152, 96, 128), (272, 24_576, 768, 128)] {
+                let choice = try library.rules.denseProduct(rows: rows, inputs: inputs, outputs: outputs, transposed: true)
+                var noise = Noise(3)
+                let x = noise.floats(rows * inputs, 1), weight = noise.floats(outputs * inputs, 0.05)
+                let parts = [Float](
+                    repeating: .nan, count: rows * outputs * Self.partitions(choice, inputs: inputs)
+                )
+                func multiply(_ tile: Int) throws -> [Float] {
+                    try run(library, [x, weight, parts], outputs: rows * outputs) { pass, layers, arrays, out in
+                        for first in stride(from: 0, to: rows, by: tile) {
+                            let product = try ExactDenseProduct(
+                                library, layers.parameters, choice, rows: min(tile, rows - first), inputs: inputs,
+                                outputs: outputs, biased: false
+                            )
+                            XCTAssertLessThanOrEqual(product.partBytes, parts.count * 4)
+                            product.encode(
+                                pass, x: arrays[0] + UInt64(first * inputs * 4), weight: arrays[1], bias: nil,
+                                out: out + UInt64(first * outputs * 4), parts: arrays[2]
+                            )
+                        }
                     }
                 }
+                let whole = try multiply(rows)
+                XCTAssertTrue(whole.allSatisfy(\.isFinite))
+                XCTAssertTrue(whole == (try multiply(tile)), "\(choice) \(rows) rows")
             }
-            let whole = try multiply(rows)
-            XCTAssertTrue(whole.allSatisfy(\.isFinite))
-            XCTAssertTrue(whole == (try multiply(tile)), "\(choice) \(rows) rows")
         }
     }
 
@@ -636,7 +760,14 @@ final class ExactKernelTests: XCTestCase {
     /// The recorded 3.2.1 requests, which are private, are the evidence of parity.
     @MainActor
     func testWatermarkFollowsTheProductEngine() async throws {
-        let library = try library(accelerator: true)
+        var digests: [UInt64] = []
+        for library in try bothPaths() { digests.append(try await checkWatermarkFollowsTheProductEngine(library)) }
+        checkDigests(digests, [11_577_016_217_784_719_554, 3_030_547_628_904_633_504])
+    }
+
+    /// Returns a digest of the results.
+    @MainActor
+    private func checkWatermarkFollowsTheProductEngine(_ library: ExactKernelLibrary) async throws -> UInt64 {
         let url = try AudioSealMetal4Tests.makeSyntheticAudioSealSafetensors(latentTaps: 7)
         defer { try? FileManager.default.removeItem(at: url) }
         let exact = try ExactAudioSeal(weightsURL: url, library: library)
@@ -668,8 +799,7 @@ final class ExactKernelTests: XCTestCase {
             XCTFail("A cancelled watermark finished")
         } catch is CancellationError {}
         XCTAssertTrue(marked == (try exact.mark(pcm)))
-        // From the code that reproduced the signed 3.2.1 recordings on this GPU.
-        if library.runtime.device.architecture.name == "applegpu_g18g" { XCTAssertEqual(digest, 11_577_016_217_784_719_554) }
+        return digest
     }
 
     // MARK: - Voice analysis
@@ -705,7 +835,11 @@ final class ExactKernelTests: XCTestCase {
 
     @MainActor
     func testVoiceAnalysisSumsFollowTheirFormulas() throws {
-        let library = try library(accelerator: true)
+        for library in try bothPaths() { try checkVoiceAnalysisSums(library) }
+    }
+
+    @MainActor
+    private func checkVoiceAnalysisSums(_ library: ExactKernelLibrary) throws {
         let spare = try library.runtime.makeSharedBuffer(byteCount: 32 * 1_536 * 4)
         // One pass over the rows of a column, then two.
         for (rows, width) in [(65, 512), (256, 1_536), (257, 512), (1_300, 1_536)] {
@@ -749,17 +883,17 @@ final class ExactKernelTests: XCTestCase {
         }
         XCTAssertEqual(places.map(\.bitPattern), [2_047, 5, 0, 513])
 
-        // The mel filters are stored by input, and a short sample splits them in three.
-        for (rows, splits) in [(256, true), (300, false)] {
+        // The mel filters are stored by input. A short sample splits them, in up to three parts.
+        for (rows, splits) in [(256, true), (300, !library.rules.usesAccelerator), (600, false)] {
             let (inputs, outputs) = (513, 128)
-            let choice = try library.rules.denseProduct(rows: rows, inputs: inputs, outputs: outputs)
-            if case .split = choice { XCTAssertTrue(splits) } else { XCTAssertFalse(splits) }
+            let choice = try library.rules.denseProduct(rows: rows, inputs: inputs, outputs: outputs, transposed: false)
             let x = (0 ..< rows * inputs).map(Self.whole), weight = (0 ..< inputs * outputs).map { Self.whole($0 &* 3) }
             let parts = [Float](repeating: .nan, count: rows * outputs * 3)
             let actual = try run(library, [x, weight, parts], outputs: rows * outputs) { pass, layers, arrays, out in
                 let product = try ExactDenseProduct(
                     library, layers.parameters, choice, rows: rows, inputs: inputs, outputs: outputs, biased: false, transposed: false
                 )
+                XCTAssertEqual(product.partBytes > 0, splits, "\(rows) rows")
                 XCTAssertLessThanOrEqual(product.partBytes, parts.count * 4)
                 product.encode(pass, x: arrays[0], weight: arrays[1], bias: nil, out: out, parts: arrays[2])
             }
@@ -779,7 +913,14 @@ final class ExactKernelTests: XCTestCase {
     /// which are private, are the evidence of parity.
     @MainActor
     func testSpeakerEncoderFollowsTheProductEngine() async throws {
-        let library = try library(accelerator: true)
+        var digests: [UInt64] = []
+        for library in try bothPaths() { digests.append(try await checkSpeakerEncoderFollowsTheProductEngine(library)) }
+        checkDigests(digests, [15_651_584_788_425_936_565, 12_558_031_558_562_587_939])
+    }
+
+    /// Returns a digest of the results.
+    @MainActor
+    private func checkSpeakerEncoderFollowsTheProductEngine(_ library: ExactKernelLibrary) async throws -> UInt64 {
         let url = try SpeakerEncoderMetal4Tests.makeSyntheticSpeakerEncoder(
             encDim: 2_048, hiddenChannels: 512, seChannels: 128, attnChannels: 128, torchLayout: false
         )
@@ -811,8 +952,7 @@ final class ExactKernelTests: XCTestCase {
             _ = try await cancelled.value
             XCTFail("A cancelled analysis finished")
         } catch is CancellationError {}
-        // From the code that reproduced the recorded 3.2.1 requests on this GPU.
-        if library.runtime.device.architecture.name == "applegpu_g18g" { XCTAssertEqual(digest, 15_651_584_788_425_936_565) }
+        return digest
     }
 
     /// Weights in the shapes of the real encoder.
@@ -851,7 +991,14 @@ final class ExactKernelTests: XCTestCase {
 
     @MainActor
     func testSpeechEncoderFollowsTheProductEngine() async throws {
-        let library = try library(accelerator: true)
+        var digests: [UInt64] = []
+        for library in try bothPaths() { digests.append(try await checkSpeechEncoderFollowsTheProductEngine(library)) }
+        checkDigests(digests, [14_784_594_240_374_777_773, 3_025_023_377_553_261_818])
+    }
+
+    /// Returns a digest of the results.
+    @MainActor
+    private func checkSpeechEncoderFollowsTheProductEngine(_ library: ExactKernelLibrary) async throws -> UInt64 {
         let url = try Self.writeSyntheticEncoder()
         defer { try? FileManager.default.removeItem(at: url) }
         let weights = try MappedSafetensors(url: url, device: library.runtime.device)
@@ -885,8 +1032,7 @@ final class ExactKernelTests: XCTestCase {
             XCTFail("A cancelled analysis finished")
         } catch is CancellationError {}
         XCTAssertTrue(codes == (try exact.encode(pcm)))
-        // From the code that reproduced the recorded 3.2.1 requests on this GPU.
-        if library.runtime.device.architecture.name == "applegpu_g18g" { XCTAssertEqual(digest, 14_784_594_240_374_777_773) }
+        return digest
     }
 
     /// Tiles start at a row of the whole layout, so each one must match that part of it.
@@ -1031,7 +1177,14 @@ final class ExactKernelTests: XCTestCase {
     /// The recorded 3.2.1 requests, which are private, are the evidence of parity.
     @MainActor
     func testDecoderStepsCarryTheirState() throws {
-        let library = try library(accelerator: true)
+        var digests: [UInt64] = []
+        for library in try bothPaths() { digests.append(try checkDecoderStepsCarryTheirState(library)) }
+        checkDigests(digests, [9_563_138_260_588_341_320, 1_439_887_169_353_336_799])
+    }
+
+    /// Returns a digest of the results.
+    @MainActor
+    private func checkDecoderStepsCarryTheirState(_ library: ExactKernelLibrary) throws -> UInt64 {
         let runtime = library.runtime
         let url = try Self.writeSyntheticDecoder()
         defer { try? FileManager.default.removeItem(at: url) }
@@ -1089,9 +1242,7 @@ final class ExactKernelTests: XCTestCase {
         let next = try decode(roomy, [3])
         XCTAssertTrue(next == Array(audio[start.count ..< start.count + next.count]), "A refused step changed the state")
 
-        // From the code that reproduced the recorded 3.2.1 requests on this GPU.
-        let digest = Self.digest(0xCBF2_9CE4_8422_2325, audio.map(\.bitPattern))
-        if runtime.device.architecture.name == "applegpu_g18g" { XCTAssertEqual(digest, 9_563_138_260_588_341_320) }
+        return Self.digest(0xCBF2_9CE4_8422_2325, audio.map(\.bitPattern))
     }
 
     // MARK: - Talker

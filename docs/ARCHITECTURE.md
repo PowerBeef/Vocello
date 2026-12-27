@@ -66,7 +66,7 @@ package) and the iOS App Store (build `36`, `v3.2.1-ios.3`, live across `174` te
 all 27 EU member states). On `main`, **Vocello 4.0.0** (build `37`, unpublished and on hold) replaces MLX with `VocelloMetal4Core`.
 
 > For repo conventions,
-> build commands, engine invariants, and release process, read [`AGENTS.md`](../AGENTS.md).
+> build commands, engine invariants, and release process, read [`CLAUDE.md`](../CLAUDE.md).
 > This document provides the deeper architecture narrative.
 
 ---
@@ -1522,7 +1522,7 @@ Most-frequent imports across `Sources/**/*.swift`:
 ## 17. Related documents
 
 - [`development-progress.md`](development-progress.md) — active checkpoint: deterministic development status, the completed XCUITest stack, and the agent resume route.
-- [`AGENTS.md`](../AGENTS.md) — repo operating instructions and links to native/tooling safeguards.
+- [`CLAUDE.md`](../CLAUDE.md) — repo operating instructions and links to native/tooling safeguards.
 - [`reference/development-workflow.md`](reference/development-workflow.md) — the current local loop, commit lint, CI routing, agents and tool routing.
 - [`audits/2026-10-16-engine-runtime-audit.md`](audits/2026-10-16-engine-runtime-audit.md) — historical 3.x runtime audit.
 - [`README.md`](../README.md) — product overview + install.

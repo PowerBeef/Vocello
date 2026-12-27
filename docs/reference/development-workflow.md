@@ -19,7 +19,7 @@ sourceOfTruth:
 ---
 # Development workflow
 
-Start with [AGENTS.md](../../AGENTS.md) and the [checkpoint](../development-progress.md#resume-now).
+Start with [CLAUDE.md](../../CLAUDE.md) and the [checkpoint](../development-progress.md#resume-now).
 Use [Claude Code setup](#claude-code-setup-and-tool-routing) for a new session and [Daily loop](#daily-loop)
 to route a change. The local checks provide early feedback. Push CI on `main` owns the required
 verdict. The [commit lint](#the-commit-lint) is also callable without client hooks.
@@ -27,7 +27,7 @@ verdict. The [commit lint](#the-commit-lint) is also callable without client hoo
 ## New Mac setup
 
 A fresh clone contains the whole project: source, the tracked Xcode project and schemes, contracts,
-scripts, CI, `AGENTS.md` and the Claude Code configuration. What it cannot contain is the machine:
+scripts, CI, `CLAUDE.md` and the Claude Code configuration. What it cannot contain is the machine:
 Xcode and its downloadable components, command-line tools, Python and Node toolchains, credentials,
 signing identities, privacy grants, downloaded models and caches. This guide sets those up in order.
 Use `config/toolchain.json` for exact pins. Setup examples that install tools, download components,
@@ -656,7 +656,7 @@ before reclaiming space. The 5 GiB budget excludes retained study files.
 
 ## Operating defaults
 
-`AGENTS.md` owns the working agreement: the edit-verify-commit loop, push and authorization rules and
+`CLAUDE.md` owns the working agreement: the edit-verify-commit loop, push and authorization rules and
 the review routing. `native-engineering.md` (Swift/runtime) and `tooling-and-evidence.md` (contracts,
 CI, debugging, benchmarks, release) are referenced by glob-triggered domain rules under
 `.claude/rules/` when matching files are touched. Read them directly when planning.
@@ -672,7 +672,7 @@ warns, never blocks, when a commit of Swift under `Sources/QwenVoiceCore`, `Sour
 `Sources/Services`, `Sources/ViewModels` or `Packages/*/Sources` lacks it.
 
 A script's structural permission to push `main` is not conversational authorization: pushes still
-need the explicit request `AGENTS.md` requires. Preserve the original failure and investigate it
+need the explicit request `CLAUDE.md` requires. Preserve the original failure and investigate it
 before a rerun; record the reason and the new run ID.
 
 ## Parallel agents and worktrees
@@ -715,7 +715,8 @@ are in [`tooling-and-evidence.md`](tooling-and-evidence.md), Host preflight.
 
 | File | Purpose |
 | --- | --- |
-| `CLAUDE.md`, `website/CLAUDE.md` | Import the matching `AGENTS.md`. The root file adds what is specific to Claude Code |
+| `CLAUDE.md` | The project instructions, which every session loads |
+| `website/CLAUDE.md` | Imports `website/AGENTS.md`, the extra rules for the site |
 | `.claude/settings.json` | Hook wiring plus `ask` and `deny` permission rules. It grants nothing |
 | `.claude/rules/` | Pointers to the native and tooling rules, loaded for matching files |
 | `.claude/skills/` | `vocello-parity`, `vocello-audio-qc`, `vocello-benchmark`, `vocello-debug`, `vocello-device-diagnostics`, `vocello-ios-validation`, `vocello-macos-ui`, `vocello-release-readiness` |

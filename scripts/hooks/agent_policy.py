@@ -176,7 +176,7 @@ def command_policy_decision(command: str, depth: int = 0, directory: str = "", n
                 if m_idx + 1 < len(args) and args[m_idx + 1] == "pip" and "install" in args[m_idx + 2:]:
                     best = _merge_decision(
                         best,
-                        ("ask", "Package installation (`python -m pip install`) requires explicit authorization (AGENTS.md: Specific authorization)."),
+                        ("ask", "Package installation (`python -m pip install`) requires explicit authorization (CLAUDE.md: Specific authorization)."),
                     )
                     continue
             raw_head = adapter.located(directory, operands[0])
@@ -187,13 +187,13 @@ def command_policy_decision(command: str, depth: int = 0, directory: str = "", n
 
         # Maintainer-run only.
         if _matches_repo_script(raw_head, "scripts/release.sh"):
-            return "deny", "`scripts/release.sh` is maintainer-run only (AGENTS.md: Hard boundaries)."
+            return "deny", "`scripts/release.sh` is maintainer-run only (CLAUDE.md: Hard boundaries)."
         if name == "gh":
             operands = _operands(args, GH_VALUE_OPTIONS)
             if operands[:1] == ["release"] and operands[1:2] and operands[1] in GH_RELEASE_DENY and not HELP & set(args):
-                return "deny", f"`gh release {operands[1]}` is maintainer-run only (AGENTS.md: Hard boundaries)."
+                return "deny", f"`gh release {operands[1]}` is maintainer-run only (CLAUDE.md: Hard boundaries)."
         if name in ("gh", "hf") and operands[:2] == ["auth", "token"]:
-            return "deny", f"`{name} auth token` prints stored credentials and is denied (AGENTS.md: Privacy)."
+            return "deny", f"`{name} auth token` prints stored credentials and is denied (CLAUDE.md: Privacy)."
 
         # Ask rules for external writes, destructive git, installs, and downloads.
         best = _merge_decision(best, _check_ask_command(raw_head, name, args, operands))
@@ -237,9 +237,9 @@ def _check_ask_command(raw_head: str, name: str, args: list[str], operands: list
         if tool[:1] == ["xcodebuild"]:
             name = "xcodebuild"
     if name == "xcodebuild" and XCODE_DOWNLOADS & set(args):
-        return "ask", "This `xcodebuild` option downloads or installs Xcode components (AGENTS.md: Specific authorization)."
+        return "ask", "This `xcodebuild` option downloads or installs Xcode components (CLAUDE.md: Specific authorization)."
     if name == "vocello" and operands[:1] in (["models"], ["model"]) and operands[1:2] and operands[1] in CLI_MODEL_WRITES:
-        return "ask", f"`vocello models {operands[1]}` changes the installed models (AGENTS.md: Specific authorization)."
+        return "ask", f"`vocello models {operands[1]}` changes the installed models (CLAUDE.md: Specific authorization)."
     if name == "npx" or (name == "npm" and _operands(args, NPM_VALUE_OPTIONS)[:1] in (["exec"], ["x"])):
         # The tool it runs is judged as if it had been called directly.
         rest = _operands(args, NPX_VALUE_OPTIONS | NPM_VALUE_OPTIONS)[1 if name == "npm" else 0:]
@@ -249,7 +249,7 @@ def _check_ask_command(raw_head: str, name: str, args: list[str], operands: list
     if name == "git":
         sub, sub_args = _git_subcommand_and_args(args)
         if sub == "push":
-            return "ask", "Pushing requires an explicit maintainer request (AGENTS.md: Main is the only published branch)."
+            return "ask", "Pushing requires an explicit maintainer request (CLAUDE.md: Main is the only published branch)."
         if sub == "reset" and "--hard" in sub_args:
             return "ask", "`git reset --hard` discards local work; confirm before running."
         if sub == "restore" and not (
@@ -265,7 +265,7 @@ def _check_ask_command(raw_head: str, name: str, args: list[str], operands: list
         if sub == "worktree" and sub_args[:1] == ["remove"] and ("--force" in sub_args or "-f" in sub_args):
             return "ask", "`git worktree remove --force` may discard unintegrated work; confirm before running."
         if sub == "config" and "--global" in sub_args:
-            return "ask", "`git config --global` modifies host settings (AGENTS.md: Specific authorization)."
+            return "ask", "`git config --global` modifies host settings (CLAUDE.md: Specific authorization)."
         return "allow", ""
 
     if _matches_repo_script(raw_head, "scripts/ios_candidate_tag.py"):
@@ -273,14 +273,14 @@ def _check_ask_command(raw_head: str, name: str, args: list[str], operands: list
             return "allow", ""
         return (
             "ask",
-            "`scripts/ios_candidate_tag.py` signs and pushes a TestFlight candidate tag; confirm before running (AGENTS.md: Main is the only published branch).",
+            "`scripts/ios_candidate_tag.py` signs and pushes a TestFlight candidate tag; confirm before running (CLAUDE.md: Main is the only published branch).",
         )
     if _matches_repo_script(raw_head, "scripts/release_tag.py"):
         if "--dry-run" in args or "--help" in args or "-h" in args:
             return "allow", ""
         return (
             "ask",
-            "`scripts/release_tag.py` signs and pushes a release tag; confirm before running (AGENTS.md: Main is the only published branch).",
+            "`scripts/release_tag.py` signs and pushes a release tag; confirm before running (CLAUDE.md: Main is the only published branch).",
         )
     if _matches_repo_script(raw_head, "scripts/upload_promotion_manifest.py"):
         if "--dry-run" in args or "--help" in args or "-h" in args:
@@ -290,9 +290,9 @@ def _check_ask_command(raw_head: str, name: str, args: list[str], operands: list
             "`scripts/upload_promotion_manifest.py` uploads a validated quality-promotion.json to a draft GitHub Release; confirm before running.",
         )
     if _matches_repo_script(raw_head, "scripts/macos_test.sh") and operands[:2] in (["models", "install"], ["models", "ensure"]):
-        return "ask", "Model download/install requires explicit maintainer authorization (AGENTS.md: Specific authorization)."
+        return "ask", "Model download/install requires explicit maintainer authorization (CLAUDE.md: Specific authorization)."
     if _matches_repo_script(raw_head, "scripts/ui_test.sh") and "model-download" in operands:
-        return "ask", "Model-download UI lane requires explicit maintainer authorization (AGENTS.md: Specific authorization)."
+        return "ask", "Model-download UI lane requires explicit maintainer authorization (CLAUDE.md: Specific authorization)."
     if _matches_repo_script(raw_head, "scripts/ui_test.sh") and operands[:1] != ["help"] and not HELP & set(args):
         return "ask", "UI lanes take over the Mac or the iPhone; confirm the announced window before running."
     if (_matches_repo_script(raw_head, "scripts/ios_device.sh") and operands
@@ -303,9 +303,9 @@ def _check_ask_command(raw_head: str, name: str, args: list[str], operands: list
     if _matches_repo_script(raw_head, "scripts/install_pinned_tools.sh"):
         return "ask", "`scripts/install_pinned_tools.sh` downloads and installs host tools; confirm before running."
     if _matches_repo_script(raw_head, "scripts/publish_benchmark_history.py"):
-        return "ask", "Publishing benchmark history requires explicit authorization (AGENTS.md: Specific authorization)."
+        return "ask", "Publishing benchmark history requires explicit authorization (CLAUDE.md: Specific authorization)."
     if _matches_repo_script(raw_head, "scripts/benchmark_history.py") and "record" in operands:
-        return "ask", "Recording benchmark history requires explicit authorization (AGENTS.md: Specific authorization)."
+        return "ask", "Recording benchmark history requires explicit authorization (CLAUDE.md: Specific authorization)."
     if _matches_repo_script(raw_head, "scripts/ci/failure_issue.py"):
         return "ask", "`scripts/ci/failure_issue.py` files or comments on GitHub issues; confirm before running."
 
@@ -320,7 +320,7 @@ def _check_ask_command(raw_head: str, name: str, args: list[str], operands: list
         if verb and verb[0] in NPM_ASK:
             return "ask", f"`npm {verb[0]}` changes dependencies, browsers or a published package; confirm before running."
     if name == "swift" and operands[:2] == ["package", "update"]:
-        return "ask", "`swift package update` repins Swift packages (AGENTS.md: Specific authorization)."
+        return "ask", "`swift package update` repins Swift packages (CLAUDE.md: Specific authorization)."
 
     if name == "hf" and operands:
         if operands[1:2] and operands[0] in HF_WRITE_SUBCOMMANDS and operands[1] in HF_READ_VERBS:
@@ -340,13 +340,13 @@ def _check_ask_command(raw_head: str, name: str, args: list[str], operands: list
         return "ask", "`huggingface-cli upload` uploads Hugging Face artifacts; confirm before running."
 
     if name == "defaults" and operands[:1] == ["write"]:
-        return "ask", "`defaults write` modifies macOS user defaults (AGENTS.md: Specific authorization)."
+        return "ask", "`defaults write` modifies macOS user defaults (CLAUDE.md: Specific authorization)."
     if name == "xcode-select" and any(flag in ("-s", "--switch") for flag in args):
-        return "ask", "`xcode-select` changes host Xcode selection (AGENTS.md: Specific authorization)."
+        return "ask", "`xcode-select` changes host Xcode selection (CLAUDE.md: Specific authorization)."
     if name == "vercel" and not (set(args) <= {"--help", "-h", "--version", "-v"}):
-        return "ask", "`vercel` CLI actions require explicit maintainer confirmation (AGENTS.md: Specific authorization)."
+        return "ask", "`vercel` CLI actions require explicit maintainer confirmation (CLAUDE.md: Specific authorization)."
     if name == "asc" and not (set(args) <= {"--help", "-h", "version", "--version"}):
-        return "ask", "`asc` CLI actions require explicit maintainer confirmation (AGENTS.md: Specific authorization)."
+        return "ask", "`asc` CLI actions require explicit maintainer confirmation (CLAUDE.md: Specific authorization)."
     return "allow", ""
 
 
@@ -402,37 +402,37 @@ def connector_policy(tool_name: str, arguments: dict, worker: bool) -> tuple[str
 
     def write(why: str) -> tuple[str, str]:
         if worker:
-            return "deny", f"{label} {why}; agents never write outside their worktree (AGENTS.md)."
-        return "ask", f"{label} {why}. Approve only an explicitly requested action (AGENTS.md: Specific authorization)."
+            return "deny", f"{label} {why}; agents never write outside their worktree (CLAUDE.md)."
+        return "ask", f"{label} {why}. Approve only an explicitly requested action (CLAUDE.md: Specific authorization)."
 
     if server in ("computer-use", "cua-driver", "cua-driver_cua-driver"):
         if worker:
-            return "deny", "Agents never drive the host screen (AGENTS.md)."
+            return "deny", "Agents never drive the host screen (CLAUDE.md)."
         if any(UI_FORBIDDEN_APP.search(name) for name in _named_apps(arguments)):
-            return "deny", "Vocello UI checks run through `scripts/ui_test.sh`, and iPhone Mirroring and virtual devices are never operated (AGENTS.md)."
+            return "deny", "Vocello UI checks run through `scripts/ui_test.sh`, and iPhone Mirroring and virtual devices are never operated (CLAUDE.md)."
         return "allow", ""
     if SIM_TOOL_PATTERN.search(f"mcp__{server}__{tool}"):
-        return "deny", "Physical iPhone only (AGENTS.md): use the repository device scripts."
+        return "deny", "Physical iPhone only (CLAUDE.md): use the repository device scripts."
     if server in ("mobilebuildmcp", "xcodebuildmcp"):
         if tool in MOBILEBUILD_DENY_TOOLS:
-            return "deny", f"{label}: repository scripts own builds, tests and UI automation (AGENTS.md)."
+            return "deny", f"{label}: repository scripts own builds, tests and UI automation (CLAUDE.md)."
         if tool == "session_set_defaults" and str(arguments.get("persist", "")).strip().lower() == "true":
             return "deny", "`persist: true` writes the tracked .mobilebuildmcp/config.yaml and may leak a device ID."
         return "allow", ""
     if server == "xcode":
         if not XCODE_READ.match(tool):
-            return "deny", f"{label}: repository scripts own builds, tests, runs and devices; project.yml owns the project (AGENTS.md)."
+            return "deny", f"{label}: repository scripts own builds, tests, runs and devices; project.yml owns the project (CLAUDE.md)."
         return "allow", ""
     if server == "axiom":
         requested = str(arguments.get("name") or arguments.get("agent") or "").strip().lower()
         if "xcui" in tool or (tool == "axiom_get_agent" and requested in AXIOM_DENY_AGENTS):
-            return "deny", "Out-of-lane UI and test runners are refused; use `scripts/ui_test.sh` (AGENTS.md)."
+            return "deny", "Out-of-lane UI and test runners are refused; use `scripts/ui_test.sh` (CLAUDE.md)."
         if tool in AXIOM_CAPTURE:
             return "deny", "Repository lanes launch and record; inspect retained evidence with Axiom."
         return "allow", ""
     if server == "memorydetective":
         if tool in MEMORYDETECTIVE_DENY_TOOLS:
-            return "deny", f"{label}: repository lanes record; MemoryDetective reads retained traces (AGENTS.md)."
+            return "deny", f"{label}: repository lanes record; MemoryDetective reads retained traces (CLAUDE.md)."
         return "allow", ""
     if "huggingface" in server:
         return ("allow", "") if HF_READ.match(tool) else write("changes Hugging Face resources or runs remote compute")

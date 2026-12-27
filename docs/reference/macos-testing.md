@@ -174,7 +174,7 @@ run and perform no automatic retry.
 ## Explicit XCUITest lanes
 
 Run them at a coherent checkpoint, the smallest lane that covers the change (local validation lanes
-are authorized; `AGENTS.md`). `test01_NavigationAndReadiness` (the whole
+are authorized; `CLAUDE.md`). `test01_NavigationAndReadiness` (the whole
 `localization` lane, and the second journey of the full `smoke` lane, after
 `test00_WindowSizesAndSettingsScene`; smoke sets `QVOICE_MAC_SKIP_LANGUAGE_WALK=1` and skips its
 ten-language walk of about 21 minutes, which only the localization lane runs) launches the app with Foundation's

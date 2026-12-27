@@ -136,7 +136,7 @@ the summarizer's `xRT` column.
    paired physical iPhone (see [`testing-runbook.md`](testing-runbook.md) and
    [`ios-device-testing.md`](ios-device-testing.md)).
 2. **Runtime-gated, never compiled out.** There is one shippable config; dev and release run
-   identical code (see root `AGENTS.md`). Telemetry is switched on at runtime by `TelemetryGate`
+   identical code (see root `CLAUDE.md`). Telemetry is switched on at runtime by `TelemetryGate`
    ([§2](#telemetry-gate)), not by `#if DEBUG`. When the gate is off, every probe is a no-op and
    nothing is written.
 3. **Correlated by `generationID`.** The app mints a `UUID` per generation and threads it down;

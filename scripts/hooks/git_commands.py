@@ -841,7 +841,7 @@ def policy_violation(invocation: GitInvocation) -> tuple[str, str]:
         return "config", f"`{invocation.config_env}` injects git configuration"
     if "$" in sub or "`" in sub:
         return "push", "the git subcommand is computed at run time"
-    # Staging and stashing (AGENTS.md: stage explicit paths, never stash or broadly stage). The
+    # Staging and stashing (CLAUDE.md: stage explicit paths, never stash or broadly stage). The
     # permission rules deny the literal prefixes; these catch every other spelling (`git add -- .`,
     # `git add -v -A`, `git commit -m x -a`, `git -C . stash`).
     if sub in ADD_COMMANDS:

@@ -3,7 +3,7 @@
 
 On explicit maintainer request (and behind the hook's approval prompt), this is the
 sanctioned route for an agent to attach a validated macOS quality-promotion manifest to
-an existing draft Release ahead of `promote-release.yml` (AGENTS.md: Hard boundaries).
+an existing draft Release ahead of `promote-release.yml` (CLAUDE.md: Hard boundaries).
 Raw `gh release create|edit|delete|upload` commands remain hard-denied by
 `agy_hook_adapter.py`.
 

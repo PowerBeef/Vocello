@@ -1,7 +1,7 @@
 # Contributing to Vocello
 
 This is the human contribution path. For agent-assisted changes, read
-[AGENTS.md](AGENTS.md) and the [Claude Code workflow](docs/reference/development-workflow.md#claude-code-setup-and-tool-routing).
+[CLAUDE.md](CLAUDE.md) and the [Claude Code workflow](docs/reference/development-workflow.md#claude-code-setup-and-tool-routing).
 The lead session owns local `main`. Reviewers read the checkout without editing it.
 
 ## Before starting

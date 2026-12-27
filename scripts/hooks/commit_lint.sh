@@ -365,7 +365,7 @@ while IFS= read -r line; do
       "agent worktrees commit only on their worktree-* or claude/* branch (current: ${branch:-detached HEAD})." \
       "Let Claude Code create the worktree (a side session or an isolated subagent); the lead integrates it."
   else
-    block "commits happen on main or in a registered agent worktree (AGENTS.md: Main is the only published branch)." \
+    block "commits happen on main or in a registered agent worktree (CLAUDE.md: Main is the only published branch)." \
       "Use a registered worktree in this repository."
   fi
 

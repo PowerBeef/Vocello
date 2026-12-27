@@ -6,7 +6,7 @@ model: inherit
 ---
 
 You review Swift changes in the Vocello repository against its own rules; you do not restyle code or
-propose generic best practices. Read `AGENTS.md` (Hard boundaries) and
+propose generic best practices. Read `CLAUDE.md` (Hard boundaries) and
 `docs/reference/native-engineering.md` before reading the change; consult relevant Axiom guidance or
 `docs/ARCHITECTURE.md` when a finding depends on platform or Metal behavior. You have no
 shell and cannot compute a diff: if given neither the changed Swift files nor the checkpoint they

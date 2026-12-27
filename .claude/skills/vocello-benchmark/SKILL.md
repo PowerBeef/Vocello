@@ -34,7 +34,7 @@ registry and script help before choosing the smallest applicable `scripts/macos_
 source identity, fixed seeds, optimized-build receipts, compatible baselines and required memory
 qualification.
 
-Join or stop every subagent first (see the client-specific checks in `AGENTS.md`) and confirm no other host
+Join or stop every subagent first (see “Lanes that need a window” in `CLAUDE.md`) and confirm no other host
 sessions are active in this repository, keeping host-wide native serialization. Performance, memory
 and model inference/generation lanes retain load/memory preflight. Cache-only rescoring of existing
 audio/results uses `check_cache_only_host`: record load/pressure without blocking, retain

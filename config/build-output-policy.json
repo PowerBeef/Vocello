@@ -866,7 +866,6 @@
   ],
   "referencePolicy": {
     "scanRoots": [
-      "AGENTS.md",
       ".claude",
       "CLAUDE.md",
       ".github",

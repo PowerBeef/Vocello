@@ -3,7 +3,7 @@
 
 On explicit maintainer request (and behind the hook's approval prompt), this is the
 sanctioned route for an agent to sign and push a public `v<major>.<minor>.<patch>` release
-tag (AGENTS.md: Hard boundaries). Raw `git tag` / `git push` of tags remains blocked by
+tag (CLAUDE.md: Hard boundaries). Raw `git tag` / `git push` of tags remains blocked by
 `policy_guard.sh`, and iPhone TestFlight candidates stay on `scripts/ios_candidate_tag.py`.
 
 It refuses before writing or deleting anything unless:

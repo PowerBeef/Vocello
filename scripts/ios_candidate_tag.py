@@ -2,7 +2,7 @@
 """Cut the next iPhone TestFlight candidate tag: sign it, verify it, push only it.
 
 On the maintainer's request this is the one route by which an agent writes a release tag
-(AGENTS.md: Hard boundaries); every other tag stays maintainer-run. It refuses unless the
+(CLAUDE.md: Hard boundaries); every other tag stays maintainer-run. It refuses unless the
 working tree is clean, HEAD is local `main` and exactly `origin/main`, the latest `CI required`
 check of a push to main succeeded on that commit, App Store Connect has no iOS build with
 project.yml's build number, and `CURRENT_PROJECT_VERSION` strictly exceeds the previous release

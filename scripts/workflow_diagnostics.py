@@ -188,7 +188,7 @@ def claude_inventory(root: Path) -> dict:
                              for group in groups for item in group["hooks"])]
         except (OSError, ValueError, TypeError, AttributeError, KeyError) as exc:
             error = type(exc).__name__
-    return {"instructionsPresent": (root / "CLAUDE.md").is_file() and (root / "AGENTS.md").is_file(),
+    return {"instructionsPresent": (root / "CLAUDE.md").is_file(),
             "websiteInstructionsPresent": (root / "website/CLAUDE.md").is_file(),
             "skills": sorted(p.parent.name for p in (directory / "skills").glob("*/SKILL.md")),
             "agentDefinitions": sorted(p.name for p in (directory / "agents").glob("*.md")),

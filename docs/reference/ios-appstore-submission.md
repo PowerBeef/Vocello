@@ -218,7 +218,7 @@ the release CLI pin. This check is local and performs no release action.
 
 1. Confirm the exact release commit, a clean local `main` matching `origin/main`, the
    required successful push CI, the intended version and an unused increasing build number.
-   Follow the [tag rules](../../AGENTS.md). A push requires its own explicit request.
+   Follow the [tag rules](../../CLAUDE.md). A push requires its own explicit request.
 2. On an explicit candidate request use `scripts/ios_candidate_tag.py`. Its `--dry-run`
    performs the preflight, including remote checks, without creating a tag. The real invocation
    signs, verifies and pushes the next `v<version>-ios.<n>` tag. That triggers the iOS path,

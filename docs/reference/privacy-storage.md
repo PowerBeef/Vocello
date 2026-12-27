@@ -558,7 +558,7 @@ unowned root or a tracked command that bypasses the contract.
 
 Assistant transcripts, memory, credentials and personal settings are user-scoped developer-tool
 data, not Vocello app data or repository build output. Repository workflows never read, edit,
-track or prune them. Shared instructions live in `AGENTS.md` and `website/AGENTS.md`.
+track or prune them. The website's rules live in `website/AGENTS.md`.
 The reviewed Claude Code files are `CLAUDE.md`, `website/CLAUDE.md`, and the settings, rules, skills
 and read-only reviewers under `.claude/`. Personal permissions stay in the ignored
 `.claude/settings.local.json`. Keep personal state and agent worktrees outside tracked configuration.

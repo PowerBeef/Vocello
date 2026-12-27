@@ -1673,7 +1673,7 @@ class SessionStartTests(unittest.TestCase):
                                                 env=dict(os.environ, PATH=f"{fake_bin}:{os.environ['PATH']}"),
                                                 capture_output=True, text=True, timeout=15)
                         self.assertEqual(result.returncode, 0, result.stderr)
-                        self.assertIn("AGENTS.md: Start here", result.stdout)
+                        self.assertIn("CLAUDE.md: Start here", result.stdout)
                         self.assertIn("local-status", result.stdout)
                         self.assertIn("Checkpoint", result.stdout)
                         self.assertIn("cache health: ", result.stdout)
@@ -1960,7 +1960,7 @@ class ClaudeHooksTests(unittest.TestCase):
                     return json.loads(output.getvalue()), hook.active_workers.snapshot(base=workers, inspect=inspect)
 
             answer, seen = send("SessionStart", source="startup")
-            self.assertIn("AGENTS.md: Start here", answer["hookSpecificOutput"]["additionalContext"])
+            self.assertIn("CLAUDE.md: Start here", answer["hookSpecificOutput"]["additionalContext"])
             self.assertTrue(seen["trackingAvailable"])
             answer, seen = send("SubagentStart", agent_id="a")
             self.assertIn("never push", answer["hookSpecificOutput"]["additionalContext"])
@@ -1973,10 +1973,12 @@ class ClaudeHarnessTests(unittest.TestCase):
     AGENTS = {"vocello-swift-review": {"Read", "Grep", "Glob"},
               "vocello-xcresult-triage": {"Bash", "Read", "Grep", "Glob"}}
 
-    def test_claude_reads_the_shared_instructions(self):
-        # Once a CLAUDE.md exists, Claude Code loads AGENTS.md only through the import.
-        for name in ("CLAUDE.md", "website/CLAUDE.md"):
-            self.assertEqual((ROOT / name).read_text(encoding="utf-8").splitlines()[0], "@AGENTS.md")
+    def test_claude_reads_the_instructions(self):
+        # A second root file would drift from the one that Claude Code loads.
+        self.assertFalse((ROOT / "AGENTS.md").exists())
+        self.assertNotIn("@AGENTS.md", (ROOT / "CLAUDE.md").read_text(encoding="utf-8"))
+        # The website keeps its rules in AGENTS.md, which loads only through the import.
+        self.assertEqual((ROOT / "website/CLAUDE.md").read_text(encoding="utf-8").splitlines()[0], "@AGENTS.md")
 
     def test_skills_reviewers_and_rules_are_discoverable(self):
         skills = {path.parent.name: frontmatter(path) for path in (ROOT / ".claude/skills").glob("*/SKILL.md")}
@@ -2070,13 +2072,13 @@ class RuleTests(unittest.TestCase):
 
     def test_instructions_stay_short_and_link_the_guides(self):
         # Every session loads this file whole, so procedures belong in the linked guides.
-        instructions = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
-        self.assertTrue(instructions.startswith("# AGENTS.md\n"))
+        instructions = (ROOT / "CLAUDE.md").read_text(encoding="utf-8")
+        self.assertTrue(instructions.startswith("# CLAUDE.md\n"))
         self.assertLess(len(instructions.splitlines()), 200)
         for relative in self.RULES.values():
             self.assertIn(relative, instructions)
         website = (ROOT / "website/AGENTS.md").read_text(encoding="utf-8")
-        self.assertIn("../AGENTS.md", website)
+        self.assertIn("../CLAUDE.md", website)
         self.assertLess(len(website.splitlines()), 200)
 
 

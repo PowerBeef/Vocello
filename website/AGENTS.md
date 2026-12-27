@@ -1,6 +1,6 @@
 # AGENTS.md — Vocello website
 
-Follow [the repository instructions](../AGENTS.md) plus these rules. The site is a React and
+Follow [the repository instructions](../CLAUDE.md) plus these rules. The site is a React and
 Vite project deployed from `website/`. Website-only tasks use Node and Playwright. Skip Swift,
 Xcode, Simulator and native app lanes.
 

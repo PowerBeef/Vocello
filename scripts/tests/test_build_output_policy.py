@@ -581,11 +581,11 @@ class BuildOutputPolicyTests(unittest.TestCase):
 
     def test_validate_rejects_retired_tracked_reference_and_absolute_build_path(self) -> None:
         self.initialize_git()
-        agents = self.root / "AGENTS.md"
+        agents = self.root / "CLAUDE.md"
         agents.write_text(
             f"legacy build/DerivedData and {self.root}/build/private\n", encoding="utf-8"
         )
-        subprocess.run(["git", "-C", str(self.root), "add", "AGENTS.md"], check=True)
+        subprocess.run(["git", "-C", str(self.root), "add", "CLAUDE.md"], check=True)
         result = self.command("validate", "--json")
         self.assertEqual(result.returncode, 1)
         violations = json.loads(result.stdout)["violations"]
@@ -599,7 +599,7 @@ class BuildOutputPolicyTests(unittest.TestCase):
     def test_reference_validation_covers_agent_configuration_skills_and_rules(self) -> None:
         self.initialize_git()
         paths = (".claude/settings.json", ".claude/skills/vocello-ios-validation/SKILL.md",
-                 ".claude/agents/vocello-xcresult-triage.md", "CLAUDE.md", "AGENTS.md")
+                 ".claude/agents/vocello-xcresult-triage.md", "CLAUDE.md")
         for name in paths:
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)

@@ -139,7 +139,7 @@ lane requirements and exact contract digest; they are not reinterpreted as curre
 ## Capture after the candidate is frozen
 
 1. Commit the intended candidate on local `main`. For an authorized release, follow
-   [the repository push and tag rules](../../AGENTS.md). After the authorized push and
+   [the repository push and tag rules](../../CLAUDE.md). After the authorized push and
    green required CI, use the appropriate repository tag script only on explicit request.
    Retain the exact candidate's `release-evidence.json` from `release.yml`.
 2. Verify the clean checkout matches the release tag's commit and use the lanes selected

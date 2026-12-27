@@ -5,7 +5,7 @@ reviewed: 2026-12-26
 summary: Active plan and status for reaching 3.2.1 parity by porting whole MLX kernels into the Metal 4 engine, with the phases, remaining parts and open maintainer decisions.
 sourceOfTruth:
   - config/roadmap.json
-  - AGENTS.md
+  - CLAUDE.md
   - scripts/hooks/claude_hook.py
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/ExactKernelRules.swift
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/ExactGenerator.swift
@@ -149,7 +149,8 @@ No product code changes.
 4. Port the Swift reviewer and test-result reader to `.claude/agents/`.
 5. Replace the test that rejects Claude files with tests of the new wiring. Add the new paths to
    change classification, repository checks and `commit_lint.sh`.
-6. Cut `AGENTS.md` to client-neutral rules, under 200 lines. Correct its MLX guidance: for parity
+6. Cut `AGENTS.md` to client-neutral rules, under 200 lines (later merged into `CLAUDE.md`, which is
+   now the only root file). Correct its MLX guidance: for parity
    work the pinned MLX source is the specification.
 7. Stop roadmap text edits from selecting unrelated tests.
 8. Reduce the checkpoint to its current state. Older entries stay in Git history.

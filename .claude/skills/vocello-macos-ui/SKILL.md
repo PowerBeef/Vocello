@@ -11,7 +11,7 @@ Read `docs/reference/native-engineering.md`, `docs/reference/testing-runbook.md`
 macOS/testing guidance via the `axiom` MCP server. Choose the smallest lane from
 `scripts/ui_test.sh help`; compile-only work uses `scripts/build_ui_test_bundles.sh macos`.
 
-Join/stop all subagents (see “Lanes that need a window” in `AGENTS.md`) and commit source before
+Join/stop all subagents (see “Lanes that need a window” in `CLAUDE.md`) and commit source before
 source-bound UI/performance evidence. Use the host lock, load/memory checks and installed assets; if
 tracking is unavailable explicitly declare `QVOICE_LEAD_ONLY=1` after joining all workers. Run
 `scripts/ui_test.sh macos <lane> <options>` from the repository root in an announced window,

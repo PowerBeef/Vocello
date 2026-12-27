@@ -771,7 +771,7 @@ in-session Studio mode, and the Studio selector changes the composer in place.
 
 Never validate with an iOS Simulator, Simulator Browser, a third-party UI-automation driver, or a
 committed coordinate table. A check no lane covers gets its own XCUITest scenario; what XCUITest
-cannot drive is the maintainer's, by hand (`AGENTS.md`).
+cannot drive is the maintainer's, by hand (`CLAUDE.md`).
 
 ---
 

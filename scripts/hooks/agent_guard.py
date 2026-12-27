@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PreToolUse guard for subagents and side sessions (AGENTS.md: Subagents and worktrees).
+"""PreToolUse guard for subagents and side sessions (CLAUDE.md: Subagents and worktrees).
 
 Only a subagent's hook input carries `agent_id`; the lead's never does. A call made from a
 linked worktree, such as a desktop app side session's, is screened the same way; the lead works
@@ -61,7 +61,7 @@ XCODEBUILD_REPORT_VALUES = {"-sdk"}
 QC_MODEL_VERBS = {"run", "language-bench"}
 CLI_MODEL_VERBS = {"generate", "gen", "custom", "design", "clone", "batch", "bench", "benchmark"}
 PYTHONS = re.compile(r"^python(3(\.\d+)?)?$")
-RULE = "AGENTS.md: Subagents and worktrees"
+RULE = "CLAUDE.md: Subagents and worktrees"
 
 
 def _script(word: str) -> str:

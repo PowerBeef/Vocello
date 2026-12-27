@@ -16,7 +16,7 @@ root. Use `scripts/dev.sh ios` for an incremental generic device-SDK compile (`-
 `ios perf`, `ios benchmark`, and `ios model-download --scenario queue|upgrade|acceptance`); do not
 substitute another driver.
 
-Before a measured lane join/stop all subagents (see client-specific checks in `AGENTS.md`), commit the
+Before a measured lane join/stop all subagents (see “Lanes that need a window” in `CLAUDE.md`), commit the
 checkpoint, check `scripts/dev.sh doctor` (which reports read-only iOS platform support and signing
 status). Prefer the paired iPhone over Wi-Fi. Run `scripts/ios_device.sh connection` and check
 for a live local-network link and an unlocked phone. Never print device IDs. Only Instruments

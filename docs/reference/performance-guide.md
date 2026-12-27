@@ -421,7 +421,7 @@ behavior and sustained performance on that hardware.
    noise floor (RF-57). Keep fixed seeds. Run deterministic tests and `scripts/dev.sh check`.
 3. Measure only on a committed checkpoint with installed assets. Confirm zero other workers
    in the live agent list and `python3 scripts/active_workers.py status`, no competing host
-   sessions and a quiet machine. Follow the [lead-only rules](../../AGENTS.md) and read the
+   sessions and a quiet machine. Follow the [lead-only rules](../../CLAUDE.md) and read the
    lane's help. Use [Mac](macos-testing.md) or [physical iPhone](ios-device-testing.md)
    profiling for CPU, memory or Metal. iPhone Instruments requires a wired connection.
 4. Keep raw traces and private audio local. Check status, aligned peaks, coverage, memory

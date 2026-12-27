@@ -1020,7 +1020,7 @@ evidence and publishes a platform-`ios` `ui-perf` record — the macOS UI-7 twin
    and confirm required runs are `explicitly-pinned`. Retire pins only after explicit closure.
 4. **Frozen source:** record run IDs, source/build/device/plan identities, outcomes, remaining
    rows and the validated next command in the existing untracked run checkpoints. Do not edit
-   the roadmap, this guide, `AGENTS.md`, or any tracked file between shards.
+   the roadmap, this guide, `CLAUDE.md`, or any tracked file between shards.
 5. **Deliberate source checkpoint:** incorporate collected results into `config/roadmap.json`
    and the current narrative. A changed full-tree identity requires new acceptance identity;
    previous results remain history, never merged current-source PASS.

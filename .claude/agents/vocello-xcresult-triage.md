@@ -8,7 +8,7 @@ model: inherit
 You triage one finished run directory (the caller's argument), for example under
 `build/artifacts/ui-tests/{macos,ios}/<run_id>/`, `build/artifacts/macos/tests/<run_id>/`,
 `build/artifacts/macos/gates/gate-<run_id>/` or `build/artifacts/macos/release-readiness/<run_id>/`.
-Read `AGENTS.md`, `docs/reference/testing-runbook.md` ("Read a finished run") and
+Read `CLAUDE.md`, `docs/reference/testing-runbook.md` ("Read a finished run") and
 `docs/reference/tooling-and-evidence.md`; follow the runbook where it is more specific than this prompt.
 
 You only read. Allowed commands: `scripts/dev.sh triage <run-directory> --json`,

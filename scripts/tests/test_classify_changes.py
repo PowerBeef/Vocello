@@ -27,7 +27,7 @@ def git(cwd: Path, *arguments: str) -> str:
 
 class RoutingTests(unittest.TestCase):
     def test_agent_configuration_routes_to_python_without_native_lanes(self) -> None:
-        # The last two are deletions of the retired clients' files.
+        # The root AGENTS.md and the last two are deletions of retired files.
         for path in (".claude/settings.json", ".claude/skills/vocello-ios-validation/SKILL.md",
                      ".claude/agents/vocello-xcresult-triage.md", ".claude/rules/native.md", "docs/reference/native-engineering.md",
                      "docs/reference/tooling-and-evidence.md", "CLAUDE.md", "AGENTS.md",

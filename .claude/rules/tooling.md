@@ -5,7 +5,6 @@ paths:
   - "config/**"
   - "benchmarks/**"
   - ".claude/**"
-  - "AGENTS.md"
   - "CLAUDE.md"
 ---
 

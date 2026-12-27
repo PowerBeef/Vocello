@@ -136,16 +136,7 @@ final class ExactMimiDecoder {
         let parameters = try ExactParameters(runtime)
         try runtime.submitAndWait(temporaryBuffers: [parameters.buffer], retainedBuffers: fixed) { encoder, table in
             let pass = ExactPass(encoder: encoder, table: table)
-            for filter in network.filters {
-                try pass.run(
-                    ExactDispatch(
-                        library.pipeline("vocello_exact_order_filter"),
-                        [(2, try parameters.add([UInt32(filter.outputStride), UInt32(filter.inputStride)]))],
-                        threads: (filter.inputs, filter.taps, filter.outputs), per: (64, 1, 4)
-                    ),
-                    [filter.source, filter.target]
-                )
-            }
+            try pass.order(network.filters, library, parameters)
             for snake in network.snakes {
                 try pass.run(
                     ExactDispatch(
@@ -190,11 +181,6 @@ extension ExactMimiDecoder {
         let alpha, beta, rate, share: UInt64
     }
 
-    struct Filter {
-        let source, target: UInt64
-        let outputs, taps, inputs, outputStride, inputStride: Int
-    }
-
     struct TransformerLayer {
         let inputNorm, postNorm, attentionScale, activationScale: UInt64
         let query, key, value, output, gate, up, down: Dense
@@ -236,7 +222,7 @@ extension ExactMimiDecoder {
         let upsamplings: [ConvNeXt]
         let blocks: [Block]
         let lastSnake: Snake
-        let filters: [Filter]
+        let filters: [ExactFilter]
         let snakes: [Snake]
 
         init(_ weights: MappedSafetensors, _ runtime: Metal4Runtime) throws {
@@ -257,7 +243,7 @@ extension ExactMimiDecoder {
             )
             (prepared, history) = (copies, kept)
             var (copiesUsed, keptUsed) = (0, 0)
-            var filters: [Filter] = []
+            var filters: [ExactFilter] = []
             var snakes: [Snake] = []
 
             func take(_ buffer: any MTLBuffer, _ used: inout Int, _ floats: Int) throws -> UInt64 {
@@ -286,7 +272,7 @@ extension ExactMimiDecoder {
                 // One tap is already in order.
                 guard taps > 1 else { return source }
                 let target = try take(copies, &copiesUsed, outputs * inputs * taps)
-                filters.append(Filter(
+                filters.append(ExactFilter(
                     source: source, target: target, outputs: outputs, taps: taps, inputs: inputs,
                     outputStride: transposed ? taps : inputs * taps, inputStride: transposed ? outputs * taps : taps
                 ))

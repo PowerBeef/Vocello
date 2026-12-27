@@ -257,13 +257,17 @@ struct ExactLayerBuilder {
     }
 
     /// MLX's fast rotary step, from [rows, heads, dim] to [heads, stride, dim]. The
-    /// Talker does not use it: 3.2.1 rotated its rows with separate BF16 steps.
+    /// Talker does not use it: 3.2.1 rotated its rows with separate BF16 steps. It turns
+    /// the two halves of a row against each other, or pairs of neighbours.
     ///
     /// MLX has another kernel for one row. It computes the same expressions, but it
     /// cannot write into a cache with room for more rows.
-    func rotary(heads: Int, dim: Int, rows: Int, first: Int, stride: Int, base: Float) throws -> ExactDispatch {
-        try ExactDispatch(
-            library.pipeline("rope_bfloat16", [.flag(1, true), .flag(2, false), .flag(3, false)]),
+    func rotary(
+        heads: Int, dim: Int, rows: Int, first: Int, stride: Int, base: Float, pairs: Bool = false
+    ) throws -> ExactDispatch {
+        let per = (dim / 2, min(rows, 16), heads / 4)
+        return try ExactDispatch(
+            library.pipeline("rope_\(scalar.blockName)", [.flag(1, true), .flag(2, pairs), .flag(3, false)]),
             [
                 (2, try parameters.add(Int32(first))), (3, try parameters.add(Float(1))),
                 (4, try parameters.add([Int64(dim), Int64(heads * dim), 1])),
@@ -271,7 +275,7 @@ struct ExactLayerBuilder {
                 (6, try parameters.add(Int64(0))), (7, try parameters.add(Int32(heads))),
                 (10, try parameters.add(log2(base))),
             ],
-            threads: (dim / 2, rows, heads / 4), per: (dim / 2, rows, heads / 4)
+            threads: (dim / 2, rows, heads / 4), per: per
         )
     }
 
@@ -305,9 +309,10 @@ struct ExactLayerBuilder {
         ))
     }
 
-    /// Attention for more rows, which it writes as `[rows, heads, dim]`.
+    /// Attention for more rows, which it writes as `[rows, heads, dim]`. Without a mask
+    /// a row sees itself and the rows before it.
     func blockAttention(
-        heads: Int, keyHeads: Int, dim: Int, rows: Int, keys: Int, capacity: Int, mask: any MTLBuffer, accelerated: Bool
+        heads: Int, keyHeads: Int, dim: Int, rows: Int, keys: Int, capacity: Int, mask: (any MTLBuffer)?, accelerated: Bool
     ) throws -> ExactDispatch {
         let (queryBlock, keyBlock) = accelerated ? (64, 32) : (32, 16)
         let shape: [Int32] = [
@@ -325,16 +330,17 @@ struct ExactLayerBuilder {
         ]
         let words = shape + strides.flatMap { [Int32(truncatingIfNeeded: $0), Int32(truncatingIfNeeded: $0 >> 32)] }
         let name = scalar.blockName
+        var bound = [(4, try parameters.add(words))]
+        if let mask { bound += [(5, try parameters.add([Int64(0), 0, Int64(keys)])), (6, mask.gpuAddress)] }
         return try ExactDispatch(
             library.pipeline(
                 "steel_attention_\(name)_bq\(queryBlock)_bk\(keyBlock)_bd\(dim)_wm4_wn1_mask\(name)",
                 [
                     .flag(200, rows.isMultiple(of: queryBlock)), .flag(201, keys.isMultiple(of: keyBlock)),
-                    .flag(300, true), .flag(301, false), .flag(302, false),
+                    .flag(300, mask != nil), .flag(301, mask == nil), .flag(302, false),
                 ]
             ),
-            [(4, try parameters.add(words)), (5, try parameters.add([Int64(0), 0, Int64(keys)])), (6, mask.gpuAddress)],
-            groups: ((rows + queryBlock - 1) / queryBlock, heads, 1), per: (32, 4, 1)
+            bound, groups: ((rows + queryBlock - 1) / queryBlock, heads, 1), per: (32, 4, 1)
         )
     }
 

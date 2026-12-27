@@ -496,6 +496,7 @@ is a typed request refusal.
 cache, draws with Threefry and picks each kernel as MLX did (`ExactKernelRules`). It shares the mapped
 weights, runtime and submission rules of the current engine.
 
+`ExactSpeakerEncoder` and `ExactMimiEncoder` analyse a new voice sample in FP32.
 `ExactMimiDecoder` decodes the codes in FP32, in the steps that 3.2.1 used, and `ExactAudioSeal` adds the
 watermark. Silence trimming and the limiter are the product's own code, which has not changed since 3.2.1.
 No host, app or CLI command calls this path, and its bundles are not in any shipped package. The [package guide](../Packages/VocelloMetal4Core/README.md#exact-321-kernels)

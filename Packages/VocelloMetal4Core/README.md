@@ -37,7 +37,9 @@ kernels and `ExactTalker` runs the 28 layers with BF16 activations and cache. `E
 all passes of a frame in one submission and `ExactSampler` draws the codes. `ExactPrompt` builds a
 Clone prompt from tokens and saved voice codes, and `ExactGenerator` runs the whole loop from a seed
 until the end token. `ExactMimiDecoder` turns the codes into 24 kHz samples in FP32, and
-`ExactAudioSeal` adds the watermark to the finished reading. The engine does not call this path yet, and no app or packaged CLI contains its shader bundles.
+`ExactAudioSeal` adds the watermark to the finished reading. For a new Clone voice,
+`ExactSpeakerEncoder` and `ExactMimiEncoder` turn its sample into the speaker values and voice codes.
+The engine does not call this path yet, and no app or packaged CLI contains its shader bundles.
 
 - `ExactKernels/Upstream/` holds MLX's own MIT-licensed kernel sources from the mlx-swift revision
   that 3.2.1 pinned, with their licence. They are never edited. `scripts/vendor_mlx_kernels.py
@@ -59,6 +61,11 @@ until the end token. `ExactMimiDecoder` turns the codes into 24 kHz samples in F
 - `ExactAudioSeal` also needs one. It takes samples that were already rounded to 16 bits, because 3.2.1
   read them back from its file, and uses the windows of 3.2.1: 64 frames with 8 more on each side.
   The recurrent layers run over the whole reading.
+- Both encoders take a trimmed 24 kHz sample of 0.7 to 60 seconds and need a GPU with neural
+  accelerators. The whole length selects the kernels: the mel product splits below 2.8 seconds, the
+  transformer's last product stops splitting at 41 and the softmax changes at 43.7. `ExactMimiEncoder`
+  runs its convolutions in parts of 3.84 seconds with the kernels of the whole, which needs less memory.
+  In memory they keep 48 MB of FP32 speaker weights and 54 MB of reordered filters.
 - An error before the GPU starts leaves the decoder's state unchanged. After a GPU failure the runtime
   refuses all work, so a new runtime and decoder are needed.
 

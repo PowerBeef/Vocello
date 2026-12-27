@@ -1,10 +1,11 @@
 import Foundation
 import Metal
 
-// FP32 products and convolutions of the speech decoder and the watermark, dispatched
-// as MLX did.
+// FP32 products, convolutions and sums of the speech decoder, the watermark and the
+// voice analysis, dispatched as MLX did.
 
-/// `x` times a transposed weight, plus a bias when the layer has one.
+/// `x` times a weight, plus a bias when the layer has one. Weights are stored as
+/// `[outputs, inputs]`, except the mel filters, which are not transposed.
 struct ExactDenseProduct {
     private let product: ExactDispatch
     private let sum: ExactDispatch?
@@ -16,14 +17,14 @@ struct ExactDenseProduct {
     /// the choice comes from the caller.
     init(
         _ library: ExactKernelLibrary, _ parameters: ExactParameters, _ choice: ExactKernelRules.DenseProduct,
-        rows: Int, inputs: Int, outputs: Int, biased: Bool
+        rows: Int, inputs: Int, outputs: Int, biased: Bool, transposed: Bool = true
     ) throws {
         self.choice = choice
         let (m, n, k) = (Int32(rows), Int32(outputs), Int32(inputs))
-        let large = library.rules.size == "s" || library.rules.size == "d"
+        let order = transposed ? "nt" : "nn", weightRow = transposed ? k : n
         switch choice {
         case .vector:
-            guard rows == 1 else { throw Metal4Error.invalidInput("A vector product takes one row.") }
+            guard rows == 1, transposed else { throw Metal4Error.invalidInput("A vector product takes one row.") }
             let none = try parameters.add(Int64(0)), one = try parameters.add(Int32(1))
             let unit = try parameters.add(Float(1))
             product = try ExactDispatch(
@@ -37,10 +38,10 @@ struct ExactDenseProduct {
             (sum, partBytes) = (nil, 0)
         case .whole(let rowBlock, let inputBlock):
             let across = (outputs + 127) / 128, down = (rows + rowBlock - 1) / rowBlock
-            let swizzle = large ? 2 : down <= 3 ? 0 : 1
+            let swizzle = library.rules.usesLargeProductBlocks ? 2 : down <= 3 ? 0 : 1
             let area = Int64(rows * outputs)
             var fixed = [(4, try parameters.add([
-                m, n, k, k, k, n, Int32(across), Int32(down), 0, 0, 0, 0,
+                m, n, k, k, weightRow, n, Int32(across), Int32(down), 0, 0, 0, 0,
                 Int32(truncatingIfNeeded: area), Int32(truncatingIfNeeded: area >> 32),
                 Int32(swizzle), Int32(inputs / inputBlock), 1, 0,
             ]))]
@@ -51,7 +52,7 @@ struct ExactDenseProduct {
             let width = rowBlock / 32
             product = try ExactDispatch(
                 library.pipeline(
-                    "steel_gemm_fused_nax_nt_float32_float32_bm\(rowBlock)_bn128_bk\(inputBlock)_wm\(width)_wn4",
+                    "steel_gemm_fused_nax_\(order)_float32_float32_bm\(rowBlock)_bn128_bk\(inputBlock)_wm\(width)_wn4",
                     [
                         .flag(10, false), .flag(100, biased), .flag(110, false),
                         .flag(200, rows.isMultiple(of: rowBlock)), .flag(201, outputs.isMultiple(of: 128)),
@@ -67,11 +68,11 @@ struct ExactDenseProduct {
             let groups = (across << swizzle) * ((down + (1 << swizzle) - 1) >> swizzle) * count
             product = try ExactDispatch(
                 library.pipeline(
-                    "steel_gemm_splitk_nax_nt_float32_float32_bm\(block)_bn\(block)_bk\(inputBlock)_wm\(block / 32)_wn\(block / 32)",
+                    "steel_gemm_splitk_nax_\(order)_float32_float32_bm\(block)_bn\(block)_bk\(inputBlock)_wm\(block / 32)_wn\(block / 32)",
                     [.flag(200, rows.isMultiple(of: block)), .flag(201, outputs.isMultiple(of: block))]
                 ),
                 [(3, try parameters.add([
-                    m, n, k, k, k, n, Int32(across), Int32(down), Int32(count), m * n, Int32(part),
+                    m, n, k, k, weightRow, n, Int32(across), Int32(down), Int32(count), m * n, Int32(part),
                     Int32(swizzle), Int32(part / inputBlock),
                 ]))],
                 groups: (groups, 1, 1), per: (32, block / 32, block / 32)
@@ -111,11 +112,12 @@ struct ExactDenseProduct {
 }
 
 extension ExactLayerBuilder {
-    /// A convolution without padding to `[rows, outputs]`, bound as input, filter and output.
+    /// A convolution without padding to `[rows, outputs]`, bound as input, filter and
+    /// output. `rows` may be a part of the `whole` output, from which MLX chose.
     func convolution(
-        rows: Int, inputs: Int, outputs: Int, taps: Int, dilation: Int = 1, stride: Int = 1
+        rows: Int, inputs: Int, outputs: Int, taps: Int, dilation: Int = 1, stride: Int = 1, whole: Int? = nil
     ) throws -> ExactDispatch {
-        let block = try library.rules.convolutionBlocks(rows: rows, inputs: inputs, outputs: outputs)
+        let block = try library.rules.convolutionBlocks(rows: whole ?? rows, inputs: inputs, outputs: outputs)
         let source = (rows - 1) * stride + (taps - 1) * dilation + 1
         let (c, o, step) = (Int32(inputs), Int32(outputs), Int32(inputs * dilation))
         let shape: [Int32] = [
@@ -155,9 +157,18 @@ extension ExactLayerBuilder {
 
     /// The sum of each FP32 row, from `[rows, width]`.
     func rowSums(rows: Int, width: Int) throws -> ExactDispatch {
-        // From 32 rows MLX uses another kernel, and the thread count depends on the width.
-        guard rows < 32, width == 512 else {
+        // MLX has another kernel for narrower rows.
+        guard rows > 0, width > 64 else {
             throw Metal4Error.invalidInput("Exact kernels do not support this row sum.")
+        }
+        // The number of threads decides which values are added first.
+        let threads = width <= 512 ? 32 : width <= 1_024 ? 128 : min(1_024, ((width + 3) / 4 + 31) / 32 * 32)
+        if rows >= 32 {
+            return try ExactDispatch(
+                library.pipeline("row_reduce_simple_sumfloat32"),
+                [(2, try parameters.add(UInt64(width))), (3, try parameters.add(Int64(rows)))],
+                threads: (threads, (rows + 3) / 4, 1), per: (threads, 1, 1)
+            )
         }
         let none = try parameters.add(Int64(0))
         return try ExactDispatch(
@@ -167,8 +178,54 @@ extension ExactLayerBuilder {
                 (4, try parameters.add(Int32(rows))), (5, try parameters.add(Int64(width))),
                 (6, try parameters.add(Int32(1))), (7, none), (8, none), (9, none),
             ],
-            threads: (32, rows, 1), per: (32, 1, 1)
+            threads: (threads, rows, 1), per: (threads, 1, 1)
         )
+    }
+
+    /// The place of the smallest value of each FP32 row, from `[rows, width]`.
+    func smallest(rows: Int, width: Int) throws -> ExactDispatch {
+        let state = try library.pipeline("argmin_float32")
+        let threads = (min((width + 3) / 4, state.maxTotalThreadsPerThreadgroup) + 31) / 32 * 32
+        return try ExactDispatch(
+            state,
+            [
+                (2, try parameters.add(Int32(rows))), (3, try parameters.add(Int64(width))),
+                (4, try parameters.add(Int64(1))), (5, try parameters.add(UInt64(1))),
+                (6, try parameters.add(Int64(1))), (7, try parameters.add(UInt64(width))),
+            ],
+            threads: (threads, rows, 1), per: (threads, 1, 1)
+        )
+    }
+
+    /// The softmax of each FP32 row, from `[rows, width]`, bound as input and output.
+    func softmax(rows: Int, width: Int) throws -> ExactDispatch {
+        let block = width <= 4_096
+        let state = try library.pipeline(block ? "block_softmax_float32" : "looped_softmax_float32")
+        let threads = block ? ((width + 3) / 4 + 31) / 32 * 32 : state.maxTotalThreadsPerThreadgroup
+        return try ExactDispatch(
+            state, [(2, try parameters.add(Int32(width)))], threads: (rows * threads, 1, 1), per: (threads, 1, 1)
+        )
+    }
+}
+
+/// A filter to put in MLX's order, `[output, tap, input]`, from the order of its file.
+struct ExactFilter {
+    let source, target: UInt64
+    let outputs, taps, inputs, outputStride, inputStride: Int
+}
+
+extension ExactPass {
+    func order(_ filters: [ExactFilter], _ library: ExactKernelLibrary, _ parameters: ExactParameters) throws {
+        for filter in filters {
+            try run(
+                ExactDispatch(
+                    library.pipeline("vocello_exact_order_filter"),
+                    [(2, try parameters.add([UInt32(filter.outputStride), UInt32(filter.inputStride)]))],
+                    threads: (filter.inputs, filter.taps, filter.outputs), per: (64, 1, 4)
+                ),
+                [filter.source, filter.target]
+            )
+        }
     }
 }
 
@@ -229,6 +286,42 @@ extension ExactFloatSteps {
             )
         }
         try addBias(layer.bias, to: out, count, layer.outputs)
+    }
+
+    /// The mean of each column of `[rows, width]`. `parts` takes the sums of a long column.
+    func means(of source: UInt64, to out: UInt64, _ rows: Int, _ width: Int) throws {
+        guard rows >= 32, width >= 32, width < 32 * 1_024 else {
+            throw Metal4Error.invalidInput("Exact kernels do not support this column mean.")
+        }
+        let one = try parameters.add(Int32(1)), unit = try parameters.add(UInt64(1))
+        func reduction(_ rows: Int) throws -> [(index: Int, address: UInt64)] {
+            let across = try parameters.add(Int64(width))
+            return [
+                (2, try parameters.add(UInt64(rows))), (3, across), (4, one),
+                (5, try parameters.add(Int64(rows * width))), (6, one), (7, try parameters.add(Int32(rows))),
+                (8, across), (9, one), (10, unit),
+            ]
+        }
+        func looped(_ rows: Int) throws -> ExactDispatch {
+            try ExactDispatch(
+                library.pipeline("col_reduce_looped_1_32_32_reduce_sumfloat32"), try reduction(rows),
+                threads: ((width + 31) / 32 * 256, 1, 1), per: (256, 1, 1)
+            )
+        }
+        if rows > 256 {
+            guard 32 * width * 4 <= parts.length else {
+                throw Metal4Error.invalidInput("The sums of a column exceed their buffer.")
+            }
+            step(try ExactDispatch(
+                library.pipeline("col_reduce_2pass_1_32_32_reduce_sumfloat32"),
+                try reduction(rows) + [(11, unit)],
+                threads: ((width + 31) / 32 * 256, 32, 1), per: (256, 1, 1)
+            ), [source, parts.gpuAddress])
+            step(try looped(32), [parts.gpuAddress, out])
+        } else {
+            step(try looped(rows), [source, out])
+        }
+        try each("vocello_exact_scale", [out], width, [(1, try parameters.add(Float(1 / Double(rows))))])
     }
 
     func addBias(_ bias: UInt64, to out: UInt64, _ rows: Int, _ width: Int) throws {

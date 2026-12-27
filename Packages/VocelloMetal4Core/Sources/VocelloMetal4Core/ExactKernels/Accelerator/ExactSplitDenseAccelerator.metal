@@ -11,4 +11,8 @@
 
 exact_split_dense(64, 256, 2)
 exact_split_dense(128, 512, 4)
+
+// The mel filters over a short voice sample.
+instantiate_kernel("steel_gemm_splitk_nax_nn_float32_float32_bm64_bn64_bk256_wm2_wn2",
+                   gemm_splitk_nax, float, 64, 64, 256, 2, 2, 0, 0)
 // clang-format on

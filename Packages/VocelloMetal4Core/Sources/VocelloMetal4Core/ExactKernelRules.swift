@@ -13,6 +13,9 @@ struct ExactKernelRules: Sendable, Equatable {
     let size: Character
     /// MLX used the neural accelerators from macOS and iOS 26.2 on newer GPUs.
     let usesAccelerator: Bool
+    /// MLX gave these GPUs other blocks for a whole FP32 product. Its source also names
+    /// a size `c`, but only there.
+    var usesLargeProductBlocks: Bool { size == "s" || size == "c" || size == "d" }
 
     static let groupSize = 64
 
@@ -93,13 +96,16 @@ struct ExactKernelRules: Sendable, Equatable {
         case whole(rowBlock: Int, inputBlock: Int)
     }
 
-    /// The FP32 products of the speech decoder and the watermark. Other shapes and GPUs
-    /// without the accelerator path take kernels that no recording covers yet.
+    /// The FP32 products of the speech decoder, the watermark and the voice analysis.
+    /// Other shapes and GPUs without the accelerator path take kernels that no
+    /// recording covers yet.
     func denseProduct(rows: Int, inputs: Int, outputs: Int) throws -> DenseProduct {
         guard usesAccelerator else {
             throw Metal4Error.invalidInput("Exact FP32 products require a GPU with neural accelerators.")
         }
-        guard rows > 0, inputs > 64, inputs.isMultiple(of: 64), outputs > 0, outputs.isMultiple(of: 32) else {
+        // The mel filters read 513 frequencies.
+        guard rows > 0, inputs > 64, inputs.isMultiple(of: 64) || inputs == 513,
+              outputs > 0, outputs.isMultiple(of: 32) else {
             throw Metal4Error.invalidInput("Exact kernels do not support this FP32 product.")
         }
         if rows == 1 {
@@ -114,7 +120,7 @@ struct ExactKernelRules: Sendable, Equatable {
             let part = inputs <= 1_024 ? inputs / 2 : inputs <= 2_048 ? 1_024 : inputs <= 4_096 ? 2_048 : 4_096
             return .split(block: small ? 64 : 128, inputBlock: small ? 256 : 512, part: part)
         }
-        guard size == "s" || size == "d" else { return .whole(rowBlock: 128, inputBlock: 512) }
+        guard usesLargeProductBlocks else { return .whole(rowBlock: 128, inputBlock: 512) }
         return .whole(rowBlock: 64, inputBlock: inputs >= 8_192 && inputs > rows + outputs ? 64 : 256)
     }
 

@@ -350,11 +350,19 @@ kernel void vocello_exact_order_filter(
 
 // MARK: - Watermark
 
+enum ExactElu : uint {
+    exactEluNone = 0,
+    /// PyTorch's way, in the watermark.
+    exactEluExpm1 = 1,
+    /// MLXNN's way, in the speech encoder. It loses digits near zero.
+    exactEluExp = 2,
+};
+
 struct ExactPaddingParams {
     /// Zeros before the values, then the number of values. More zeros follow.
     uint first;
     uint count;
-    uint activates;
+    ExactElu elu;
 };
 
 /// The input of a convolution with its zero padding: x, or its ELU.
@@ -368,7 +376,15 @@ kernel void vocello_exact_pad(
         return;
     }
     float value = x[i - p.first];
-    out[i] = p.activates && !(value > 0) ? Expm1()(value) : value;
+    if (p.elu != exactEluNone && !(value > 0)) {
+        if (p.elu == exactEluExpm1) {
+            value = Expm1()(value);
+        } else {
+            float raised = Exp()(value);
+            value = raised - 1.0f;
+        }
+    }
+    out[i] = value;
 }
 
 /// One step of a recurrent layer. Each input holds the input, forget, value and
@@ -389,4 +405,253 @@ kernel void vocello_exact_recur(
     float next = kept + added;
     cell[i] = next;
     out[i] = show * Tanh()(next);
+}
+
+// MARK: - Speaker encoder
+
+struct ExactFrameParams {
+    uint samples;
+    uint length;
+    uint hop;
+    uint padding;
+};
+
+/// Overlapping windows of the samples, whose ends are mirrored.
+kernel void vocello_exact_frames(
+    device const float* x [[buffer(0)]],
+    device const float* window [[buffer(1)]],
+    device float* out [[buffer(2)]],
+    constant ExactFrameParams& p [[buffer(3)]],
+    uint2 pos [[thread_position_in_grid]]) {
+    int last = int(p.samples) - 1;
+    int source = abs(int(pos.y * p.hop + pos.x) - int(p.padding));
+    source = source > last ? 2 * last - source : source;
+    out[pos.y * p.length + pos.x] = x[source] * window[pos.x];
+}
+
+/// sqrt(|x|^2 + 1e-9). 3.2.1 took the root before it squared the magnitude again.
+kernel void vocello_exact_magnitude(
+    device const complex64_t* x [[buffer(0)]], device float* out [[buffer(1)]], uint i [[thread_position_in_grid]]) {
+    float magnitude = Abs()(x[i]).real;
+    float squared = magnitude * magnitude;
+    float padded = squared + 1e-9f;
+    out[i] = Sqrt()(padded);
+}
+
+kernel void vocello_exact_log_mel(device float* x [[buffer(0)]], uint i [[thread_position_in_grid]]) {
+    x[i] = Log()(Maximum()(x[i], 1e-5f));
+}
+
+struct ExactMirrorParams {
+    uint rows;
+    uint padding;
+    uint width;
+    /// Channels of a row in the two sources.
+    uint stride;
+    uint adds;
+};
+
+/// Rows with mirrored rows before and after them: x, or x + y.
+kernel void vocello_exact_mirror(
+    device const float* x [[buffer(0)]],
+    device const float* y [[buffer(1)]],
+    device float* out [[buffer(2)]],
+    constant ExactMirrorParams& p [[buffer(3)]],
+    uint2 pos [[thread_position_in_grid]]) {
+    int last = int(p.rows) - 1;
+    int row = abs(int(pos.y) - int(p.padding));
+    row = row > last ? 2 * last - row : row;
+    uint source = uint(row) * p.stride + pos.x;
+    out[pos.y * p.width + pos.x] = p.adds ? x[source] + y[source] : x[source];
+}
+
+enum ExactActivation : uint {
+    exactRelu = 0,
+    exactReluTanh = 1,
+    exactSigmoid = 2,
+};
+
+struct ExactActivationParams {
+    uint width;
+    uint stride;
+    ExactActivation kind;
+};
+
+/// The activation of x + bias, into rows that may be wider.
+kernel void vocello_exact_activate(
+    device const float* x [[buffer(0)]],
+    device const float* bias [[buffer(1)]],
+    device float* out [[buffer(2)]],
+    constant ExactActivationParams& p [[buffer(3)]],
+    uint2 pos [[thread_position_in_grid]]) {
+    float value = x[pos.y * p.width + pos.x] + bias[pos.x];
+    if (p.kind == exactSigmoid) {
+        value = Sigmoid()(value);
+    } else {
+        value = Maximum()(value, 0.0f);
+        if (p.kind == exactReluTanh) value = Tanh()(value);
+    }
+    out[pos.y * p.stride + pos.x] = value;
+}
+
+/// Some channels of a row, copied into rows that may be wider.
+kernel void vocello_exact_copy_channels(
+    device const float* x [[buffer(0)]],
+    device float* out [[buffer(1)]],
+    constant uint2& strides [[buffer(2)]],
+    uint2 pos [[thread_position_in_grid]]) {
+    out[pos.y * strides.y + pos.x] = x[pos.y * strides.x + pos.x];
+}
+
+kernel void vocello_exact_scale(
+    device float* x [[buffer(0)]], constant float& factor [[buffer(1)]], uint i [[thread_position_in_grid]]) {
+    x[i] = x[i] * factor;
+}
+
+/// x * gate + y, with one gate for each channel. The result also goes into its
+/// channels of a wider array.
+kernel void vocello_exact_excite(
+    device const float* x [[buffer(0)]],
+    device const float* gate [[buffer(1)]],
+    device float* y [[buffer(2)]],
+    device float* wide [[buffer(3)]],
+    constant uint& stride [[buffer(4)]],
+    uint2 pos [[thread_position_in_grid]],
+    uint2 size [[threads_per_grid]]) {
+    uint i = pos.y * size.x + pos.x;
+    float gated = x[i] * gate[pos.x];
+    float sum = gated + y[i];
+    y[i] = sum;
+    wide[pos.y * stride + pos.x] = sum;
+}
+
+/// (x - mean)^2 with the rows of a channel side by side.
+kernel void vocello_exact_squared_distance(
+    device const float* x [[buffer(0)]],
+    device const float* mean [[buffer(1)]],
+    device float* out [[buffer(2)]],
+    uint2 pos [[thread_position_in_grid]],
+    uint2 size [[threads_per_grid]]) {
+    float centred = x[pos.y * size.x + pos.x] - mean[pos.x];
+    out[pos.x * size.y + pos.y] = centred * centred;
+}
+
+struct ExactDeviationParams {
+    /// One over the number of rows, or zero when the rows already carry weights.
+    float share;
+    float epsilon;
+};
+
+/// The root of a variance, kept away from zero in one of two ways.
+kernel void vocello_exact_deviation(
+    device const float* sums [[buffer(0)]],
+    device float* out [[buffer(1)]],
+    constant ExactDeviationParams& p [[buffer(2)]],
+    uint i [[thread_position_in_grid]]) {
+    float variance = sums[i];
+    if (p.share > 0) {
+        variance = variance * p.share;
+        variance = variance + p.epsilon;
+    } else {
+        variance = Maximum()(variance, p.epsilon);
+    }
+    out[i] = Sqrt()(variance);
+}
+
+/// Each row, then the mean and the deviation of every channel.
+kernel void vocello_exact_statistics(
+    device const float* x [[buffer(0)]],
+    device const float* mean [[buffer(1)]],
+    device const float* deviation [[buffer(2)]],
+    device float* out [[buffer(3)]],
+    uint2 pos [[thread_position_in_grid]],
+    uint2 size [[threads_per_grid]]) {
+    uint row = pos.y * 3 * size.x + pos.x;
+    out[row] = x[pos.y * size.x + pos.x];
+    out[row + size.x] = mean[pos.x];
+    out[row + 2 * size.x] = deviation[pos.x];
+}
+
+/// x + bias with the rows of a channel side by side.
+kernel void vocello_exact_bias_to_channels(
+    device const float* x [[buffer(0)]],
+    device const float* bias [[buffer(1)]],
+    device float* out [[buffer(2)]],
+    uint2 pos [[thread_position_in_grid]],
+    uint2 size [[threads_per_grid]]) {
+    out[pos.x * size.y + pos.y] = x[pos.y * size.x + pos.x] + bias[pos.x];
+}
+
+/// weight * x, or weight * (x - mean) * (x - mean), by channel as the weight is.
+kernel void vocello_exact_weigh(
+    device const float* x [[buffer(0)]],
+    device const float* weight [[buffer(1)]],
+    device const float* mean [[buffer(2)]],
+    device float* out [[buffer(3)]],
+    constant uint& centres [[buffer(4)]],
+    uint2 pos [[thread_position_in_grid]],
+    uint2 size [[threads_per_grid]]) {
+    float value = x[pos.y * size.x + pos.x];
+    uint i = pos.x * size.y + pos.y;
+    if (centres) {
+        value = value - mean[pos.x];
+        float once = weight[i] * value;
+        out[i] = once * value;
+    } else {
+        out[i] = weight[i] * value;
+    }
+}
+
+// MARK: - Speech encoder
+
+struct ExactEdgeParams {
+    uint rows;
+    uint before;
+};
+
+/// Rows with the first and the last one repeated before and after them.
+kernel void vocello_exact_repeat_edges(
+    device const float* x [[buffer(0)]],
+    device float* out [[buffer(1)]],
+    constant ExactEdgeParams& p [[buffer(2)]],
+    uint2 pos [[thread_position_in_grid]],
+    uint2 size [[threads_per_grid]]) {
+    int row = clamp(int(pos.y) - int(p.before), 0, int(p.rows) - 1);
+    out[pos.y * size.x + pos.x] = x[uint(row) * size.x + pos.x];
+}
+
+/// The entries of a codebook and their squares.
+kernel void vocello_exact_entries(
+    device const float* sum [[buffer(0)]],
+    device const float* usage [[buffer(1)]],
+    device float* out [[buffer(2)]],
+    device float* squares [[buffer(3)]],
+    uint2 pos [[thread_position_in_grid]],
+    uint2 size [[threads_per_grid]]) {
+    uint i = pos.y * size.x + pos.x;
+    float entry = Divide()(sum[i], Maximum()(usage[pos.y], 1e-5f));
+    out[i] = entry;
+    squares[i] = entry * entry;
+}
+
+/// length / 2 - product, which orders the entries by their distance to a row.
+kernel void vocello_exact_distances(
+    device const float* lengths [[buffer(0)]],
+    device float* products [[buffer(1)]],
+    uint2 pos [[thread_position_in_grid]],
+    uint2 size [[threads_per_grid]]) {
+    uint i = pos.y * size.x + pos.x;
+    float half_length = Divide()(lengths[pos.x], 2.0f);
+    products[i] = half_length - products[i];
+}
+
+/// What the entry of each row leaves for the next codebook.
+kernel void vocello_exact_remainder(
+    device float* x [[buffer(0)]],
+    device const float* entries [[buffer(1)]],
+    device const uint* codes [[buffer(2)]],
+    uint2 pos [[thread_position_in_grid]],
+    uint2 size [[threads_per_grid]]) {
+    uint i = pos.y * size.x + pos.x;
+    x[i] = x[i] - entries[codes[pos.y] * size.x + pos.x];
 }

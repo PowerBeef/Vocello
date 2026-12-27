@@ -24,7 +24,10 @@ ACCELERATOR_TESTS = (
     "ExactKernelTests/testAcceleratorProductsComputeTheProduct",
     "ExactKernelTests/testDecoderProductsComputeTheProduct",
     "ExactKernelTests/testDecoderStepsCarryTheirState",
+    "ExactKernelTests/testSpeakerEncoderFollowsTheProductEngine",
+    "ExactKernelTests/testSpeechEncoderFollowsTheProductEngine",
     "ExactKernelTests/testTiledProductsMatchTheWholeProduct",
+    "ExactKernelTests/testVoiceAnalysisSumsFollowTheirFormulas",
     "ExactKernelTests/testWatermarkFollowsTheProductEngine",
 )
 # Both functions require a Metal 4 device. The first compiles and inspects

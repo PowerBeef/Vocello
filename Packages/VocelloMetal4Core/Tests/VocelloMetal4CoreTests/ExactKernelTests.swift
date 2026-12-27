@@ -114,7 +114,7 @@ final class ExactKernelTests: XCTestCase {
             )
         }
         // Max and Ultra GPUs use smaller blocks, but split in the same way.
-        for name in ["applegpu_g18s", "applegpu_g18d"] {
+        for name in ["applegpu_g18s", "applegpu_g18c", "applegpu_g18d"] {
             let large = try rules(name)
             XCTAssertEqual(
                 try large.denseProduct(rows: 584, inputs: 8_192, outputs: 256), .split(block: 64, inputBlock: 256, part: 4_096)
@@ -126,6 +126,43 @@ final class ExactKernelTests: XCTestCase {
             }
         }
         XCTAssertThrowsError(try mac.convolutionBlocks(rows: 8, inputs: 2, outputs: 32))
+    }
+
+    /// Every shape here appears in a recorded 3.2.1 voice analysis until the longer samples.
+    func testVoiceAnalysisChoicesMatchTheRecorded321Requests() throws {
+        XCTAssertEqual([325_444, 436_800, 373_444].map(ExactSpeakerEncoder.rows), [1_271, 1_706, 1_458])
+        let mac = try rules("applegpu_g18g")
+        for (rows, inputs, outputs, block) in [
+            (325_444, 1, 64, (32, 64)), (325_444, 64, 32, (64, 64)), (325_444, 32, 64, (32, 64)), (81_361, 64, 128, (64, 64)),
+            (16_273, 128, 256, (64, 64)), (2_713, 256, 512, (32, 64)), (340, 1_024, 512, (32, 64)), (170, 512, 256, (32, 64)),
+            (1_271, 128, 512, (32, 64)), (1_271, 64, 64, (32, 64)), (1, 512, 128, (32, 64)), (1, 3_072, 2_048, (32, 64)),
+        ] {
+            XCTAssertTrue(try mac.convolutionBlocks(rows: rows, inputs: inputs, outputs: outputs) == block, "\(rows) \(inputs) \(outputs)")
+        }
+        for (rows, inputs, outputs) in [(1_271, 513, 128), (340, 512, 512), (340, 512, 2_048), (170, 256, 2_048)] {
+            XCTAssertEqual(
+                try mac.denseProduct(rows: rows, inputs: inputs, outputs: outputs), .whole(rowBlock: 128, inputBlock: 512)
+            )
+        }
+        XCTAssertEqual(mac.attention(rows: 340, keys: 340, queryHeads: 8, keyHeads: 8), .accelerated)
+        for name in ["applegpu_g18s", "applegpu_g18c", "applegpu_g18d"] {
+            let large = try rules(name)
+            XCTAssertEqual(try large.denseProduct(rows: 1_271, inputs: 513, outputs: 128), .whole(rowBlock: 64, inputBlock: 256))
+            XCTAssertEqual(
+                try large.denseProduct(rows: 256, inputs: 513, outputs: 128), .split(block: 64, inputBlock: 256, part: 256)
+            )
+        }
+        // The mel filters split below 2.8 seconds and the end of a transformer layer below 41.
+        for (rows, inputs, outputs, part) in [(256, 513, 128, 256), (340, 2_048, 512, 1_024), (1_023, 2_048, 512, 1_024)] {
+            XCTAssertEqual(
+                try mac.denseProduct(rows: rows, inputs: inputs, outputs: outputs), .split(block: 64, inputBlock: 256, part: part)
+            )
+        }
+        for (rows, inputs, outputs) in [(257, 513, 128), (1_024, 2_048, 512)] {
+            XCTAssertEqual(
+                try mac.denseProduct(rows: rows, inputs: inputs, outputs: outputs), .whole(rowBlock: 128, inputBlock: 512)
+            )
+        }
     }
 
     func testWatermarkWindowsFollow321() {
@@ -393,14 +430,14 @@ final class ExactKernelTests: XCTestCase {
 
     @MainActor
     private func run(
-        _ library: ExactKernelLibrary, _ inputs: [[Float]], outputs count: Int,
+        _ library: ExactKernelLibrary, _ inputs: [[Float]], outputs count: Int, spare: [any MTLBuffer] = [],
         _ body: (ExactPass, ExactLayerBuilder, [UInt64], UInt64) throws -> Void
     ) throws -> [Float] {
         let runtime = library.runtime
         let buffers = try inputs.map { try runtime.makeSharedBuffer(copying: $0) }
         let output = try runtime.makeSharedBuffer(byteCount: count * 4)
         let parameters = try ExactParameters(runtime)
-        try runtime.submitAndWait(temporaryBuffers: buffers + [output, parameters.buffer]) { encoder, table in
+        try runtime.submitAndWait(temporaryBuffers: buffers + spare + [output, parameters.buffer]) { encoder, table in
             try body(
                 ExactPass(encoder: encoder, table: table),
                 ExactLayerBuilder(library: library, parameters: parameters, epsilon: 1e-5, scalar: .float32),
@@ -520,6 +557,7 @@ final class ExactKernelTests: XCTestCase {
         for (rows, inputs, outputs, taps, step) in [
             (300, 1, 32, 7, 1), (300, 32, 16, 3, 1), (300, 16, 32, 1, 1), (70, 32, 64, 4, 2), (33, 64, 128, 8, 4),
             (9, 128, 256, 10, 5), (5, 256, 512, 16, 8), (8_200, 64, 32, 3, 1), (100, 64, 32, 3, 1), (300, 32, 1, 7, 1),
+            (300, 1, 64, 7, 1), (9_000, 1, 64, 7, 1),
         ] {
             let source = (rows - 1) * step + taps
             let x = (0 ..< source * inputs).map(Self.whole)
@@ -547,16 +585,21 @@ final class ExactKernelTests: XCTestCase {
     func testWatermarkStepsFollowTheirFormulas() throws {
         let library = try library(accelerator: false)
         // Zeros stay zeros, and only values that are not positive change.
-        let x: [Float] = [2, -1, 0, 0.5, -20, -0.25]
-        for activates in [true, false] {
+        let x: [Float] = [2, -1, 0, 0.5, -20, -0.1]
+        for (elu, function) in [(UInt32(0), { $0 }), (1, expm1), (2, { exp($0) - 1 })] as [(UInt32, (Float) -> Float)] {
             let padded = try run(library, [x], outputs: 11) { pass, layers, arrays, out in
                 pass.run(try ExactDispatch(
                     library.pipeline("vocello_exact_pad"),
-                    [(2, try layers.parameters.add([3, UInt32(x.count), activates ? 1 : 0]))],
+                    [(2, try layers.parameters.add([3, UInt32(x.count), elu]))],
                     threads: (11, 1, 1), per: (11, 1, 1)
                 ), arrays + [out])
             }
-            let values = activates ? x.map { $0 > 0 ? $0 : expm1($0) } : x
+            let values = x.map { $0 > 0 ? $0 : function($0) }
+            // Subtracting from exp(x) leaves a multiple of 2^-24. Only expm1 has more digits.
+            if elu > 0 {
+                let place = padded[3 + x.count - 1] * Float(1 << 24)
+                XCTAssertEqual(place == place.rounded(), elu == 2, "\(place)")
+            }
             for (actual, expected) in zip(padded, [0, 0, 0] + values + [0, 0]) {
                 XCTAssertEqual(actual, expected, accuracy: abs(expected) * 1e-6)
             }
@@ -626,6 +669,223 @@ final class ExactKernelTests: XCTestCase {
         if library.runtime.device.architecture.name == "applegpu_g18g" { XCTAssertEqual(digest, 11_577_016_217_784_719_554) }
     }
 
+    // MARK: - Voice analysis
+
+    /// A part must read its own rows and round as the whole does. MLX's kernels for few
+    /// and for many rows agree on these shapes, so this does not show which one ran.
+    @MainActor
+    func testPartsOfAConvolutionMatchTheWhole() throws {
+        let library = try library(accelerator: false)
+        for (rows, inputs, outputs, taps, step) in [(8_400, 64, 32, 3, 1), (8_400, 32, 64, 1, 1), (8_400, 128, 256, 10, 5)] {
+            var noise = Noise(8)
+            let x = noise.floats(((rows - 1) * step + taps) * inputs, 1), filter = noise.floats(outputs * taps * inputs, 0.1)
+            func convolve(_ part: Int) throws -> [Float] {
+                try run(library, [x, filter], outputs: rows * outputs) { pass, layers, arrays, out in
+                    for first in stride(from: 0, to: rows, by: part) {
+                        pass.run(try layers.convolution(
+                            rows: min(part, rows - first), inputs: inputs, outputs: outputs, taps: taps, stride: step, whole: rows
+                        ), [arrays[0].floats(first * step * inputs), arrays[1], out.floats(first * outputs)])
+                    }
+                }
+            }
+            let whole = try convolve(rows)
+            XCTAssertTrue(whole.contains { $0 != 0 } && whole.allSatisfy(\.isFinite))
+            XCTAssertTrue(whole == (try convolve(1_920)), "\(inputs) to \(outputs), \(taps) taps")
+        }
+    }
+
+    private struct Sums: ExactFloatSteps {
+        let pass: ExactPass
+        let layers: ExactLayerBuilder
+        let scratch, parts: any MTLBuffer
+    }
+
+    @MainActor
+    func testVoiceAnalysisSumsFollowTheirFormulas() throws {
+        let library = try library(accelerator: true)
+        let spare = try library.runtime.makeSharedBuffer(byteCount: 32 * 1_536 * 4)
+        // One pass over the rows of a column, then two.
+        for (rows, width) in [(65, 512), (256, 1_536), (257, 512), (1_300, 1_536)] {
+            let x = (0 ..< rows * width).map(Self.whole)
+            let actual = try run(library, [x], outputs: width, spare: [spare]) { pass, layers, arrays, out in
+                try Sums(pass: pass, layers: layers, scratch: spare, parts: spare).means(of: arrays[0], to: out, rows, width)
+            }
+            let expected = (0 ..< width).map { column in
+                stride(from: column, to: x.count, by: width).reduce(Float(0)) { $0 + x[$1] } * Float(1 / Double(rows))
+            }
+            XCTAssertEqual(actual, expected, "\(rows) by \(width)")
+        }
+        // The width decides how many threads share a row.
+        for (rows, width) in [(4, 512), (1_536, 65), (2_048, 256), (1_536, 700), (1_537, 1_271), (1_536, 5_000)] {
+            let x = (0 ..< rows * width).map(Self.whole)
+            let actual = try run(library, [x], outputs: rows) { pass, layers, arrays, out in
+                pass.run(try layers.rowSums(rows: rows, width: width), arrays + [out])
+            }
+            XCTAssertEqual(actual, (0 ..< rows).map { row in x[row * width ..< (row + 1) * width].reduce(0, +) }, "\(rows) by \(width)")
+        }
+        // One block up to 4,096 values, then a loop.
+        for width in [65, 1_271, 4_096, 4_097, 5_622] {
+            var noise = Noise(UInt64(width))
+            let x = noise.floats(3 * width, 4)
+            let actual = try run(library, [x], outputs: x.count) { pass, layers, arrays, out in
+                pass.run(try layers.softmax(rows: 3, width: width), arrays + [out])
+            }
+            for row in 0 ..< 3 {
+                let powers = x[row * width ..< (row + 1) * width].map { exp(Double($0)) }, total = powers.reduce(0, +)
+                let error = zip(actual[(row * width)...], powers).map { abs(Double($0) * total / $1 - 1) }.max() ?? 1
+                XCTAssertLessThan(error, 1e-5, "\(width) values")
+            }
+        }
+        // The first of several equal values wins, wherever they are.
+        var x = [Float](repeating: 3, count: 4 * 2_048)
+        for (row, places) in [[2_047], [5, 6, 1_900], [0, 2_047], [513, 1_025]].enumerated() {
+            for place in places { x[row * 2_048 + place] = -2 }
+        }
+        let places = try run(library, [x], outputs: 4) { pass, layers, arrays, out in
+            pass.run(try layers.smallest(rows: 4, width: 2_048), arrays + [out])
+        }
+        XCTAssertEqual(places.map(\.bitPattern), [2_047, 5, 0, 513])
+
+        // The mel filters are stored by input, and a short sample splits them in three.
+        for (rows, splits) in [(256, true), (300, false)] {
+            let (inputs, outputs) = (513, 128)
+            let choice = try library.rules.denseProduct(rows: rows, inputs: inputs, outputs: outputs)
+            if case .split = choice { XCTAssertTrue(splits) } else { XCTAssertFalse(splits) }
+            let x = (0 ..< rows * inputs).map(Self.whole), weight = (0 ..< inputs * outputs).map { Self.whole($0 &* 3) }
+            let parts = [Float](repeating: .nan, count: rows * outputs * 3)
+            let actual = try run(library, [x, weight, parts], outputs: rows * outputs) { pass, layers, arrays, out in
+                let product = try ExactDenseProduct(
+                    library, layers.parameters, choice, rows: rows, inputs: inputs, outputs: outputs, biased: false, transposed: false
+                )
+                XCTAssertLessThanOrEqual(product.partBytes, parts.count * 4)
+                product.encode(pass, x: arrays[0], weight: arrays[1], bias: nil, out: out, parts: arrays[2])
+            }
+            var wrong = 0
+            for row in 0 ..< rows {
+                for output in 0 ..< outputs {
+                    let expected = (0 ..< inputs).reduce(Float(0)) { $0 + x[row * inputs + $1] * weight[$1 * outputs + output] }
+                    if actual[row * outputs + output] != expected { wrong += 1 }
+                }
+            }
+            XCTAssertEqual(wrong, 0, "\(rows) rows")
+        }
+    }
+
+    /// The product's encoder is a separate implementation of the same network. Agreement
+    /// within its error covers layouts, padding and order. The recorded 3.2.1 requests,
+    /// which are private, are the evidence of parity.
+    @MainActor
+    func testSpeakerEncoderFollowsTheProductEngine() async throws {
+        let library = try library(accelerator: true)
+        let url = try SpeakerEncoderMetal4Tests.makeSyntheticSpeakerEncoder(
+            encDim: 2_048, hiddenChannels: 512, seChannels: 128, attnChannels: 128, torchLayout: false
+        )
+        defer { try? FileManager.default.removeItem(at: url) }
+        let weights = try MappedSafetensors(url: url, device: library.runtime.device)
+        let exact = try ExactSpeakerEncoder(weights: weights, library: library)
+        let product = try Metal4SpeakerEncoder(mapped: weights, runtime: library.runtime)
+        var noise = Noise(12), digest: UInt64 = 0xCBF2_9CE4_8422_2325
+        // The shortest sample, more than one tile of the pooling, and the other softmax.
+        for count in [16_640, 70_000, 200_001, 1_100_000] {
+            let pcm = noise.floats(count, 0.4)
+            let vector = try exact.embed(pcm)
+            XCTAssertEqual(vector.count, ExactSpeakerEncoder.width)
+            XCTAssertTrue(vector == (try exact.embed(pcm)), "Two passes differ")
+            digest = Self.digest(digest, vector.map(\.bitPattern))
+            let other = try product.extractEmbedding(monoPCM: pcm)
+            let peak = other.map(abs).max() ?? 0
+            XCTAssertGreaterThan(peak, 1e-3)
+            let error = zip(vector, other).map { abs($0 - $1) }.max() ?? .infinity
+            XCTAssertLessThan(error, peak * 1e-3, "\(count) samples")
+        }
+        for refused in [noise.floats(16_639, 0.4), noise.floats(16_640, 0.4) + [.nan], [Float](repeating: 0, count: 1_440_001)] {
+            XCTAssertThrowsError(try exact.embed(refused))
+        }
+        let pcm = noise.floats(16_640, 0.4)
+        let cancelled = Task { try exact.embed(pcm) }
+        cancelled.cancel()
+        do {
+            _ = try await cancelled.value
+            XCTFail("A cancelled analysis finished")
+        } catch is CancellationError {}
+        // From the code that reproduced the recorded 3.2.1 requests on this GPU.
+        if library.runtime.device.architecture.name == "applegpu_g18g" { XCTAssertEqual(digest, 15_651_584_788_425_936_565) }
+    }
+
+    /// Weights in the shapes of the real encoder.
+    private static func writeSyntheticEncoder() throws -> URL {
+        var weights = SyntheticWeights("encoder.", block: 1_024 * 512 * 16, seed: 0xC0DE)
+        weights.layer("encoder.layers.0.conv", [64, 1, 7], 0.5, bias: 64)
+        for (index, rate) in [4, 5, 6, 8].enumerated() {
+            let width = 64 << index, name = "encoder.layers"
+            weights.layer("\(name).\(1 + 3 * index).block.1.conv", [width / 2, width, 3], 0.1, bias: width / 2)
+            weights.layer("\(name).\(1 + 3 * index).block.3.conv", [width, width / 2, 1], 0.1, bias: width)
+            weights.layer("\(name).\(3 + 3 * index).conv", [2 * width, width, 2 * rate], bias: 2 * width)
+        }
+        weights.layer("encoder.layers.14.conv", [512, 1_024, 3], bias: 512)
+        for index in 0 ..< 8 {
+            let name = "encoder_transformer.layers.\(index)"
+            for part in ["input_layernorm", "post_attention_layernorm"] {
+                weights.add("\(name).\(part).weight", [512], 0.2, around: 1)
+                weights.add("\(name).\(part).bias", [512])
+            }
+            for part in ["self_attn_layer_scale", "mlp_layer_scale"] { weights.add("\(name).\(part).scale", [512], 0.2, around: 1) }
+            for part in ["q", "k", "v", "o"] { weights.layer("\(name).self_attn.\(part)_proj", [512, 512]) }
+            weights.layer("\(name).mlp.fc1", [2_048, 512])
+            weights.layer("\(name).mlp.fc2", [512, 2_048])
+        }
+        weights.layer("downsample.conv", [512, 512, 4])
+        for (kind, count) in [("semantic", 1), ("acoustic", 15)] {
+            let name = "quantizer.\(kind)_residual_vector_quantizer"
+            weights.layer("\(name).input_proj", [256, 512, 1])
+            for index in 0 ..< count {
+                weights.add("\(name).layers.\(index).codebook.embed_sum", [2_048, 256])
+                weights.add("\(name).layers.\(index).codebook.cluster_usage", [2_048], 0.02, around: 0.05)
+            }
+        }
+        return try weights.write()
+    }
+
+    @MainActor
+    func testSpeechEncoderFollowsTheProductEngine() async throws {
+        let library = try library(accelerator: true)
+        let url = try Self.writeSyntheticEncoder()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let weights = try MappedSafetensors(url: url, device: library.runtime.device)
+        let exact = try ExactMimiEncoder(weights: weights, library: library)
+        let product = try Metal4MimiEncoder(mapped: weights, runtime: library.runtime)
+        var noise = Noise(13), digest: UInt64 = 0xCBF2_9CE4_8422_2325
+        // The shortest sample, a part of one sample that also makes the rows odd, and more
+        // than 1,023 rows, which end a transformer layer with another product.
+        for count in [16_640, 92_161, 1_100_000] {
+            let pcm = noise.floats(count, 0.4)
+            let codes = try exact.encode(pcm)
+            XCTAssertEqual(codes.count, (count + 1_919) / 1_920)
+            XCTAssertTrue(codes == (try exact.encode(pcm)), "Two passes differ")
+            digest = Self.digest(digest, codes.flatMap(\.self))
+            let other = try product.encode(monoPCM: pcm)
+            XCTAssertEqual(other.codes.count, codes.count * 16)
+            let expected = other.codes.map { UInt32(bitPattern: $0) }
+            // Two entries can be almost as near, so rounding may choose the other one.
+            let same = codes.enumerated().filter { $0.element == Array(expected[$0.offset * 16 ..< $0.offset * 16 + 16]) }.count
+            XCTAssertGreaterThan(Double(same), Double(codes.count) * 0.9, "\(count) samples")
+            XCTAssertGreaterThan(Set(codes.flatMap(\.self)).count, codes.count)
+        }
+        for refused in [noise.floats(16_639, 0.4), noise.floats(16_640, 0.4) + [.nan], [Float](repeating: 0, count: 1_440_001)] {
+            XCTAssertThrowsError(try exact.encode(refused))
+        }
+        let pcm = noise.floats(16_640, 0.4), codes = try exact.encode(pcm)
+        let cancelled = Task { try exact.encode(pcm) }
+        cancelled.cancel()
+        do {
+            _ = try await cancelled.value
+            XCTFail("A cancelled analysis finished")
+        } catch is CancellationError {}
+        XCTAssertTrue(codes == (try exact.encode(pcm)))
+        // From the code that reproduced the recorded 3.2.1 requests on this GPU.
+        if library.runtime.device.architecture.name == "applegpu_g18g" { XCTAssertEqual(digest, 14_784_594_240_374_777_773) }
+    }
+
     /// Tiles start at a row of the whole layout, so each one must match that part of it.
     @MainActor
     func testUnfoldLaysOutTransposedInputs() throws {
@@ -666,14 +926,21 @@ final class ExactKernelTests: XCTestCase {
         }
     }
 
-    /// Weights in the shapes of the real decoder. The large tensors are parts of one
-    /// block of noise, which makes the file 80 MB instead of 457.
-    private static func writeSyntheticDecoder() throws -> URL {
-        var noise = Noise(0x5EED)
-        let block = 1_536 * 768 * 16
-        var values = noise.floats(block, 0.03)
-        var header: [String: Any] = [:]
-        func add(_ name: String, _ shape: [Int], _ size: Float = 0.01, around middle: Float = 0) {
+    /// A file of noise in the shapes of a real network. The large tensors are parts of
+    /// one block, which keeps the file small.
+    private struct SyntheticWeights {
+        let prefix: String
+        private let block: Int
+        private var noise: Noise
+        private var values: [Float]
+        private var header: [String: Any] = [:]
+
+        init(_ prefix: String, block: Int, seed: UInt64) {
+            (self.prefix, self.block, noise) = (prefix, block, Noise(seed))
+            values = noise.floats(block, 0.03)
+        }
+
+        mutating func add(_ name: String, _ shape: [Int], _ size: Float = 0.01, around middle: Float = 0) {
             let count = shape.reduce(1, *)
             var start = header.count * 4_096 % max(1, block - count)
             if count < 65_536 {
@@ -681,70 +948,79 @@ final class ExactKernelTests: XCTestCase {
                 start = values.count
                 values += noise.floats(count, size, around: middle)
             }
-            header["decoder.\(name)"] = ["dtype": "F32", "shape": shape, "data_offsets": [start * 4, (start + count) * 4]]
+            header[prefix + name] = ["dtype": "F32", "shape": shape, "data_offsets": [start * 4, (start + count) * 4]]
         }
-        func layer(_ name: String, _ weight: [Int], bias: Int? = nil) {
-            add("\(name).weight", weight)
+
+        mutating func layer(_ name: String, _ weight: [Int], _ size: Float = 0.01, bias: Int? = nil) {
+            add("\(name).weight", weight, size)
             if let bias { add("\(name).bias", [bias]) }
         }
+
+        func write() throws -> URL {
+            var text = try JSONSerialization.data(withJSONObject: header, options: [.sortedKeys])
+            text.append(Data(repeating: 0x20, count: (64 - (8 + text.count) % 64) % 64))
+            var file = withUnsafeBytes(of: UInt64(text.count).littleEndian) { unsafe Data($0) }
+            file.append(text)
+            values.withUnsafeBytes { unsafe file.append(contentsOf: $0) }
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("weights-\(UUID().uuidString).safetensors")
+            try file.write(to: url)
+            return url
+        }
+    }
+
+    /// Weights in the shapes of the real decoder, in 80 MB instead of 457.
+    private static func writeSyntheticDecoder() throws -> URL {
+        var weights = SyntheticWeights("decoder.", block: 1_536 * 768 * 16, seed: 0x5EED)
         func snake(_ name: String, _ width: Int) {
-            for part in ["alpha", "beta"] { add("\(name).\(part)", [width], 0.5) }
+            for part in ["alpha", "beta"] { weights.add("\(name).\(part)", [width], 0.5) }
         }
 
         for book in 0 ..< 16 {
             let name = book == 0 ? "quantizer.rvq_first.vq.layers.0" : "quantizer.rvq_rest.vq.layers.\(book - 1)"
-            add("\(name)._codebook.embedding_sum", [2_048, 256])
-            add("\(name)._codebook.cluster_usage", [2_048], 0.02, around: 0.05)
+            weights.add("\(name)._codebook.embedding_sum", [2_048, 256])
+            weights.add("\(name)._codebook.cluster_usage", [2_048], 0.02, around: 0.05)
         }
-        for part in ["rvq_first", "rvq_rest"] { layer("quantizer.\(part).output_proj", [512, 256, 1]) }
-        layer("pre_conv.conv", [1_024, 512, 3], bias: 1_024)
-        layer("pre_transformer.input_proj", [512, 1_024], bias: 512)
+        for part in ["rvq_first", "rvq_rest"] { weights.layer("quantizer.\(part).output_proj", [512, 256, 1]) }
+        weights.layer("pre_conv.conv", [1_024, 512, 3], bias: 1_024)
+        weights.layer("pre_transformer.input_proj", [512, 1_024], bias: 512)
         for index in 0 ..< 8 {
             let name = "pre_transformer.layers.\(index)"
-            for part in ["input_layernorm.weight", "post_attention_layernorm.weight"] { add("\(name).\(part)", [512], 0.2, around: 1) }
-            for part in ["self_attn_layer_scale", "mlp_layer_scale"] { add("\(name).\(part).scale", [512], 0.2, around: 1) }
-            for part in ["q", "k", "v"] { layer("\(name).self_attn.\(part)_proj", [1_024, 512]) }
-            layer("\(name).self_attn.o_proj", [512, 1_024])
-            for part in ["gate", "up"] { layer("\(name).mlp.\(part)_proj", [1_024, 512]) }
-            layer("\(name).mlp.down_proj", [512, 1_024])
+            for part in ["input_layernorm.weight", "post_attention_layernorm.weight"] { weights.add("\(name).\(part)", [512], 0.2, around: 1) }
+            for part in ["self_attn_layer_scale", "mlp_layer_scale"] { weights.add("\(name).\(part).scale", [512], 0.2, around: 1) }
+            for part in ["q", "k", "v"] { weights.layer("\(name).self_attn.\(part)_proj", [1_024, 512]) }
+            weights.layer("\(name).self_attn.o_proj", [512, 1_024])
+            for part in ["gate", "up"] { weights.layer("\(name).mlp.\(part)_proj", [1_024, 512]) }
+            weights.layer("\(name).mlp.down_proj", [512, 1_024])
         }
-        add("pre_transformer.norm.weight", [512], 0.2, around: 1)
-        layer("pre_transformer.output_proj", [1_024, 512], bias: 1_024)
+        weights.add("pre_transformer.norm.weight", [512], 0.2, around: 1)
+        weights.layer("pre_transformer.output_proj", [1_024, 512], bias: 1_024)
         for index in 0 ..< 2 {
             let name = "upsample.\(index)"
-            layer("\(name).0.conv", [1_024, 1_024, 2], bias: 1_024)
-            add("\(name).1.dwconv.conv.weight", [1_024, 1, 7], 0.4)
-            add("\(name).1.dwconv.conv.bias", [1_024])
-            add("\(name).1.norm.weight", [1_024], 0.2, around: 1)
-            add("\(name).1.norm.bias", [1_024])
-            add("\(name).1.gamma", [1_024], 0.2, around: 0.5)
-            layer("\(name).1.pwconv1", [4_096, 1_024], bias: 4_096)
-            layer("\(name).1.pwconv2", [1_024, 4_096], bias: 1_024)
+            weights.layer("\(name).0.conv", [1_024, 1_024, 2], bias: 1_024)
+            weights.add("\(name).1.dwconv.conv.weight", [1_024, 1, 7], 0.4)
+            weights.add("\(name).1.dwconv.conv.bias", [1_024])
+            weights.add("\(name).1.norm.weight", [1_024], 0.2, around: 1)
+            weights.add("\(name).1.norm.bias", [1_024])
+            weights.add("\(name).1.gamma", [1_024], 0.2, around: 0.5)
+            weights.layer("\(name).1.pwconv1", [4_096, 1_024], bias: 4_096)
+            weights.layer("\(name).1.pwconv2", [1_024, 4_096], bias: 1_024)
         }
         let widths = [1_536, 768, 384, 192, 96]
-        layer("decoder.0.conv", [1_536, 1_024, 7], bias: 1_536)
+        weights.layer("decoder.0.conv", [1_536, 1_024, 7], bias: 1_536)
         for (index, rate) in [8, 5, 4, 3].enumerated() {
             let (name, wide, narrow) = ("decoder.\(index + 1).block", widths[index], widths[index + 1])
             snake("\(name).0", wide)
-            layer("\(name).1.conv", [wide, narrow, 2 * rate], bias: narrow)
+            weights.layer("\(name).1.conv", [wide, narrow, 2 * rate], bias: narrow)
             for unit in 2 ... 4 {
                 for part in ["act1", "act2"] { snake("\(name).\(unit).\(part)", narrow) }
-                layer("\(name).\(unit).conv1.conv", [narrow, narrow, 7], bias: narrow)
-                layer("\(name).\(unit).conv2.conv", [narrow, narrow, 1], bias: narrow)
+                weights.layer("\(name).\(unit).conv1.conv", [narrow, narrow, 7], bias: narrow)
+                weights.layer("\(name).\(unit).conv2.conv", [narrow, narrow, 1], bias: narrow)
             }
         }
         snake("decoder.5", 96)
-        add("decoder.6.conv.weight", [1, 96, 7], 0.01)
-        add("decoder.6.conv.bias", [1])
-
-        var text = try JSONSerialization.data(withJSONObject: header, options: [.sortedKeys])
-        text.append(Data(repeating: 0x20, count: (64 - (8 + text.count) % 64) % 64))
-        var file = withUnsafeBytes(of: UInt64(text.count).littleEndian) { unsafe Data($0) }
-        file.append(text)
-        values.withUnsafeBytes { unsafe file.append(contentsOf: $0) }
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("decoder-\(UUID().uuidString).safetensors")
-        try file.write(to: url)
-        return url
+        weights.add("decoder.6.conv.weight", [1, 96, 7], 0.01)
+        weights.add("decoder.6.conv.bias", [1])
+        return try weights.write()
     }
 
     /// The network only looks back, so the same codes in other steps must give the same

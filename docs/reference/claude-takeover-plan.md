@@ -24,8 +24,8 @@ improve on its readings is out of scope. `config/roadmap.json` assigns the work,
 | --- | --- |
 | 0. Claude Code harness | Done. See the [setup](development-workflow.md#claude-code-setup-and-tool-routing) |
 | 1. Record every operation | Done for one Clone request. Built-in Voice, Voice Design and audio-only Clone are not recorded |
-| 2. Port kernels by family | Done from text to finished audio for transcript-backed Clone. Encoders for new voices remain |
-| 3. Run freely | Started. 28 French Clone readings, 20 of them made after the port, give the same finished audio as the signed 3.2.1 |
+| 2. Port kernels by family | Done for Clone with a transcript, from a voice sample and text to finished audio. The other modes remain |
+| 3. Run freely | Started. 49 French Clone readings give the same finished audio as the signed 3.2.1, 21 of them from 11 voices that were new to the port |
 | 4. Measure and decide | Not started. Needs a maintainer decision |
 
 | Part of the exact path | State |
@@ -37,8 +37,8 @@ improve on its readings is out of scope. `config/roadmap.json` assigns the work,
 | Mimi decoder in FP32 (`ExactMimiDecoder`) | Matches on GPUs with neural accelerators. Refuses others |
 | Silence trimming and limiter | Match. The product code is unchanged since 3.2.1 |
 | AudioSeal watermark in FP32 (`ExactAudioSeal`) | Matches on GPUs with neural accelerators. Refuses others |
-| Speaker encoder and Mimi encoder for new Clone voices | **Next**. Saved voices already carry their codes |
-| Built-in Voice, Voice Design and audio-only Clone prompts | To do |
+| Speaker encoder and Mimi encoder for new Clone voices (`ExactSpeakerEncoder`, `ExactMimiEncoder`) | Match for samples of 1.2 to 59.9 seconds. Refuse GPUs without neural accelerators and samples under 0.7 seconds |
+| Built-in Voice, Voice Design and audio-only Clone prompts | **Next** |
 | Rotating cache, prompts under 33 rows, attention for 4,096 rows or more | Not compared |
 | 3.2.1 text planning in front of the engine | Not connected. It changes curly apostrophes to straight ones |
 
@@ -52,7 +52,9 @@ connected to the product, and its speed, memory and energy have not been measure
   [package guide](../../Packages/VocelloMetal4Core/README.md#exact-321-kernels) lists the settings.
 - **The step size matters as much as the codes.** MLX chose the decoder's kernels from the number of
   frames in a step, so a port must decode in the steps of 3.2.1: 25 for the voice codes, then 4 and 8.
-  The same holds for the windows of the watermark.
+  The same holds for the windows of the watermark and the length of a voice sample.
+- **Convolutions can run in parts.** Those of the speech encoder give the same bits in parts of 3.84
+  seconds, which saves memory on long voice samples. The kernels still follow the full length.
 - **Compare codes, not sound.** Requests with identical codes had audio correlations from -0.07 to
   0.96 while the audio stage differed. Read the codes from a recording of 3.2.1.
 - **Check the inputs first.** Several apparent mismatches came from a curly apostrophe that the 3.2.1

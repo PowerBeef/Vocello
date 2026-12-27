@@ -28,9 +28,9 @@ Narrative authority: [`docs/development-progress.md`](development-progress.md)
 
 **Progress on `R400-10` · 2026-12-27**
 
-**28 Clone readings give the same finished audio.** From text tokens, saved voice codes and a seed, with nothing replayed, all 2,505,600 samples of 28 signed French Clone recordings matched 3.2.1 on one Mac, watermark included. The signed CLI made 20 of them after the port, with seeds fixed in advance. Trimming and the limiter are the product's own code, unchanged since 3.2.1. No product uses this exact path yet.
+**49 Clone readings give the same finished audio.** All 4,289,760 samples of 49 signed French Clone recordings matched 3.2.1 on one Mac, watermark included. For 21 of them the exact path also analysed the voice sample itself: 11 samples of 1.2 to 59.9 seconds that the port had never seen gave the same speaker values and voice codes. The signed CLI made those takes with seeds fixed in advance. Trimming and the limiter are the product's own code, unchanged since 3.2.1. No product uses this exact path yet.
 
-**Remaining, in order.** 1. Clone encoders. 2. Built-in Voice, Voice Design and audio-only Clone. 3. Ten languages and long-form. 4. iPhone. 5. Speed, memory and energy. The [parity plan](reference/claude-takeover-plan.md#where-the-plan-stands) tracks each part.
+**Remaining, in order.** 1. Built-in Voice, Voice Design and audio-only Clone. 2. Ten languages and long-form. 3. iPhone. 4. Speed, memory and energy. The [parity plan](reference/claude-takeover-plan.md#where-the-plan-stands) tracks each part.
 
 **Maintainer decisions.** Whether an exact match can replace an RF-57 screen, and when the product switches to the exact path.
 

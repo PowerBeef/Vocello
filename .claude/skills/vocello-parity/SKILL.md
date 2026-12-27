@@ -54,6 +54,7 @@ inputs. What decides the result is the build:
 The ported kernels are in `Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/ExactKernels`, and
 `ExactKernelRules` holds the choices. `ExactPrompt`, `ExactTalker`, `ExactPredictor`, `ExactSampler` and
 `ExactGenerator` run them, `ExactMimiDecoder` decodes the codes and `ExactAudioSeal` adds the watermark.
+`ExactSpeakerEncoder` and `ExactMimiEncoder` analyse a new Clone voice.
 Extend these for a new family. Joined steps are safe for plain BF16 operations as long as every separate
 rounding stays. In FP32 a joined step also needs `#pragma METAL fp contract(off)`, or a product and a sum
 become one rounding.

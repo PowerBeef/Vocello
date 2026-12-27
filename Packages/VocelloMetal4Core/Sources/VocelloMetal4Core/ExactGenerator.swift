@@ -1,7 +1,7 @@
 import Foundation
 import Metal
 
-/// Generates the codes of one Clone request as shipped 3.2.1 did, from its prompt
+/// Generates the codes of one request as shipped 3.2.1 did, from its prompt
 /// and seed. Nothing is replayed: each frame reads only what this path produced.
 ///
 /// Not a product path yet. The engine does not call it.
@@ -54,8 +54,9 @@ final class ExactGenerator {
         drawn = try runtime.makeSharedBuffer(byteCount: 8, label: "Exact.Generator.Drawn")
     }
 
-    func run(_ clone: ExactPrompt.Clone, seed: UInt64) throws -> Output {
-        let start = try prompt.build(clone)
+    func run(_ request: ExactPrompt.Request, seed: UInt64) throws -> Output {
+        let start = try prompt.build(request)
+        let width = engine.configuration.hiddenSize
         var random = ExactRandomState(seed: seed)
         var spoken = Set<UInt32>(), frames: [[UInt32]] = []
         talker.reset()
@@ -70,9 +71,11 @@ final class ExactGenerator {
             let rest = try predictor.run(
                 hidden: state.hidden, firstCode: prompt.firstCode(first), bits: (0 ..< predictor.passes).map { _ in random.next() }
             )
+            let next = frames.count * width
+            let text = next < start.following.count ? start.following[next ..< next + width] : start.pad[...]
+            step = (zip(rest.embedding, text).map(ExactLayerBuilder.sum), 1)
             frames.append([first] + rest.codes)
             spoken.insert(first)
-            step = (zip(rest.embedding, start.pad).map(ExactLayerBuilder.sum), 1)
         }
         return Output(frames: frames, ended: false)
     }

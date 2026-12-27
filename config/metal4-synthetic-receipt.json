@@ -10,10 +10,10 @@
     "swift": "6.4.4",
     "xcode": "27.3"
   },
-  "packageSHA256": "3a3c34ee7da10e6ef742d5ea4c90319e71e72db018addb33ba76f59550f5a0a7",
-  "passed": 129,
+  "packageSHA256": "8f144f5a46b11f6e7a9f75fe609d037fa0dbe7e427844738645f0dfa177df490",
+  "passed": 130,
   "schemaVersion": 2,
   "selection": "synthetic",
   "skipped": 0,
-  "testsSHA256": "0e28a6da3c010c2e3c382e04b464dc374800e745b66d67d5fa2911e90657aa8e"
+  "testsSHA256": "1ad2264f4edbf989d97527fcbdc0713d95fd90af78d3c2195507555f1b8b5d03"
 }

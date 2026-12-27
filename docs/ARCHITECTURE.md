@@ -491,7 +491,7 @@ is a typed request refusal.
 #### Exact 3.2.1 path
 
 `VocelloMetal4Core` holds a second path that reproduces 3.2.1's arithmetic for
-[R400-10](ROADMAP.md). `ExactGenerator` builds a Clone prompt with `ExactPrompt`, then runs
+[R400-10](ROADMAP.md). `ExactGenerator` builds the prompt of any mode with `ExactPrompt`, then runs
 `ExactTalker`, `ExactPredictor` and `ExactSampler` until the end token. It keeps BF16 activations and
 cache, draws with Threefry and picks each kernel as MLX did (`ExactKernelRules`). It shares the mapped
 weights, runtime and submission rules of the current engine.

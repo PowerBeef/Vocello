@@ -23,9 +23,9 @@ improve on its readings is out of scope. `config/roadmap.json` assigns the work,
 | Phase | Status on December 27, 2026 |
 | --- | --- |
 | 0. Claude Code harness | Done. See the [setup](development-workflow.md#claude-code-setup-and-tool-routing) |
-| 1. Record every operation | Done for one Clone request. Built-in Voice, Voice Design and audio-only Clone are not recorded |
-| 2. Port kernels by family | Done for Clone with a transcript, from a voice sample and text to finished audio. The other modes remain |
-| 3. Run freely | Started. 49 French Clone readings give the same finished audio as the signed 3.2.1, 21 of them from 11 voices that were new to the port |
+| 1. Record every operation | Done for one Clone request. The other modes needed no recording |
+| 2. Port kernels by family | Done for every mode on GPUs with neural accelerators. The kernels of older chips and iPhones are **next** |
+| 3. Run freely | Started. 78 readings in all modes give the same finished audio as the signed 3.2.1 |
 | 4. Measure and decide | Not started. Needs a maintainer decision |
 
 | Part of the exact path | State |
@@ -33,17 +33,35 @@ improve on its readings is out of scope. `config/roadmap.json` assigns the work,
 | Kernel choice, products, norms, attention, rotary phase, BF16 cache (`ExactTalker`) | Matches |
 | Code Predictor (`ExactPredictor`) | Matches |
 | Threefry keys and top-50 draws (`ExactSampler`) | Matches. Top-p is not ported |
-| Clone prompt and the generation loop (`ExactPrompt`, `ExactGenerator`) | Matches |
+| Prompts of every mode and the generation loop (`ExactPrompt`, `ExactGenerator`) | Match for prompts of 10 rows or more |
 | Mimi decoder in FP32 (`ExactMimiDecoder`) | Matches on GPUs with neural accelerators. Refuses others |
 | Silence trimming and limiter | Match. The product code is unchanged since 3.2.1 |
 | AudioSeal watermark in FP32 (`ExactAudioSeal`) | Matches on GPUs with neural accelerators. Refuses others |
 | Speaker encoder and Mimi encoder for new Clone voices (`ExactSpeakerEncoder`, `ExactMimiEncoder`) | Match for samples of 1.2 to 59.9 seconds. Refuse GPUs without neural accelerators and samples under 0.7 seconds |
-| Built-in Voice, Voice Design and audio-only Clone prompts | **Next** |
-| Rotating cache, prompts under 33 rows, attention for 4,096 rows or more | Not compared |
+| FP32 kernels without neural accelerators (decoder, watermark, both encoders) | **Next**. The BF16 parts have a route, but no such device has run it |
+| Longer decoding steps of iPhones and 8 GB Macs, and pieces of 25 without streaming (`--no-stream`, `vocello batch`) | Not compared |
+| Long-form segments, which stream their text in every mode | Not compared |
+| Rotating cache, attention for 4,096 rows or more | Not compared |
 | 3.2.1 text planning in front of the engine | Not connected. It changes curly apostrophes to straight ones |
 
 "Matches" means bit for bit against recordings on one Mac (`applegpu_g18g`). The exact path is not
 connected to the product, and its speed, memory and energy have not been measured.
+
+### Chips with and without neural accelerators
+
+On December 27 the maintainer decided the order and the aim: use the neural accelerators on every device
+that has them, and keep supporting older devices.
+
+| Device | Kernels that MLX used in 3.2.1 |
+| --- | --- |
+| Mac with an M5 or newer, macOS 26.2 or later | Accelerator kernels |
+| Older Mac, or an older system | Without accelerators |
+| iPhone up to the A19 | Without accelerators, although the A19 has them |
+| iPhone with a newer GPU generation, iOS 26.2 or later | Accelerator kernels |
+
+So 3.2.1 itself can give different samples on two chips, and the reference is 3.2.1 on the same chip.
+On an A19 the aim and the exact match may conflict. Check first whether the accelerator kernels give the same
+bits there. One prompt test on this Mac did, for BF16 products of 520 rows. If they do not, the maintainer decides.
 
 ### What the port has taught
 
@@ -51,7 +69,8 @@ connected to the product, and its speed, memory and energy have not been measure
   recorded bits through Metal 4, so no kernel needs a hand-written imitation. The
   [package guide](../../Packages/VocelloMetal4Core/README.md#exact-321-kernels) lists the settings.
 - **The step size matters as much as the codes.** MLX chose the decoder's kernels from the number of
-  frames in a step, so a port must decode in the steps of 3.2.1: 25 for the voice codes, then 4 and 8.
+  frames in a step, so a port must decode in the steps of 3.2.1. They were longer on iPhones and 8 GB Macs than on
+  the Mac used here (`ExactMimiDecoder.takeSteps`).
   The same holds for the windows of the watermark and the length of a voice sample.
 - **Convolutions can run in parts.** Those of the speech encoder give the same bits in parts of 3.84
   seconds, which saves memory on long voice samples. The kernels still follow the full length.

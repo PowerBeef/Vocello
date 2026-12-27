@@ -34,8 +34,8 @@ All five neural runtime stages execute directly on Metal 4 with IEEE-safe floati
 MLX picks a kernel from the row count, matrix shape, GPU generation and system version, and each
 kernel rounds differently. `ExactKernelRules` makes the same choices, `ExactKernelLibrary` loads the
 kernels and `ExactTalker` runs the 28 layers with BF16 activations and cache. `ExactPredictor` runs
-all passes of a frame in one submission and `ExactSampler` draws the codes. `ExactPrompt` builds a
-Clone prompt from tokens and saved voice codes, and `ExactGenerator` runs the whole loop from a seed
+all passes of a frame in one submission and `ExactSampler` draws the codes. `ExactPrompt` builds the
+prompt of any mode from tokens and the voice, and `ExactGenerator` runs the whole loop from a seed
 until the end token. `ExactMimiDecoder` turns the codes into 24 kHz samples in FP32, and
 `ExactAudioSeal` adds the watermark to the finished reading. For a new Clone voice,
 `ExactSpeakerEncoder` and `ExactMimiEncoder` turn its sample into the speaker values and voice codes.
@@ -56,12 +56,16 @@ The engine does not call this path yet, and no app or packaged CLI contains its 
   it divides by 4,294,967,040. The Talker's draw divides by 2^32. The sort, sum, running sum and
   search are MLX's own.
 - The number of frames in a decoding step selects the kernels too, so `ExactMimiDecoder` must run the
-  steps of 3.2.1: 25 frames at a time for the voice codes, then 4 and 8 at a time for the take
-  (`referenceSteps`, `takeSteps`). It needs a GPU with neural accelerators and refuses others.
+  steps of 3.2.1 (`referenceSteps`, `takeSteps`). The voice codes took 25 frames at a time. A take started with
+  4 on a Mac with more than 10 GB of memory and 7 on an iPhone, iPad or smaller Mac, then took twice as
+  many, or the same number for a Built-in Voice. Only the steps of the larger Macs are compared. It needs a GPU with neural accelerators and refuses others.
 - `ExactAudioSeal` also needs one. It takes samples that were already rounded to 16 bits, because 3.2.1
   read them back from its file, and uses the windows of 3.2.1: 64 frames with 8 more on each side.
   The recurrent layers run over the whole reading.
-- Both encoders take a trimmed 24 kHz sample of 0.7 to 60 seconds and need a GPU with neural
+- `ExactPrompt` has three layouts. A Clone with a transcript puts the text before the voice codes. Built-in
+  Voice and Voice Design read the whole script before they speak. A Clone without a transcript gets one
+  token of the script for each frame, and its sample is not trimmed.
+- Both encoders take a 24 kHz sample of 0.7 to 60 seconds and need a GPU with neural
   accelerators. The whole length selects the kernels: the mel product splits below 2.8 seconds, the
   transformer's last product stops splitting at 41 and the softmax changes at 43.7. `ExactMimiEncoder`
   runs its convolutions in parts of 3.84 seconds with the kernels of the whole, which needs less memory.

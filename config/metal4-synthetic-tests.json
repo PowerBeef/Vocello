@@ -47,6 +47,7 @@
     "ExactKernelTests/testPartsOfAConvolutionMatchTheWhole",
     "ExactKernelTests/testPredictorFollowsTheFP32EngineAndAddsItsEmbeddings",
     "ExactKernelTests/testPredictorRefusesDrawsItCannotReproduce",
+    "ExactKernelTests/testPromptLaysOutTheModesWithoutATranscript",
     "ExactKernelTests/testPromptPlacesAndAddsEveryRow",
     "ExactKernelTests/testPromptRefusesInputsOutsideTheModel",
     "ExactKernelTests/testSamplerKeepsTheFirstOfEveryTieAndDrawsFromTheRunningSum",

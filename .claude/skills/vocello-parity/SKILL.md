@@ -68,6 +68,9 @@ become one rounding.
 - **Inputs.** Give the engine what 3.2.1 gave it. The app first replaced curly apostrophes and quotes
   and normalized the text (`SpokenTextPlanning.swift` at `v3.2.1`). Check token hashes before blaming
   a kernel.
+- **Modes.** 3.2.1 laid out each mode differently, and its decoding steps depended on the mode and the device. Its row counts
+  include tokens that it then dropped, so build the same lists. `r400-10-port-dec27-12/fresh.py` makes the
+  tokens and instructions of every mode, and its test compares finished audio.
 - **Codes before sound.** Audio similarity cannot show whether codes match. Identical codes gave
   correlations from -0.07 to 0.96 while the audio stage was not ported. The signed app also trims silence.
 - **Audio.** Compare the finished samples with the signed recordings, not the files, which carry a date.
@@ -96,7 +99,9 @@ become one rounding.
 - Three attempts on one family without new matches: record it and move to the next family.
 - The accelerator kernel cannot be reproduced on saved prompt inputs: stop and report before
   porting more families.
-- State results per device class. Mac results say nothing about the iPhone.
+- State results per device class. Mac results say nothing about the iPhone. 3.2.1 did not use the
+  accelerators of an A19. The maintainer wants them used wherever a device has them, and older devices
+  supported, so report a conflict between the two instead of choosing.
 
 ## Recording results
 

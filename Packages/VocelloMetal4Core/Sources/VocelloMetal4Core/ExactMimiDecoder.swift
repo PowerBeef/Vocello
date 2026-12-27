@@ -18,8 +18,19 @@ final class ExactMimiDecoder {
     /// The steps in which 3.2.1 decoded the voice codes of a Clone before the take.
     static func referenceSteps(_ frames: Int) -> [Int] { steps(frames, first: largestStep, later: largestStep) }
 
-    /// The steps in which 3.2.1 streamed a Clone take.
-    static func takeSteps(_ frames: Int) -> [Int] { steps(frames, first: 4, later: 8) }
+    /// Frames in the first step of a streamed take in 3.2.1, which depend on the device.
+    enum FirstStep: Int {
+        /// Macs with more than 10 GB of memory.
+        case usual = 4
+        /// iPhones, iPads and smaller Macs. No recording covers these steps yet.
+        case constrained = 7
+    }
+
+    /// The steps in which 3.2.1 streamed a take. Later ones were twice as long as the
+    /// first, except for a Built-in Voice.
+    static func takeSteps(_ frames: Int, first: FirstStep, builtInVoice: Bool) -> [Int] {
+        steps(frames, first: first.rawValue, later: first.rawValue * (builtInVoice ? 1 : 2))
+    }
 
     private static func steps(_ frames: Int, first: Int, later: Int) -> [Int] {
         var steps: [Int] = []

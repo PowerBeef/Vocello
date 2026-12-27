@@ -176,9 +176,12 @@ final class ExactKernelTests: XCTestCase {
 
     func testDecoderStepsFollow321() {
         XCTAssertEqual(ExactMimiDecoder.referenceSteps(170), [25, 25, 25, 25, 25, 25, 20])
-        XCTAssertEqual(ExactMimiDecoder.takeSteps(39), [4, 8, 8, 8, 8, 3])
-        XCTAssertEqual(ExactMimiDecoder.takeSteps(3), [3])
-        XCTAssertEqual(ExactMimiDecoder.takeSteps(0), [])
+        XCTAssertEqual(ExactMimiDecoder.takeSteps(39, first: .usual, builtInVoice: false), [4, 8, 8, 8, 8, 3])
+        XCTAssertEqual(ExactMimiDecoder.takeSteps(14, first: .usual, builtInVoice: true), [4, 4, 4, 2])
+        XCTAssertEqual(ExactMimiDecoder.takeSteps(39, first: .constrained, builtInVoice: false), [7, 14, 14, 4])
+        XCTAssertEqual(ExactMimiDecoder.takeSteps(20, first: .constrained, builtInVoice: true), [7, 7, 6])
+        XCTAssertEqual(ExactMimiDecoder.takeSteps(3, first: .usual, builtInVoice: false), [3])
+        XCTAssertEqual(ExactMimiDecoder.takeSteps(0, first: .usual, builtInVoice: false), [])
     }
 
     func testOnlyAcceleratedPromptRowsLosePhasePrecision() throws {
@@ -1398,11 +1401,21 @@ final class ExactKernelTests: XCTestCase {
         )
     )
 
-    private func clone(text: Int = 40, frames: Int, language: Int32?, speaker: [Float]?) -> ExactPrompt.Clone {
-        ExactPrompt.Clone(
-            role: [1, 2, 3], text: (0 ..< text).map { Int32($0 * 7 % 60) }, language: language, speaker: speaker,
-            codes: (0 ..< frames).map { frame in (0 ..< 4).map { Int32((frame * 4 + $0) * 13 % 40) } }
+    private func clone(text: Int = 40, frames: Int, language: Int32?, speaker: [Float]?) -> ExactPrompt.Request {
+        ExactPrompt.Request(
+            role: Self.role, text: .clone(script(text), codes: Self.codes(frames)), language: language,
+            speaker: speaker.map { .values($0) }
         )
+    }
+
+    private static let role: [Int32] = [1, 2, 3]
+    /// What follows the script in an assistant turn.
+    private static let ending: [Int32] = [9, 3, 1, 2, 3]
+
+    private func script(_ count: Int) -> [Int32] { (0 ..< count).map { Int32($0 * 7 % 60) } }
+
+    private static func codes(_ frames: Int) -> [[Int32]] {
+        (0 ..< frames).map { frame in (0 ..< 4).map { Int32((frame * 4 + $0) * 13 % 40) } }
     }
 
     /// The CPU adds the tables on its own, so a row in the wrong place, a missing
@@ -1447,6 +1460,7 @@ final class ExactKernelTests: XCTestCase {
         // BF16 holds each of these exactly.
         let speaker = (0 ..< width).map { Float($0) / Float(width) - 0.5 }
 
+        let codes = Self.codes(frames)
         for (language, voice) in [(Int32(46), speaker), (nil, speaker), (nil, nil)] as [(Int32?, [Float]?)] {
             let input = clone(text: count, frames: frames, language: language, speaker: voice)
             let output = try prompt.build(input)
@@ -1464,13 +1478,14 @@ final class ExactKernelTests: XCTestCase {
             }
             let voiceRow = 3 + prefix + count + 1
             XCTAssertEqual(row(voiceRow), sum(try table(0, 45), output.pad))
+            XCTAssertTrue(output.following.isEmpty)
             for frame in 0 ..< frames {
-                var total = try table(0, input.codes[frame][0])
-                for group in 1 ..< 4 { total = sum(total, try table(group, input.codes[frame][group])) }
+                var total = try table(0, codes[frame][0])
+                for group in 1 ..< 4 { total = sum(total, try table(group, codes[frame][group])) }
                 XCTAssertEqual(row(voiceRow + 1 + frame), sum(total, output.pad), "frame \(frame)")
             }
 
-            let reference = try engine.embedTextProjected(tokenIDs: input.role + input.text + [63, 62, 61])
+            let reference = try engine.embedTextProjected(tokenIDs: Self.role + script(count) + [63, 62, 61])
             func text(_ index: Int, plus code: Int32? = nil) throws -> [Float] {
                 let added = try code.map { try table(0, $0).map(float) } ?? [Float](repeating: 0, count: width)
                 return zip(reference[index * width ..< (index + 1) * width], added).map { $0 + $1 }
@@ -1485,14 +1500,95 @@ final class ExactKernelTests: XCTestCase {
         return digest
     }
 
+    /// A script given before the speech must stand where the text of a Clone stands,
+    /// without the turn's ending. A streamed one leaves its first token on the codec
+    /// start and hands over the others in order, then the end of the text.
+    @MainActor
+    func testPromptLaysOutTheModesWithoutATranscript() throws {
+        let library = try library(accelerator: false)
+        let engine = try talkerEngine(library.runtime), width = engine.configuration.hiddenSize
+        let prompt = try ExactPrompt(engine: engine, library: library, config: Self.promptConfig)
+        func rows(_ values: [UInt16]) -> [[UInt16]] {
+            stride(from: 0, to: values.count, by: width).map { Array(values[$0 ..< $0 + width]) }
+        }
+        func sum(_ a: [UInt16], _ b: [UInt16]) -> [UInt16] { zip(a, b).map(ExactLayerBuilder.sum) }
+        // A script alone, or an instruction without the role behind it, takes another
+        // kernel than the longer list. So projecting the wrong list changes the rows.
+        let limit = library.rules.rowLimit(inputs: width, outputs: width)
+        let text = script(limit - 5), turn = Self.role + text + Self.ending, instruction = Array(script(limit - 3).reversed())
+        func kernel(_ rows: Int) throws -> ExactKernelRules.Product { try library.rules.product(rows: rows, inputs: width, outputs: width) }
+        XCTAssertNotEqual(try kernel(text.count), try kernel(turn.count))
+        XCTAssertNotEqual(try kernel(instruction.count), try kernel(instruction.count + Self.role.count))
+        func build(_ text: ExactPrompt.Request.Text, instruction: [Int32] = [], speaker: ExactPrompt.Request.Speaker? = .token(17)) throws -> ExactPrompt.Output {
+            try prompt.build(.init(instruction: instruction, role: Self.role, text: text, language: 46, speaker: speaker))
+        }
+        let clone = rows(try build(.clone(turn, codes: Self.codes(1))).embeddings)
+        let whole = try build(.whole(turn)), streamed = try build(.streamed(turn))
+        let opening = 3 + 4 + 1 + 1
+
+        XCTAssertEqual(whole.rows, opening + text.count + 2)
+        XCTAssertTrue(whole.following.isEmpty)
+        let wholeRows = rows(whole.embeddings)
+        XCTAssertEqual(Array(wholeRows[..<opening]), Array(clone[..<opening]))
+        XCTAssertEqual(Array(wholeRows[opening ..< opening + text.count]), Array(clone[opening + 3 ..< opening + 3 + text.count]))
+        // The end of the text, then the codec start.
+        XCTAssertEqual(Array(wholeRows.suffix(2)), Array(clone[opening + turn.count ..< opening + turn.count + 2]))
+
+        XCTAssertEqual(streamed.rows, opening + 1)
+        let start = try prompt.firstCode(45), codecPad = try prompt.firstCode(44)
+        XCTAssertEqual(Array(rows(streamed.embeddings)[..<opening]), Array(clone[..<opening]))
+        let later = rows(streamed.following)
+        XCTAssertEqual(later.count, text.count)
+        for (index, row) in later.enumerated() {
+            XCTAssertEqual(sum(row, codecPad), wholeRows[opening + 1 + index], "later text \(index)")
+        }
+        // The first token never appears among the later rows. Moved to the end, it does.
+        let turned = try build(.streamed(Self.role + text.dropFirst() + text.prefix(1) + Self.ending))
+        XCTAssertEqual(rows(streamed.embeddings).last, sum(rows(turned.following)[text.count - 2], start))
+
+        // An instruction moves every other row down and changes none of them.
+        let instructed = try build(.whole(turn), instruction: instruction)
+        XCTAssertEqual(instructed.rows, instruction.count + whole.rows)
+        XCTAssertEqual(Array(rows(instructed.embeddings)[instruction.count...]), wholeRows)
+        let read = rows(try build(.clone(instruction, codes: Self.codes(1))).embeddings)
+        for index in instruction.indices {
+            XCTAssertEqual(sum(rows(instructed.embeddings)[index], codecPad), read[opening + index], "instruction \(index)")
+        }
+        // A Built-in Voice adds a row of the codec table. Voice Design has no such row.
+        XCTAssertEqual(wholeRows[opening - 2], sum(whole.pad, try prompt.firstCode(17)))
+        let design = rows(try build(.whole(turn), speaker: nil).embeddings)
+        XCTAssertEqual(design, Array(wholeRows[..<(opening - 2)]) + Array(wholeRows[(opening - 1)...]))
+
+        // A script of one token leaves only the end for the first frame.
+        let single = Self.role + text.prefix(1) + Self.ending
+        let short = try build(.streamed(single)), shortWhole = rows(try build(.whole(single)).embeddings)
+        XCTAssertEqual(short.rows, opening + 1)
+        XCTAssertEqual(shortWhole.count, opening + 3)
+        XCTAssertEqual(sum(short.following, codecPad), shortWhole[opening + 1])
+        // From the code that gave the finished audio of 3.2.1 in these modes on this GPU.
+        if library.runtime.device.architecture.name == "applegpu_g18g" {
+            let made = [whole.embeddings, streamed.embeddings, streamed.following, instructed.embeddings]
+            XCTAssertEqual(made.reduce(0xCBF2_9CE4_8422_2325) { Self.digest($0, $1) }, 5_407_507_536_547_474_981)
+        }
+
+        for bad in [Self.role + Self.ending, [1, 2, 4] + text + Self.ending, Self.role + text + [9, 3, 1, 2, 4], []] {
+            XCTAssertThrowsError(try build(.whole(bad)))
+            XCTAssertThrowsError(try build(.streamed(bad)))
+        }
+        XCTAssertThrowsError(try build(.whole(turn), instruction: [64]))
+        XCTAssertThrowsError(try build(.whole(turn), speaker: .token(64)))
+        XCTAssertThrowsError(try build(.clone(text, codes: Self.codes(1)), instruction: instruction))
+    }
+
     @MainActor
     func testPromptRefusesInputsOutsideTheModel() throws {
         let library = try library(accelerator: false)
         let prompt = try ExactPrompt(engine: try talkerEngine(library.runtime), library: library, config: Self.promptConfig)
         let good = clone(frames: 2, language: nil, speaker: nil)
         func refuses(role: [Int32]? = nil, text: [Int32]? = nil, language: Int32? = nil, speaker: [Float]? = nil, codes: [[Int32]]? = nil) {
-            let input = ExactPrompt.Clone(
-                role: role ?? good.role, text: text ?? good.text, language: language, speaker: speaker, codes: codes ?? good.codes
+            let input = ExactPrompt.Request(
+                role: role ?? Self.role, text: .clone(text ?? script(40), codes: codes ?? Self.codes(2)), language: language,
+                speaker: speaker.map { .values($0) }
             )
             XCTAssertThrowsError(try prompt.build(input))
         }
@@ -1540,20 +1636,32 @@ final class ExactKernelTests: XCTestCase {
         XCTAssertNotEqual(try free.run(input, seed: 8).frames, first.frames)
         XCTAssertEqual(try free.run(input, seed: 7).frames, first.frames)
 
+        // Each frame must read only what this path produced. A streamed script adds
+        // its next token to each frame until it ends, then the pad.
         let engine = try talkerEngine(library.runtime, vocabulary: 3_072, endToken: 2_150)
         let prompt = try ExactPrompt(engine: engine, library: library, config: Self.promptConfig)
         let talker = try ExactTalker(engine: engine, library: library)
         let predictor = try ExactPredictor(engine: engine, library: library, settings: .init())
-        let start = try prompt.build(input)
-        var random = ExactRandomState(seed: 7), row = start.embeddings
-        for (index, frame) in first.frames.enumerated() {
-            let state = try talker.run(embeddings: row, rows: index == 0 ? start.rows : 1)
-            _ = random.next()
-            let rest = try predictor.run(
-                hidden: state.hidden, firstCode: prompt.firstCode(frame[0]), bits: (0 ..< 3).map { _ in random.next() }
-            )
-            XCTAssertEqual(rest.codes, Array(frame[1...]), "frame \(index)")
-            row = zip(rest.embedding, start.pad).map(ExactLayerBuilder.sum)
+        let streamed = ExactPrompt.Request(
+            role: Self.role, text: .streamed(Self.role + script(4) + Self.ending), language: 46, speaker: .token(17)
+        )
+        let streamedFrames = try free.run(streamed, seed: 7).frames
+        XCTAssertEqual(streamedFrames.count, 8)
+        for (request, frames, texts) in [(input, first.frames, 0), (streamed, streamedFrames, 4)] {
+            let start = try prompt.build(request), width = engine.configuration.hiddenSize
+            XCTAssertEqual(start.following.count, texts * width)
+            talker.reset()
+            var random = ExactRandomState(seed: 7), row = start.embeddings
+            for (index, frame) in frames.enumerated() {
+                let state = try talker.run(embeddings: row, rows: index == 0 ? start.rows : 1)
+                _ = random.next()
+                let rest = try predictor.run(
+                    hidden: state.hidden, firstCode: prompt.firstCode(frame[0]), bits: (0 ..< 3).map { _ in random.next() }
+                )
+                XCTAssertEqual(rest.codes, Array(frame[1...]), "frame \(index)")
+                let text = index < texts ? Array(start.following[index * width ..< (index + 1) * width]) : start.pad
+                row = zip(rest.embedding, text).map(ExactLayerBuilder.sum)
+            }
         }
 
         // Name a drawn code as the end token. The speech ends there or never draws it.

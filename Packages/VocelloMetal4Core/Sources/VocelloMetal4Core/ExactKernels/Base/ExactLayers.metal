@@ -102,3 +102,25 @@ kernel void vocello_exact_swiglu(
     bfloat activated = x * static_cast<bfloat>(Sigmoid()(x));
     out[i] = activated * up[i];
 }
+
+/// The bias of a projection, added to every row in place.
+kernel void vocello_exact_add_bias(
+    device bfloat* x [[buffer(0)]],
+    device const bfloat* bias [[buffer(1)]],
+    constant uint& width [[buffer(2)]],
+    uint i [[thread_position_in_grid]]) {
+    x[i] = x[i] + bias[i % width];
+}
+
+/// The embedding of a drawn code, also added to the frame's running total.
+kernel void vocello_exact_take_code(
+    device const uint* code [[buffer(0)]],
+    device const bfloat* table [[buffer(1)]],
+    device bfloat* row [[buffer(2)]],
+    device bfloat* total [[buffer(3)]],
+    constant uint& width [[buffer(4)]],
+    uint i [[thread_position_in_grid]]) {
+    bfloat value = table[code[0] * width + i];
+    row[i] = value;
+    total[i] = total[i] + value;
+}

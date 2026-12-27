@@ -2744,13 +2744,13 @@ final class TalkerMetal4Tests: XCTestCase {
         let inter = exactLayout ? 1_024 : (headDim == 128) ? 256 : 128
         let numLayers = numTalkerLayers, numQ = 4, numKV = 2
         let textVocab = 64, vocab = oddVocab ? 65 : 64
-        let cpHidden = withMTP ? ((headDim == 128) ? 64 : 32) : hidden
-        let cpInter = (headDim == 128) ? 128 : 64
+        let cpHidden = exactLayout ? 512 : withMTP ? ((headDim == 128) ? 64 : 32) : hidden
+        let cpInter = exactLayout ? 1_024 : (headDim == 128) ? 128 : 64
         let cpLayers = 2
-        let cpQ = (cpHeadDimOverride == 128) ? 2 : 4
-        let cpKV = (cpHeadDimOverride == 128) ? 1 : 2
-        let cpHeadDim = cpHeadDimOverride ?? ((headDim == 128) ? 16 : (withMTP ? 8 : 16))
-        let cpVocab = predictorVocabulary ?? (oddVocab ? 33 : 32), cpHeads = uniformHeads ? 15 : 3, gs = exactLayout ? 64 : 32
+        let cpQ = exactLayout ? 8 : (cpHeadDimOverride == 128) ? 2 : 4
+        let cpKV = exactLayout ? 4 : (cpHeadDimOverride == 128) ? 1 : 2
+        let cpHeadDim = cpHeadDimOverride ?? (exactLayout ? 128 : (headDim == 128) ? 16 : (withMTP ? 8 : 16))
+        let cpVocab = predictorVocabulary ?? (exactLayout ? 2_048 : oddVocab ? 33 : 32), cpHeads = uniformHeads ? 15 : 3, gs = exactLayout ? 64 : 32
         let headScale: Float = uniformHeads ? 0 : 0.25
 
         addQuant("talker.model.text_embedding", outF: textVocab, inF: hidden, bits: 8, gs: gs, scale: 0.4, forceQuant: true)

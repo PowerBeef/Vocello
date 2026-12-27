@@ -121,29 +121,18 @@ final class ExactTalker {
         _ encoder: any MTL4ComputeCommandEncoder, _ table: any MTL4ArgumentTable,
         plan: Plan, work: Workspace, cache: Cache
     ) {
-        func barrier() {
-            encoder.barrier(
-                afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device
-            )
+        let pass = ExactPass(encoder: encoder, table: table)
+        func barrier() { pass.barrier() }
+        func run(_ dispatch: ExactDispatch, _ buffers: [any MTLBuffer]) { pass.run(dispatch, buffers.map(\.gpuAddress)) }
+        func norm(
+            _ dispatch: ExactDispatch, _ weights: Metal4TalkerEngine.NormWeights, _ x: any MTLBuffer, _ out: any MTLBuffer
+        ) {
+            pass.run(dispatch, [x.gpuAddress, weights.addr, out.gpuAddress])
         }
-        func run(_ dispatch: ExactDispatch, _ buffers: [any MTLBuffer]) {
-            dispatch.encode(encoder, table, buffers.map(\.gpuAddress))
-        }
-        func norm(_ dispatch: ExactDispatch, _ weights: Metal4TalkerEngine.NormWeights, _ x: any MTLBuffer, _ out: any MTLBuffer) {
-            dispatch.encode(encoder, table, [x.gpuAddress, weights.addr, out.gpuAddress])
-        }
-        /// Independent products together, then the partition sums they need.
-        func products(_ list: [(Linear, Metal4TalkerEngine.LinearWeights, x: any MTLBuffer, out: any MTLBuffer, parts: (any MTLBuffer)?)]) {
-            for (linear, weights, x, out, parts) in list {
-                let target = linear.sum == nil ? out : parts ?? out
-                linear.product.encode(encoder, table, Linear.addresses(weights) + [x.gpuAddress, target.gpuAddress])
-            }
-            barrier()
-            let sums = list.filter { $0.0.sum != nil }
-            for (linear, _, _, out, parts) in sums {
-                if let sum = linear.sum, let parts { run(sum, [parts, out]) }
-            }
-            if !sums.isEmpty { barrier() }
+        func products(
+            _ list: [(ExactLinear, Metal4TalkerEngine.LinearWeights, x: any MTLBuffer, out: any MTLBuffer, parts: (any MTLBuffer)?)]
+        ) {
+            pass.products(list.map { ($0.0, $0.1, x: $0.x.gpuAddress, out: $0.out.gpuAddress, parts: $0.parts?.gpuAddress) })
         }
 
         run(plan.rotaryTable, [inverseFrequencies, work.cosine, work.sine])
@@ -244,108 +233,7 @@ final class ExactTalker {
 
 // MARK: - Plan
 
-private extension Metal4TalkerEngine.LinearWeights {
-    /// The kernels read only this from a projection, besides its addresses.
-    func hasFormat(of other: Self) -> Bool {
-        let same = switch (encoding, other.encoding) {
-        case (.q4(_, _, _, let a), .q4(_, _, _, let b)), (.q8(_, _, _, let a), .q8(_, _, _, let b)): a == b
-        default: false
-        }
-        return same && !hasAddBias && !other.hasAddBias
-            && inFeatures == other.inFeatures && outFeatures == other.outFeatures
-    }
-}
-
 extension ExactTalker {
-    /// A quantized product and, when the input is split, the sum of its parts.
-    struct Linear {
-        let product: ExactDispatch
-        let sum: ExactDispatch?
-        let partBytes: Int
-
-        static func addresses(_ weights: Metal4TalkerEngine.LinearWeights) -> [UInt64] {
-            switch weights.encoding {
-            case .q4(let weight, let scales, let biases, _), .q8(let weight, let scales, let biases, _):
-                [weight, scales, biases]
-            case .dense(let weight, _):
-                [weight]
-            }
-        }
-
-        init(
-            _ library: ExactKernelLibrary, _ parameters: ExactParameters,
-            _ weights: Metal4TalkerEngine.LinearWeights, rows: Int
-        ) throws {
-            let bits: Int
-            let groupSize: Int
-            switch weights.encoding {
-            case .q4(_, _, _, let size): (bits, groupSize) = (4, size)
-            case .q8(_, _, _, let size): (bits, groupSize) = (8, size)
-            case .dense: (bits, groupSize) = (0, 0)
-            }
-            guard groupSize == ExactKernelRules.groupSize, !weights.hasAddBias else {
-                throw Metal4Error.invalidInput("Exact Talker requires bias-free projections in groups of 64.")
-            }
-            let (inputs, outputs) = (weights.inFeatures, weights.outFeatures)
-            let suffix = "bfloat16_t_gs_64_b_\(bits)"
-            var fixed = [(5, try parameters.add(Int32(inputs))), (6, try parameters.add(Int32(outputs)))]
-            let choice = try library.rules.product(rows: rows, inputs: inputs, outputs: outputs)
-            if choice != .vector { fixed.append((7, try parameters.add(Int32(rows)))) }
-
-            switch choice {
-            case .vector:
-                product = try ExactDispatch(
-                    try library.pipeline("affine_qmv_fast_\(suffix)_batch_0"), fixed,
-                    groups: (rows, (outputs + 7) / 8, 1), per: (32, 2, 1)
-                )
-                (sum, partBytes) = (nil, 0)
-            case .wide(let count):
-                product = try ExactDispatch(
-                    try library.pipeline("affine_qmv_wide_\(suffix)_nv_\(count)_kl_8_batch_0"), fixed,
-                    groups: ((rows + count - 1) / count, (outputs + 7) / 8, 1), per: (32, 2, 1)
-                )
-                (sum, partBytes) = (nil, 0)
-            case .steel:
-                product = try ExactDispatch(
-                    try library.pipeline("affine_qmm_t_\(suffix)_alN_true_batch_0"), fixed,
-                    groups: (outputs / 32, (rows + 31) / 32, 1), per: (32, 2, 2)
-                )
-                (sum, partBytes) = (nil, 0)
-            case .accelerated(let block):
-                product = try ExactDispatch(
-                    try library.pipeline("affine_qmm_t_nax_\(suffix)_bm\(block)_bn64_bk64_wm2_wn2_alN_true_batch_0"), fixed,
-                    groups: ((outputs + 63) / 64, (rows + block - 1) / block, 1), per: (32, 2, 2)
-                )
-                (sum, partBytes) = (nil, 0)
-            case .split(let count):
-                let stride = rows * outputs
-                fixed += [(8, try parameters.add(Int32(inputs / count))), (9, try parameters.add(Int32(stride)))]
-                product = try ExactDispatch(
-                    try library.pipeline("affine_qmm_t_splitk_\(suffix)_alN_true"), fixed,
-                    groups: (outputs / 32, (rows + 31) / 32, count), per: (32, 2, 2)
-                )
-                // MLX sums fewer than 32 partitions with its small column kernel.
-                guard count < 32 else {
-                    throw Metal4Error.invalidInput("Exact Talker does not support this many partitions.")
-                }
-                let state = try library.pipeline("col_reduce_small_1_reduce_sumbfloat16")
-                let lanes = min(8, min(state.maxTotalThreadsPerThreadgroup / 32, count))
-                sum = try ExactDispatch(
-                    state,
-                    [
-                        (2, try parameters.add(UInt64(count))), (3, try parameters.add(Int64(stride))),
-                        (4, try parameters.add(Int32(1))), (5, try parameters.add(Int64(stride))),
-                        (6, try parameters.add(Int32(1))), (7, try parameters.add(Int32(count))),
-                        (8, try parameters.add(Int64(stride))), (9, try parameters.add(Int32(1))),
-                        (10, try parameters.add(UInt64(1))),
-                    ],
-                    groups: ((stride / 4 + 31) / 32, 1, 1), per: (32, lanes, 1)
-                )
-                partBytes = count * stride * 2
-            }
-        }
-    }
-
     enum AttentionPlan {
         case direct(ExactDispatch, join: ExactDispatch?)
         case twoPass(ExactDispatch, ExactDispatch)
@@ -356,7 +244,7 @@ extension ExactTalker {
         let parameters: ExactParameters
         let rotaryTable, stateNorm, queryNorm, keyNorm: ExactDispatch
         let rotateQuery, rotateKey, storeValues, add, activate: ExactDispatch
-        let query, keyValue, output, expand, contract, head: Linear
+        let query, keyValue, output, expand, contract, head: ExactLinear
         let attention: AttentionPlan
         let mask: (any MTLBuffer)?
         let passBlocks: Int
@@ -370,54 +258,36 @@ extension ExactTalker {
             let fixed = try ExactParameters(talker.runtime)
             parameters = fixed
             let (heads, keyHeads, dim) = (shape.numQHeads, shape.numKVHeads, shape.headDim)
-
-            func rms(rows: Int, width: Int) throws -> ExactDispatch {
-                let threads = (width / 4 + 31) / 32 * 32
-                return try ExactDispatch(
-                    try library.pipeline("rmsbfloat16"),
-                    [
-                        (3, try fixed.add(shape.rmsNormEps)), (4, try fixed.add(UInt32(width))),
-                        (5, try fixed.add(UInt32(1))),
-                    ],
-                    threads: (rows * threads, 1, 1), per: (threads, 1, 1)
-                )
-            }
-            /// Heads, head width, rows reserved for each head, first row to write.
-            func layout(_ heads: Int, _ stride: Int, _ first: Int) throws -> UInt64 {
-                try fixed.add([UInt32(heads), UInt32(dim), UInt32(stride), UInt32(first)])
-            }
-            func elementwise(_ name: String, _ count: Int) throws -> ExactDispatch {
-                try ExactDispatch(library.pipeline(name), threads: (count, 1, 1), per: (256, 1, 1))
-            }
+            let layers = ExactLayerBuilder(library: library, parameters: fixed, epsilon: shape.rmsNormEps)
 
             rotaryTable = try ExactDispatch(
                 library.pipeline("vocello_exact_rotary_table"),
                 [(3, try fixed.add([UInt32(keys - rows), UInt32(dim / 2), library.rules.phaseFactorMask(rows: rows)]))],
                 threads: (dim, rows, 1), per: (dim, 1, 1)
             )
-            stateNorm = try rms(rows: rows, width: shape.hiddenSize)
-            queryNorm = try rms(rows: rows * heads, width: dim)
-            keyNorm = try rms(rows: rows * keyHeads, width: dim)
+            stateNorm = try layers.norm(rows: rows, width: shape.hiddenSize)
+            queryNorm = try layers.norm(rows: rows * heads, width: dim)
+            keyNorm = try layers.norm(rows: rows * keyHeads, width: dim)
             let rotate = try library.pipeline("vocello_exact_rotate")
             rotateQuery = try ExactDispatch(
-                rotate, [(4, try layout(heads, rows, 0))], threads: (dim, rows, heads), per: (dim, 1, 1)
+                rotate, [(4, try layers.layout(heads, dim, stride: rows, first: 0))], threads: (dim, rows, heads), per: (dim, 1, 1)
             )
-            let cached = try layout(keyHeads, capacity, keys - rows)
+            let cached = try layers.layout(keyHeads, dim, stride: capacity, first: keys - rows)
             rotateKey = try ExactDispatch(rotate, [(4, cached)], threads: (dim, rows, keyHeads), per: (dim, 1, 1))
             storeValues = try ExactDispatch(
                 library.pipeline("vocello_exact_split_heads"), [(2, cached)],
                 threads: (dim, rows, keyHeads), per: (dim, 1, 1)
             )
-            add = try elementwise("vocello_exact_add", rows * shape.hiddenSize)
-            activate = try elementwise("vocello_exact_swiglu", rows * shape.intermediateSize)
-            query = try Linear(library, fixed, layer.qProj, rows: rows)
-            keyValue = try Linear(library, fixed, layer.kProj, rows: rows)
-            output = try Linear(library, fixed, layer.oProj, rows: rows)
-            expand = try Linear(library, fixed, layer.gateProj, rows: rows)
-            contract = try Linear(library, fixed, layer.downProj, rows: rows)
-            head = try Linear(library, fixed, talker.engine.codecHead, rows: rows)
+            add = try layers.elementwise("vocello_exact_add", rows * shape.hiddenSize)
+            activate = try layers.elementwise("vocello_exact_swiglu", rows * shape.intermediateSize)
+            query = try ExactLinear(library, fixed, layer.qProj, rows: rows)
+            keyValue = try ExactLinear(library, fixed, layer.kProj, rows: rows)
+            output = try ExactLinear(library, fixed, layer.oProj, rows: rows)
+            expand = try ExactLinear(library, fixed, layer.gateProj, rows: rows)
+            contract = try ExactLinear(library, fixed, layer.downProj, rows: rows)
+            head = try ExactLinear(library, fixed, talker.engine.codecHead, rows: rows)
 
-            let mask = rows > 1 ? try Self.causalMask(talker.runtime, rows: rows) : nil
+            let mask = rows > 1 ? try ExactLayerBuilder.causalMask(talker.runtime, rows: rows) : nil
             self.mask = mask
             let choice = library.rules.attention(rows: rows, keys: keys, queryHeads: heads, keyHeads: keyHeads)
             let scale = 1 / Float(dim).squareRoot()
@@ -425,26 +295,10 @@ extension ExactTalker {
             let headStride = UInt64(capacity * dim), rowStride = UInt64(dim)
             switch choice {
             case .vector:
-                var bound = [
-                    (4, try fixed.add(group)), (5, try fixed.add(Int32(keys))),
-                    (6, try fixed.add(headStride)), (7, try fixed.add(rowStride)),
-                    (8, try fixed.add(headStride)), (9, try fixed.add(rowStride)), (10, try fixed.add(scale)),
-                ]
-                if let mask {
-                    bound += [
-                        (12, mask.gpuAddress), (13, try fixed.add(Int32(1))),
-                        (14, try fixed.add(Int32(rows))), (15, try fixed.add(Int32(0))),
-                    ]
-                }
-                let attention = try ExactDispatch(
-                    library.pipeline("sdpa_vector_bfloat16_t_128_128", Self.vectorConstants(masked: mask != nil)),
-                    bound, groups: (heads, rows, 1), per: (1_024, 1, 1)
+                let attention = try layers.vectorAttention(
+                    heads: heads, keyHeads: keyHeads, dim: dim, rows: rows, keys: keys, capacity: capacity, mask: mask
                 )
-                // One row is already in the layout that the next product reads.
-                self.attention = .direct(attention, join: rows == 1 ? nil : try ExactDispatch(
-                    library.pipeline("vocello_exact_join_heads"), [(2, try layout(heads, rows, 0))],
-                    threads: (dim, rows, heads), per: (dim, 1, 1)
-                ))
+                self.attention = .direct(attention.product, join: attention.join)
                 passBlocks = 0
             case .twoPass(let blocks):
                 // MLX has another first pass for eight query heads per key head.
@@ -454,7 +308,7 @@ extension ExactTalker {
                 let first = try ExactDispatch(
                     library.pipeline(
                         "sdpa_vector_2pass_1_bfloat16_t_128_128",
-                        Self.vectorConstants(masked: false) + [.integer(26, Int32(blocks))]
+                        ExactLayerBuilder.vectorConstants(masked: false) + [.integer(26, Int32(blocks))]
                     ),
                     [
                         (7, try fixed.add(Int32(keys))), (8, try fixed.add(headStride)),
@@ -504,33 +358,6 @@ extension ExactTalker {
                 passBlocks = 0
             }
         }
-
-        private static func vectorConstants(masked: Bool) -> [ExactKernelLibrary.Constant] {
-            [
-                .flag(20, masked), .flag(21, false), .flag(22, false),
-                .flag(23, false), .flag(24, masked), .flag(25, false),
-            ]
-        }
-
-        /// 3.2.1 multiplied "is later" by -1e9 and cast it to BF16, so allowed
-        /// positions hold negative zero.
-        private static func causalMask(_ runtime: Metal4Runtime, rows: Int) throws -> any MTLBuffer {
-            let blocked = ExactTalker.bfloat16(-1e9), allowed = ExactTalker.bfloat16(-0.0)
-            var values = [UInt16](repeating: allowed, count: rows * rows)
-            for row in 0 ..< rows {
-                for column in row + 1 ..< max(rows, row + 1) { values[row * rows + column] = blocked }
-            }
-            return try runtime.makeSharedBuffer(copying: values, label: "Exact.Mask")
-        }
-    }
-
-    /// Nearest BF16 value, ties to even.
-    static func bfloat16(_ value: Float) -> UInt16 {
-        let bits = value.bitPattern
-        guard !value.isNaN else { return 0x7FC0 }
-        let rest = bits & 0xFFFF
-        let top = UInt16(bits >> 16)
-        return rest > 0x8000 || (rest == 0x8000 && top & 1 == 1) ? top + 1 : top
     }
 
     /// Working buffers of one pass, all BF16.

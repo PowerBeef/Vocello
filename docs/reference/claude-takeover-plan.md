@@ -14,7 +14,7 @@ sourceOfTruth:
 **Status, December 26, 2026.** Phase 0 is done, including the removal of the Codex and Antigravity
 files. The [Claude Code setup](development-workflow.md#claude-code-setup-and-tool-routing) describes
 the result. Phase 1 has recorded every operation of one Clone request. Phase 2 has started: the
-ported Talker matches that recording, as the [checkpoint](../development-progress.md#resume-now)
+ported Talker, predictor and random draws match that recording, as the [checkpoint](../development-progress.md#resume-now)
 describes. Phases 3 and 4 still need the decisions listed at the end.
 `config/roadmap.json` assigns the work. The review covered `0bd7112f` and changed no product code.
 

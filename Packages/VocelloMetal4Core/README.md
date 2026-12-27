@@ -33,7 +33,8 @@ All five neural runtime stages execute directly on Metal 4 with IEEE-safe floati
 
 MLX picks a kernel from the row count, matrix shape, GPU generation and system version, and each
 kernel rounds differently. `ExactKernelRules` makes the same choices, `ExactKernelLibrary` loads the
-kernels and `ExactTalker` runs the 28 layers with BF16 activations and cache. The engine does not
+kernels and `ExactTalker` runs the 28 layers with BF16 activations and cache. `ExactPredictor` runs
+all passes of a frame in one submission and `ExactSampler` draws the codes. The engine does not
 call this path yet, and no app or packaged CLI contains its shader bundles.
 
 - `ExactKernels/Upstream/` holds MLX's own MIT-licensed kernel sources from the mlx-swift revision
@@ -46,6 +47,10 @@ call this path yet, and no app or packaged CLI contains its shader bundles.
   rounding that MLX's separate operations had.
 - On accelerator GPUs MLX computed the prompt's rotary phase in TF32, which keeps 11 significant
   bits. One-row steps used full FP32. `ExactKernelRules.phaseFactorMask` keeps that difference.
+- `ExactRandomState` splits one Threefry key for each draw, first the Talker's and then the
+  predictor's. The predictor's draw was a compiled MLX kernel whose constants kept seven digits, so
+  it divides by 4,294,967,040. The Talker's draw divides by 2^32. The sort, sum, running sum and
+  search are MLX's own.
 
 ## Build hygiene and concurrency
 

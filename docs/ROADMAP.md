@@ -28,9 +28,9 @@ Narrative authority: [`docs/development-progress.md`](development-progress.md)
 
 **Progress on `R400-10` · 2026-12-26**
 
-**Talker matches.** `ExactTalker` runs MLX's own kernels, compiled ahead of time, with BF16 activations and cache. Given the recorded 3.2.1 embeddings of one Clone request, all 54 Talker passes (221 and 236 prompt rows, then 52 one-row steps) matched the final state and scores bit for bit on one Mac. Nothing calls this path yet.
+**Talker, predictor and draws match.** `ExactTalker`, `ExactPredictor` and `ExactSampler` run MLX's own kernels, compiled ahead of time. Given the recorded 3.2.1 inputs of one Clone request on one Mac, all 54 Talker passes, all 54 predictor frames (810 codes) and all 53 ordinary Talker draws matched bit for bit. Nothing calls this path yet.
 
-**Next.** Port the predictor, Threefry sampler and prompt embeddings, so that one request generates its own codes. Then the Clone encoders, FP32 Mimi and AudioSeal. See the [parity plan](reference/claude-takeover-plan.md).
+**Next.** Port the prompt's text and code embeddings, so that one request generates its own codes. Then the Clone encoders, FP32 Mimi and AudioSeal. See the [parity plan](reference/claude-takeover-plan.md).
 
 **Still open.** The [independent comparison](reference/metal4-mlx-audio-comparison.md#first-decision-on-the-bounded-mac-comparison) matched 0 of 22 delivered recordings sample for sample. iPhone, other modes, speed, memory and energy are unverified for the new path. Production and QC are unchanged. Keep 3.2.1 public and 4.0 on hold.
 

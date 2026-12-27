@@ -65,12 +65,34 @@ final class ExactKernelTests: XCTestCase {
     }
 
     func testBF16RoundingIsNearestEven() {
-        XCTAssertEqual(ExactTalker.bfloat16(1), 0x3F80)
-        XCTAssertEqual(ExactTalker.bfloat16(-0.0), 0x8000)
-        XCTAssertEqual(ExactTalker.bfloat16(Float(bitPattern: 0x3F80_8000)), 0x3F80)
-        XCTAssertEqual(ExactTalker.bfloat16(Float(bitPattern: 0x3F81_8000)), 0x3F82)
-        XCTAssertEqual(ExactTalker.bfloat16(Float(bitPattern: 0x3F80_8001)), 0x3F81)
-        XCTAssertEqual(ExactTalker.bfloat16(.infinity), 0x7F80)
+        XCTAssertEqual(ExactLayerBuilder.bfloat16(1), 0x3F80)
+        XCTAssertEqual(ExactLayerBuilder.bfloat16(-0.0), 0x8000)
+        XCTAssertEqual(ExactLayerBuilder.bfloat16(Float(bitPattern: 0x3F80_8000)), 0x3F80)
+        XCTAssertEqual(ExactLayerBuilder.bfloat16(Float(bitPattern: 0x3F81_8000)), 0x3F82)
+        XCTAssertEqual(ExactLayerBuilder.bfloat16(Float(bitPattern: 0x3F80_8001)), 0x3F81)
+        XCTAssertEqual(ExactLayerBuilder.bfloat16(.infinity), 0x7F80)
+    }
+
+    /// The first three are the published Random123 vectors. The rest is the start
+    /// of the seed 0 chain that the recorded 3.2.1 warm-up drew.
+    func testRandomStateDrawsTheMLXKeys() {
+        XCTAssertTrue(ExactRandomState.hash((0, 0), (0, 0)) == (0x6B20_0159, 0x99BA_4EFE))
+        XCTAssertTrue(ExactRandomState.hash((.max, .max), (.max, .max)) == (0x1CB9_96FC, 0xBB00_2BE7))
+        XCTAssertTrue(ExactRandomState.hash((0x1319_8A2E, 0x0370_7344), (0x243F_6A88, 0x85A3_08D3)) == (0xC492_3A9C, 0x483D_F7A0))
+        var state = ExactRandomState(seed: 0)
+        XCTAssertEqual((0 ..< 3).map { _ in state.next() }, [0x1AF9_771E, 0x475A_240E, 0xAFCA_C3A2])
+        XCTAssertTrue(ExactRandomState(seed: 0x1_0000_0002).key == (1, 2))
+    }
+
+    func testCompiledDrawsKeepSevenDigits() {
+        let exact = ExactSampler.Constants.arrays, source = ExactSampler.Constants.source
+        XCTAssertEqual(exact.range.divisor, 4_294_967_296)
+        XCTAssertEqual(exact.range.ceiling.bitPattern, 0x3F7F_FFFF)
+        XCTAssertEqual(source.range.divisor, 4_294_967_040)
+        XCTAssertEqual(source.range.ceiling.bitPattern, 0x3F7F_FFFE)
+        XCTAssertEqual(source.temperature(0.9), 0.9)
+        XCTAssertEqual(exact.temperature(1.0 / 3).bitPattern, 0x3EAA_AAAB)
+        XCTAssertEqual(source.temperature(1.0 / 3).bitPattern, 0x3EAA_AAAA)
     }
 
     /// Kernels from the product bundle would run and round differently.
@@ -181,12 +203,12 @@ final class ExactKernelTests: XCTestCase {
             encoding: encoding, addBiasAddr: 0, addBiasIsBF16: false, inFeatures: inputs, outFeatures: outputs
         )
         let parameters = try ExactParameters(runtime)
-        let linear = try ExactTalker.Linear(library, parameters, weights, rows: rows)
+        let linear = try ExactLinear(library, parameters, weights, rows: rows)
         let parts = try runtime.makeSharedBuffer(byteCount: linear.partBytes)
         try runtime.submitAndWait(
             temporaryBuffers: [weight, scales, biases, input, output, parts, parameters.buffer]
         ) { encoder, table in
-            linear.product.encode(encoder, table, ExactTalker.Linear.addresses(weights) + [
+            linear.product.encode(encoder, table, ExactLinear.addresses(weights) + [
                 input.gpuAddress, linear.sum == nil ? output.gpuAddress : parts.gpuAddress,
             ])
             encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
@@ -200,7 +222,7 @@ final class ExactKernelTests: XCTestCase {
             let columns = active(row)
             for out in 0 ..< outputs {
                 let expected = columns.reduce(0) { $0 + code(out, $1) }
-                if unsafe values[row * outputs + out] != ExactTalker.bfloat16(Float(expected)) { wrong += 1 }
+                if unsafe values[row * outputs + out] != ExactLayerBuilder.bfloat16(Float(expected)) { wrong += 1 }
             }
         }
         let choice = try library.rules.product(rows: rows, inputs: inputs, outputs: outputs)
@@ -267,9 +289,9 @@ final class ExactKernelTests: XCTestCase {
             for row in 0 ..< rows {
                 for i in 0 ..< dim {
                     let source = (row * heads + head) * dim, phase = row * dim + i
-                    let direct = ExactTalker.bfloat16(float(x[source + i]) * float(cosine[phase]))
-                    let turned = ExactTalker.bfloat16(float(x[source + (i + dim / 2) % dim]) * float(sine[phase]))
-                    let expected = ExactTalker.bfloat16(float(direct) + float(turned))
+                    let direct = ExactLayerBuilder.bfloat16(float(x[source + i]) * float(cosine[phase]))
+                    let turned = ExactLayerBuilder.bfloat16(float(x[source + (i + dim / 2) % dim]) * float(sine[phase]))
+                    let expected = ExactLayerBuilder.bfloat16(float(direct) + float(turned))
                     if unsafe actual[(head * capacity + first + row) * dim + i] != expected { wrong += 1 }
                 }
             }
@@ -319,7 +341,7 @@ final class ExactKernelTests: XCTestCase {
         var state: UInt64 = 11
         let embeddings: [UInt16] = (0 ..< 272 * hidden).map { _ in
             state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-            return ExactTalker.bfloat16(Float(Int32(truncatingIfNeeded: state >> 32)) / Float(1 << 31))
+            return ExactLayerBuilder.bfloat16(Float(Int32(truncatingIfNeeded: state >> 32)) / Float(1 << 31))
         }
         func rows(_ range: Range<Int>) -> [UInt16] { Array(embeddings[range.lowerBound * hidden ..< range.upperBound * hidden]) }
         func float(_ value: UInt16) -> Float { Float(bitPattern: UInt32(value) << 16) }
@@ -366,5 +388,210 @@ final class ExactKernelTests: XCTestCase {
         _ = try talker.run(embeddings: row, rows: 1)
         XCTAssertThrowsError(try talker.run(embeddings: row + row, rows: 2))
         XCTAssertEqual(talker.offset, 1)
+    }
+
+    // MARK: - Sampler
+
+    private static func digest<T: BinaryInteger>(_ digest: UInt64, _ values: [T]) -> UInt64 {
+        values.reduce(digest) { ($0 ^ UInt64(truncatingIfNeeded: $1)) &* 0x100_0000_01B3 }
+    }
+
+    /// Both sorts against the CPU. Scores come in quarter steps, so most of them tie
+    /// and the top-k edge falls inside a tie: the lower token must win.
+    @MainActor
+    func testSamplerKeepsTheFirstOfEveryTieAndDrawsFromTheRunningSum() throws {
+        let library = try library(accelerator: false)
+        let runtime = library.runtime
+        var state: UInt64 = 5
+        func next() -> Int {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int(state >> 40)
+        }
+        func read<T: BitwiseCopyable>(_ buffer: any MTLBuffer, _ count: Int) -> [T] {
+            unsafe Array(UnsafeBufferPointer(start: buffer.contents().assumingMemoryBound(to: T.self), count: count))
+        }
+        enum Row { case ordinary, suppressed, infinite }
+        var digests: [UInt64] = []
+        for (vocabulary, constants, penalty) in [(2_048, ExactSampler.Constants.source, Float(1)), (3_072, .arrays, 1.05)] {
+            let settings = ExactSampler.Settings(temperature: 0.9, topK: 50, repetitionPenalty: penalty)
+            var digest: UInt64 = 0xCBF2_9CE4_8422_2325
+            let parameters = try ExactParameters(runtime)
+            let sampler = try ExactSampler(library, parameters, vocabulary: vocabulary, settings: settings, constants: constants)
+            let scratch = try sampler.makeScratch(runtime)
+            let draws: [(UInt32, Row)] = [
+                (0, .ordinary), (.max, .ordinary), (0x1234_5678, .ordinary), (0x8000_0000, .ordinary),
+                (0xF000_0001, .ordinary), (0x9000_0000, .suppressed), (0x9000_0000, .infinite),
+            ]
+            for (draw, kind) in draws {
+                let raw = (0 ..< vocabulary).map { token in
+                    let value = Float(next() % 41 - 20) / 4
+                    return kind == .infinite && token % 40 == 7 ? Float.infinity : value
+                }
+                let flags = (0 ..< vocabulary).map { _ in
+                    let flag = UInt8([1, 2, 3, 0, 0, 0, 0, 0][next() % 8])
+                    return kind == .suppressed ? flag | 1 : flag
+                }
+                let logits = try runtime.makeSharedBuffer(copying: raw.map(ExactLayerBuilder.bfloat16))
+                let marks = try runtime.makeSharedBuffer(copying: flags), bits = try runtime.makeSharedBuffer(copying: [draw])
+                let out = try runtime.makeSharedBuffer(byteCount: 8)
+                try runtime.submitAndWait(
+                    temporaryBuffers: scratch.all + [logits, marks, bits, out, parameters.buffer]
+                ) { encoder, table in
+                    sampler.encode(
+                        ExactPass(encoder: encoder, table: table), scratch, logits: logits.gpuAddress,
+                        flags: marks.gpuAddress, bits: bits.gpuAddress, token: out.gpuAddress, point: out.gpuAddress + 4
+                    )
+                }
+                let scores = zip(raw, flags).map { value, flag in
+                    var x = flag & 1 == 1 ? -Float.infinity : value
+                    if flag & 2 == 2 { x = x < 0 ? x * settings.repetitionPenalty : x / settings.repetitionPenalty }
+                    return x / settings.temperature
+                }
+                XCTAssertEqual(read(scratch.scores, vocabulary), scores)
+                let order = (0 ..< vocabulary).sorted { (scores[$0], $1) > (scores[$1], $0) }
+                XCTAssertEqual(read(scratch.order, vocabulary) as [UInt32], order.map(UInt32.init), "\(vocabulary)")
+                XCTAssertEqual(scores[order[49]], scores[order[50]], "the edge must fall inside a tie")
+
+                let probabilities: [Float] = read(scratch.probabilities, vocabulary)
+                let kept = Set(order.prefix(50)), best = scores[order[0]]
+                for token in 0 ..< vocabulary {
+                    // An infinite best score shares the weight between its equals. When
+                    // everything is suppressed, that is the whole vocabulary.
+                    let score = kept.contains(token) ? scores[token] : -.infinity
+                    let expected: Float = best.isInfinite ? (score == best ? 1 : 0) : exp(score - best)
+                    XCTAssertEqual(probabilities[token], expected, accuracy: expected * 3e-7)
+                }
+                let running: [Float] = read(scratch.running, vocabulary), total = (read(scratch.total, 1) as [Float])[0]
+                let sum = probabilities.reduce(0, +)
+                XCTAssertEqual(total, sum, accuracy: sum * 1e-5)
+                XCTAssertEqual(running[0], 0)
+                XCTAssertEqual(running[vocabulary - 1] + probabilities[vocabulary - 1], sum, accuracy: sum * 1e-5)
+                let point = min(Float(draw) / constants.range.divisor, constants.range.ceiling) * total
+                XCTAssertEqual((read(out, 2) as [Float])[1], point)
+                let token = Int((read(out, 1) as [UInt32])[0])
+                XCTAssertEqual(token, (running.firstIndex { $0 > point } ?? vocabulary) - 1)
+                digest = Self.digest(digest, (probabilities + running + [total, point]).map(\.bitPattern))
+            }
+            digests.append(digest)
+        }
+        // The order of the FP32 additions decides these. They come from the code that
+        // reproduced every recorded 3.2.1 draw on this GPU.
+        if runtime.device.architecture.name == "applegpu_g18g" { XCTAssertEqual(digests, [1_174_566_153_410_243_195, 14_328_330_929_664_190_056]) }
+        XCTAssertThrowsError(try ExactSampler(
+            library, ExactParameters(runtime), vocabulary: 2_048, settings: .init(repetitionPenalty: 1.05), constants: .source
+        ))
+    }
+
+    // MARK: - Predictor
+
+    /// The predictor uses MLX's many-row rotary kernel for one row too, because the
+    /// single-row kernel cannot write into the cache. Both must give the same bits.
+    @MainActor
+    func testBothRotaryKernelsAgreeForOneRow() throws {
+        let library = try library(accelerator: false)
+        let runtime = library.runtime
+        let (heads, dim, stride, base) = (8, 128, 17, Float(1_000_000))
+        var state: UInt64 = 3
+        let x: [UInt16] = (0 ..< heads * dim).map { _ in
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return ExactLayerBuilder.bfloat16(Float(Int32(truncatingIfNeeded: state >> 32)) / Float(1 << 28))
+        }
+        let input = try runtime.makeSharedBuffer(copying: x)
+        let parameters = try ExactParameters(runtime)
+        let layers = ExactLayerBuilder(library: library, parameters: parameters, epsilon: 1e-6)
+        for position in 0 ..< stride {
+            let single = try ExactDispatch(
+                library.pipeline("rope_single_bfloat16", [.flag(1, true), .flag(2, false), .flag(3, false)]),
+                [
+                    (2, try parameters.add(Int32(position))), (3, try parameters.add(Float(1))),
+                    (4, try parameters.add(Int64(dim))), (10, try parameters.add(log2(base))),
+                ],
+                threads: (dim / 2, heads, 1), per: (dim / 2, heads, 1)
+            )
+            let many = try layers.rotary(heads: heads, dim: dim, rows: 1, first: position, stride: stride, base: base)
+            let one = try runtime.makeSharedBuffer(byteCount: heads * dim * 2)
+            let cache = try runtime.makeSharedBuffer(byteCount: heads * stride * dim * 2)
+            try runtime.submitAndWait(temporaryBuffers: [input, one, cache, parameters.buffer]) { encoder, table in
+                single.encode(encoder, table, [input.gpuAddress, one.gpuAddress])
+                many.encode(encoder, table, [input.gpuAddress, cache.gpuAddress])
+            }
+            let a = unsafe UnsafeBufferPointer(start: one.contents().assumingMemoryBound(to: UInt16.self), count: heads * dim)
+            let b = unsafe UnsafeBufferPointer(
+                start: cache.contents().assumingMemoryBound(to: UInt16.self), count: heads * stride * dim
+            )
+            var wrong = 0
+            for head in 0 ..< heads {
+                for i in 0 ..< dim where unsafe a[head * dim + i] != b[head * stride * dim + i] { wrong += 1 }
+            }
+            XCTAssertEqual(wrong, 0, "position \(position)")
+            XCTAssertEqual(unsafe Array(a) == x, position == 0)
+        }
+    }
+
+    /// With one kept token both engines pick the best code. The separate FP32
+    /// predictor must pick the same one, or one within BF16 error of it: here a
+    /// single code differs, by two BF16 steps. The CPU checks the embedding sum exactly.
+    @MainActor
+    func testPredictorFollowsTheFP32EngineAndAddsItsEmbeddings() throws {
+        let library = try library(accelerator: false)
+        let engine = try talkerEngine(library.runtime)
+        let shape = engine.configuration, width = shape.hiddenSize
+        func float(_ value: UInt16) -> Float { Float(bitPattern: UInt32(value) << 16) }
+        func row(_ table: Metal4TalkerEngine.EmbeddingWeights, _ index: Int) -> [UInt16] {
+            guard case .dense(let address, isF32: false) = table.encoding else { return [] }
+            let start = Int(address - engine.mapped.buffer.gpuAddress) + index * width * 2
+            return unsafe Array(UnsafeBufferPointer(
+                start: engine.mapped.buffer.contents().advanced(by: start).assumingMemoryBound(to: UInt16.self), count: width
+            ))
+        }
+        let greedy = try ExactPredictor(engine: engine, library: library, settings: .init(topK: 1))
+        let drawing = try ExactPredictor(engine: engine, library: library, settings: .init())
+        var state = ExactRandomState(seed: 9), digest: UInt64 = 0xCBF2_9CE4_8422_2325, drawn = Set<UInt32>()
+        var (compared, agreed) = (0, 0)
+        for frame in 0 ..< 6 {
+            let hidden = (0 ..< width).map { _ in ExactLayerBuilder.bfloat16(Float(Int32(bitPattern: state.next())) / Float(1 << 31)) }
+            let first = row(engine.codecEmbedding, frame * 7), bits = (0 ..< greedy.passes).map { _ in state.next() }
+            let best = try greedy.run(hidden: hidden, firstCode: first, bits: bits)
+            let expected = try engine.runCodePredictor(talkerHidden: hidden.map(float), code0: Int32(frame * 7))
+            // After a different code the passes no longer have the same input.
+            for (pass, code) in best.codes.enumerated() {
+                let scores = greedy.trace(pass: pass).logits.map(float), top = scores.max() ?? 0
+                XCTAssertEqual(scores[Int(code)], top)
+                XCTAssertLessThan(top - scores[Int(expected[pass])], top * 0.05, "frame \(frame), pass \(pass)")
+                compared += 1
+                guard Int32(code) == expected[pass] else { break }
+                agreed += 1
+            }
+            let output = try drawing.run(hidden: hidden, firstCode: first, bits: bits)
+            XCTAssertEqual(output.codes, try drawing.run(hidden: hidden, firstCode: first, bits: bits).codes)
+            var total = first
+            for (pass, code) in output.codes.enumerated() {
+                total = zip(total, row(engine.cpCodecEmbeddings[pass], Int(code))).map { ExactLayerBuilder.bfloat16(float($0) + float($1)) }
+                let trace = drawing.trace(pass: pass)
+                digest = Self.digest(Self.digest(digest, trace.logits), [trace.point.bitPattern])
+            }
+            XCTAssertEqual(output.embedding, total)
+            digest = Self.digest(Self.digest(digest, output.codes), output.embedding)
+            drawn.formUnion(output.codes)
+        }
+        XCTAssertGreaterThan(drawn.count, 12)
+        XCTAssertGreaterThanOrEqual(agreed, compared - 1)
+        // From the code that reproduced the recorded 3.2.1 request on this GPU.
+        if library.runtime.device.architecture.name == "applegpu_g18g" { XCTAssertEqual(digest, 9_150_727_048_637_856_913) }
+    }
+
+    @MainActor
+    func testPredictorRefusesDrawsItCannotReproduce() throws {
+        let library = try library(accelerator: false)
+        let engine = try talkerEngine(library.runtime)
+        for settings in [
+            ExactSampler.Settings(repetitionPenalty: 1.05), .init(topK: 2_048), .init(topK: 0), .init(temperature: 0),
+        ] {
+            XCTAssertThrowsError(try ExactPredictor(engine: engine, library: library, settings: settings), "\(settings)")
+        }
+        let predictor = try ExactPredictor(engine: engine, library: library, settings: .init())
+        let row = [UInt16](repeating: 0x3F80, count: 512)
+        XCTAssertThrowsError(try predictor.run(hidden: row, firstCode: row, bits: [1]))
+        XCTAssertThrowsError(try predictor.run(hidden: [], firstCode: row, bits: [1, 2, 3]))
     }
 }

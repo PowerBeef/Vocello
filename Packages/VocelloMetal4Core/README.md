@@ -34,7 +34,9 @@ All five neural runtime stages execute directly on Metal 4 with IEEE-safe floati
 MLX picks a kernel from the row count, matrix shape, GPU generation and system version, and each
 kernel rounds differently. `ExactKernelRules` makes the same choices, `ExactKernelLibrary` loads the
 kernels and `ExactTalker` runs the 28 layers with BF16 activations and cache. `ExactPredictor` runs
-all passes of a frame in one submission and `ExactSampler` draws the codes. The engine does not
+all passes of a frame in one submission and `ExactSampler` draws the codes. `ExactPrompt` builds a
+Clone prompt from tokens and saved voice codes, and `ExactGenerator` runs the whole loop from a seed
+until the end token. It returns codes, not audio. The engine does not
 call this path yet, and no app or packaged CLI contains its shader bundles.
 
 - `ExactKernels/Upstream/` holds MLX's own MIT-licensed kernel sources from the mlx-swift revision

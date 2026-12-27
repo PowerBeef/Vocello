@@ -103,7 +103,12 @@ kernel void vocello_exact_swiglu(
     out[i] = activated * up[i];
 }
 
-/// The bias of a projection, added to every row in place.
+/// silu(x), in place.
+kernel void vocello_exact_silu(device bfloat* x [[buffer(0)]], uint i [[thread_position_in_grid]]) {
+    x[i] = x[i] * static_cast<bfloat>(Sigmoid()(x[i]));
+}
+
+/// One row to add to every row in place, such as the bias of a projection.
 kernel void vocello_exact_add_bias(
     device bfloat* x [[buffer(0)]],
     device const bfloat* bias [[buffer(1)]],
@@ -123,4 +128,22 @@ kernel void vocello_exact_take_code(
     bfloat value = table[code[0] * width + i];
     row[i] = value;
     total[i] = total[i] + value;
+}
+
+struct ExactTakeParams {
+    uint width;
+    /// Add to the rows already there instead of replacing them.
+    uint adds;
+};
+
+/// Rows of a table, one for each index.
+kernel void vocello_exact_take_rows(
+    device const uint* rows [[buffer(0)]],
+    device const bfloat* table [[buffer(1)]],
+    device bfloat* out [[buffer(2)]],
+    constant ExactTakeParams& p [[buffer(3)]],
+    uint2 pos [[thread_position_in_grid]]) {
+    bfloat value = table[rows[pos.y] * p.width + pos.x];
+    uint i = pos.y * p.width + pos.x;
+    out[i] = p.adds ? out[i] + value : value;
 }

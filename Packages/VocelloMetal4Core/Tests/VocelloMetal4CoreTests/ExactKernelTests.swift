@@ -302,15 +302,17 @@ final class ExactKernelTests: XCTestCase {
     // MARK: - Talker
 
     @MainActor
-    private func talkerEngine(_ runtime: Metal4Runtime, lastLayerAttentionBits: Int = 8) throws -> Metal4TalkerEngine {
+    private func talkerEngine(
+        _ runtime: Metal4Runtime, lastLayerAttentionBits: Int = 8, vocabulary: Int = 64, endToken: Int = 50
+    ) throws -> Metal4TalkerEngine {
         let url = try TalkerMetal4Tests.writeSyntheticTalker(
-            withMTP: true, seed: 0xE4AC_7321, headDim: 128, exactLayout: true,
+            withMTP: true, seed: 0xE4AC_7321, headDim: 128, talkerVocabulary: vocabulary, exactLayout: true,
             lastLayerAttentionBits: lastLayerAttentionBits
         )
         defer { try? FileManager.default.removeItem(at: url) }
         return try Metal4TalkerEngine(
             weightsURL: url, runtime: runtime, mropeSection: [24, 20, 20],
-            codecEosTokenId: 50, codecVocabSize: 48, kvCachePrecision: .fp32
+            codecEosTokenId: endToken, codecVocabSize: min(vocabulary - 16, 2_048), kvCachePrecision: .fp32
         )
     }
 
@@ -593,5 +595,194 @@ final class ExactKernelTests: XCTestCase {
         let row = [UInt16](repeating: 0x3F80, count: 512)
         XCTAssertThrowsError(try predictor.run(hidden: row, firstCode: row, bits: [1]))
         XCTAssertThrowsError(try predictor.run(hidden: [], firstCode: row, bits: [1, 2, 3]))
+    }
+
+    // MARK: - Prompt and free generation
+
+    private static let promptConfig = Metal4Qwen3Config(
+        ttsPadTokenId: 61, ttsBosTokenId: 62, ttsEosTokenId: 63,
+        talkerConfig: .init(
+            codecThinkId: 40, codecNothinkId: 41, codecThinkBosId: 42, codecThinkEosId: 43, codecPadId: 44, codecBosId: 45
+        )
+    )
+
+    private func clone(text: Int = 40, frames: Int, language: Int32?, speaker: [Float]?) -> ExactPrompt.Clone {
+        ExactPrompt.Clone(
+            role: [1, 2, 3], text: (0 ..< text).map { Int32($0 * 7 % 60) }, language: language, speaker: speaker,
+            codes: (0 ..< frames).map { frame in (0 ..< 4).map { Int32((frame * 4 + $0) * 13 % 40) } }
+        )
+    }
+
+    /// The CPU adds the tables on its own, so a row in the wrong place, a missing
+    /// addition or a different order of additions cannot pass. The text rows follow
+    /// the FP32 engine within BF16 error.
+    @MainActor
+    func testPromptPlacesAndAddsEveryRow() throws {
+        let plain = try library(accelerator: false)
+        var digests = [try checkPrompt(plain, text: 40, route: .split(partitions: 8)), try checkPrompt(plain, text: 520, route: .steel)]
+        if try ExactKernelRules(device: plain.runtime.device).usesAccelerator {
+            digests.append(try checkPrompt(try library(accelerator: true), text: 520, route: .accelerated(rowBlock: 64)))
+        }
+        // From the code that reproduced two recorded 3.2.1 prompts on this GPU.
+        if plain.runtime.device.architecture.name == "applegpu_g18g" {
+            XCTAssertEqual(digests, [6_920_195_912_087_687_111, 2_707_513_096_388_628_885, 2_707_513_096_388_628_885])
+        }
+    }
+
+    /// Returns a digest of the prompts built with this many text tokens.
+    @MainActor
+    private func checkPrompt(_ library: ExactKernelLibrary, text count: Int, route: ExactKernelRules.Product) throws -> UInt64 {
+        var digest: UInt64 = 0xCBF2_9CE4_8422_2325
+        let engine = try talkerEngine(library.runtime)
+        let width = engine.configuration.hiddenSize, frames = 5
+        XCTAssertEqual(try library.rules.product(rows: count, inputs: width, outputs: width), route)
+        func float(_ value: UInt16) -> Float { Float(bitPattern: UInt32(value) << 16) }
+        func sum(_ a: [UInt16], _ b: [UInt16]) -> [UInt16] { zip(a, b).map(ExactLayerBuilder.sum) }
+        func table(_ group: Int, _ index: Int32) throws -> [UInt16] {
+            let weights = group == 0 ? engine.codecEmbedding : engine.cpCodecEmbeddings[group - 1]
+            let address = try XCTUnwrap(weights.bfloatTable(width: width))
+            let start = Int(address - engine.mapped.buffer.gpuAddress) + Int(index) * width * 2
+            return unsafe Array(UnsafeBufferPointer(
+                start: engine.mapped.buffer.contents().advanced(by: start).assumingMemoryBound(to: UInt16.self), count: width
+            ))
+        }
+        func close(_ row: [UInt16], _ expected: [Float], _ label: String) {
+            let scale = expected.map(abs).max() ?? 0
+            let error = zip(row, expected).map { abs(float($0) - $1) }.max() ?? .infinity
+            XCTAssertLessThan(error, scale * 0.05, label)
+        }
+        let prompt = try ExactPrompt(engine: engine, library: library, config: Self.promptConfig)
+        // BF16 holds each of these exactly.
+        let speaker = (0 ..< width).map { Float($0) / Float(width) - 0.5 }
+
+        for (language, voice) in [(Int32(46), speaker), (nil, speaker), (nil, nil)] as [(Int32?, [Float]?)] {
+            let input = clone(text: count, frames: frames, language: language, speaker: voice)
+            let output = try prompt.build(input)
+            let opening: [Int32] = language.map { [40, 42, $0, 43] } ?? [41, 42, 43]
+            let prefix = opening.count + (voice == nil ? 0 : 1) + 1
+            XCTAssertEqual(output.rows, 3 + prefix + count + 2 + frames)
+            XCTAssertEqual(output.embeddings.count, output.rows * width)
+            func row(_ index: Int) -> [UInt16] { Array(output.embeddings[index * width ..< (index + 1) * width]) }
+
+            for (index, code) in opening.enumerated() {
+                XCTAssertEqual(row(3 + index), sum(output.pad, try table(0, code)), "opening \(index)")
+            }
+            if let voice {
+                XCTAssertEqual(row(3 + opening.count), sum(output.pad, voice.map { UInt16($0.bitPattern >> 16) }))
+            }
+            let voiceRow = 3 + prefix + count + 1
+            XCTAssertEqual(row(voiceRow), sum(try table(0, 45), output.pad))
+            for frame in 0 ..< frames {
+                var total = try table(0, input.codes[frame][0])
+                for group in 1 ..< 4 { total = sum(total, try table(group, input.codes[frame][group])) }
+                XCTAssertEqual(row(voiceRow + 1 + frame), sum(total, output.pad), "frame \(frame)")
+            }
+
+            let reference = try engine.embedTextProjected(tokenIDs: input.role + input.text + [63, 62, 61])
+            func text(_ index: Int, plus code: Int32? = nil) throws -> [Float] {
+                let added = try code.map { try table(0, $0).map(float) } ?? [Float](repeating: 0, count: width)
+                return zip(reference[index * width ..< (index + 1) * width], added).map { $0 + $1 }
+            }
+            for index in 0 ..< 3 { close(row(index), try text(index), "role \(index)") }
+            for index in 0 ... count { close(row(3 + prefix + index), try text(3 + index, plus: 44), "text \(index)") }
+            close(row(2 + prefix), try text(count + 4, plus: 44), "start")
+            close(output.pad, try text(count + 5), "pad")
+            XCTAssertEqual(try prompt.firstCode(17), try table(0, 17))
+            digest = Self.digest(digest, output.embeddings)
+        }
+        return digest
+    }
+
+    @MainActor
+    func testPromptRefusesInputsOutsideTheModel() throws {
+        let library = try library(accelerator: false)
+        let prompt = try ExactPrompt(engine: try talkerEngine(library.runtime), library: library, config: Self.promptConfig)
+        let good = clone(frames: 2, language: nil, speaker: nil)
+        func refuses(role: [Int32]? = nil, text: [Int32]? = nil, language: Int32? = nil, speaker: [Float]? = nil, codes: [[Int32]]? = nil) {
+            let input = ExactPrompt.Clone(
+                role: role ?? good.role, text: text ?? good.text, language: language, speaker: speaker, codes: codes ?? good.codes
+            )
+            XCTAssertThrowsError(try prompt.build(input))
+        }
+        refuses(role: [1, 2])
+        refuses(text: [])
+        refuses(text: [64])
+        refuses(text: [-1])
+        refuses(language: 64)
+        refuses(speaker: [1])
+        refuses(speaker: [Float](repeating: .nan, count: 512))
+        refuses(codes: [])
+        refuses(codes: [[1, 2, 3]])
+        refuses(codes: [[1, 2], [3, 4]])
+        refuses(codes: [[1, 2, 3, 2_048]])
+        refuses(codes: [[64, 2, 3, 4]])
+        XCTAssertThrowsError(try prompt.firstCode(64))
+        XCTAssertEqual(try prompt.build(good).rows, 3 + 4 + 41 + 1 + 2)
+    }
+
+    func testMarksSuppressControlTokensAndPenaliseSpokenCodes() {
+        let early = ExactGenerator.marks(3_072, end: 2_150, spoken: [7], canEnd: false)
+        XCTAssertEqual(early.indices.filter { early[$0] & 1 == 1 }, Array(2_048 ..< 3_072))
+        XCTAssertEqual(early.indices.filter { early[$0] & 2 == 2 }, [7])
+        let later = ExactGenerator.marks(3_072, end: 2_150, spoken: [], canEnd: true)
+        XCTAssertEqual(later.indices.filter { later[$0] != 0 }, (2_048 ..< 3_072).filter { $0 != 2_150 })
+    }
+
+    /// The test feeds the drawn codes back on its own: the CPU adds their tables and
+    /// the pad, and the predictor gets the keys in the order that 3.2.1 split them.
+    @MainActor
+    func testGeneratorRunsFromItsSeedAndStopsAtTheEndToken() throws {
+        let library = try library(accelerator: false)
+        func generator(end: Int = 2_150, frames: Int = 8) throws -> ExactGenerator {
+            try ExactGenerator(
+                engine: try talkerEngine(library.runtime, vocabulary: 3_072, endToken: end), library: library,
+                config: Self.promptConfig, settings: .init(maximumFrames: frames)
+            )
+        }
+        let input = clone(frames: 5, language: 46, speaker: nil)
+        let free = try generator()
+        let first = try free.run(input, seed: 7)
+        XCTAssertFalse(first.ended)
+        XCTAssertEqual(first.frames.count, 8)
+        XCTAssertTrue(first.frames.allSatisfy { $0.count == 4 && $0.allSatisfy { $0 < 2_048 } })
+        XCTAssertNotEqual(try free.run(input, seed: 8).frames, first.frames)
+        XCTAssertEqual(try free.run(input, seed: 7).frames, first.frames)
+
+        let engine = try talkerEngine(library.runtime, vocabulary: 3_072, endToken: 2_150)
+        let prompt = try ExactPrompt(engine: engine, library: library, config: Self.promptConfig)
+        let talker = try ExactTalker(engine: engine, library: library)
+        let predictor = try ExactPredictor(engine: engine, library: library, settings: .init())
+        let start = try prompt.build(input)
+        var random = ExactRandomState(seed: 7), row = start.embeddings
+        for (index, frame) in first.frames.enumerated() {
+            let state = try talker.run(embeddings: row, rows: index == 0 ? start.rows : 1)
+            _ = random.next()
+            let rest = try predictor.run(
+                hidden: state.hidden, firstCode: prompt.firstCode(frame[0]), bits: (0 ..< 3).map { _ in random.next() }
+            )
+            XCTAssertEqual(rest.codes, Array(frame[1...]), "frame \(index)")
+            row = zip(rest.embedding, start.pad).map(ExactLayerBuilder.sum)
+        }
+
+        // Name a drawn code as the end token. The speech ends there or never draws it.
+        let onThisGPU = library.runtime.device.architecture.name == "applegpu_g18g"
+        let codes = first.frames.map { $0[0] }
+        let stop = try XCTUnwrap((2 ..< codes.count).first { !codes[..<$0].contains(codes[$0]) })
+        let ended = try generator(end: Int(codes[stop])).run(input, seed: 7)
+        XCTAssertEqual(ended.ended, ended.frames.count < 8)
+        XCTAssertFalse(ended.frames.contains { $0[0] == codes[stop] })
+        // Another end token changes which tokens can be drawn, so only this GPU is
+        // known to keep the earlier frames.
+        if onThisGPU { XCTAssertEqual(ended.frames, Array(first.frames[..<stop])) }
+        // Neither of the first two frames can end the speech.
+        for frame in 0 ..< 2 {
+            let early = try generator(end: Int(codes[frame]), frames: 2).run(input, seed: 7)
+            XCTAssertFalse(early.ended)
+            XCTAssertEqual(early.frames.count, 2)
+        }
+        // From the code that reproduced the recorded 3.2.1 request on this GPU.
+        if onThisGPU {
+            XCTAssertEqual(Self.digest(0xCBF2_9CE4_8422_2325, first.frames.flatMap { $0 }), 8_650_896_725_940_759_220)
+        }
     }
 }

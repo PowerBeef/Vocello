@@ -28,11 +28,11 @@ Narrative authority: [`docs/development-progress.md`](development-progress.md)
 
 **Progress on `R400-10` · 2026-12-26**
 
-**Talker, predictor and draws match.** `ExactTalker`, `ExactPredictor` and `ExactSampler` run MLX's own kernels, compiled ahead of time. Given the recorded 3.2.1 inputs of one Clone request on one Mac, all 54 Talker passes, all 54 predictor frames (810 codes) and all 53 ordinary Talker draws matched bit for bit. Nothing calls this path yet.
+**Four Clone requests generate the same codes.** `ExactPrompt` and `ExactGenerator` join the ported Talker, predictor and draws. From text tokens, saved voice codes and a seed, with nothing replayed, all 189 frames (3,024 codes) of four signed French Clone requests matched 3.2.1 on one Mac. Nothing calls this path yet, and its audio stage still differs.
 
-**Next.** Port the prompt's text and code embeddings, so that one request generates its own codes. Then the Clone encoders, FP32 Mimi and AudioSeal. See the [parity plan](reference/claude-takeover-plan.md).
+**Next.** Port the FP32 Mimi decoder, then AudioSeal, the limiter and the Clone encoders. See the [parity plan](reference/claude-takeover-plan.md).
 
-**Still open.** The [independent comparison](reference/metal4-mlx-audio-comparison.md#first-decision-on-the-bounded-mac-comparison) matched 0 of 22 delivered recordings sample for sample. iPhone, other modes, speed, memory and energy are unverified for the new path. Production and QC are unchanged. Keep 3.2.1 public and 4.0 on hold.
+**Still open.** The [independent comparison](reference/metal4-mlx-audio-comparison.md#first-decision-on-the-bounded-mac-comparison) matched 0 of 22 delivered recordings sample for sample. iPhone, other modes and languages, speed, memory and energy are unverified for the new path. Production and QC are unchanged. Keep 3.2.1 public and 4.0 on hold.
 
 - **`R400-10`** (in-flight) — Match 3.2.1 output and retain Metal 4 performance on the same workload.
   gate: Compare independent generations on the same device with identical model files, text, voice or reference, settings and seed. Match the delivery or refusal outcome. For delivered speech, require identical sample rate, channel count, length and every final PCM sample, including complete joined recordings. Exclude file metadata. Similar scores, matching transcripts or replayed codes alone cannot establish parity. Preserve time to first audio, sustained generation speed, peak physical memory and energy efficiency against comparable optimized Metal 4 results. Report unverified cases and performance tradeoffs explicitly. MLX is the reference only.

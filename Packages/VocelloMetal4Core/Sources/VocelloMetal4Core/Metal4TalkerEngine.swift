@@ -533,9 +533,9 @@ public final class Metal4TalkerEngine {
     let codecEmbedTablePtrsBuf: (any MTLBuffer)?
     let codecEmbedSumFlags: UInt32
 
-    private let textEmbedding: EmbeddingWeights
-    private let textProjFC1: LinearWeights
-    private let textProjFC2: LinearWeights
+    let textEmbedding: EmbeddingWeights
+    let textProjFC1: LinearWeights
+    let textProjFC2: LinearWeights
     let codecEmbedding: EmbeddingWeights
     let talkerLayers: [DecoderLayerWeights]
     let talkerNorm: NormWeights

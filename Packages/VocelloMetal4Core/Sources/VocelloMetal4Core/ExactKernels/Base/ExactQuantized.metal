@@ -21,4 +21,5 @@
 
 exact_quantized(4)
 exact_quantized(8)
+instantiate_kernel("affine_dequantize_bfloat16_t_gs_64_b_8", affine_dequantize, bfloat16_t, 64, 8)
 // clang-format on

@@ -100,7 +100,7 @@ copying evidence. Offline triage verifies that the verdict, receipt and summary
 belong to that run. Older receipts lack this extra binding.
 
 The full local synthetic lane requires every test to pass. The independent
-`config/metal4-synthetic-tests.json` roster currently lists 23 CPU and 85
+`config/metal4-synthetic-tests.json` roster currently lists 24 CPU and 88
 hardware-dependent cases. Review it whenever tests move, change names or gain a
 hardware requirement. Full results and replacement receipts must match the entire
 roster. No CPU skip qualifies for hardware fallback. Focused methods must appear

@@ -51,6 +51,23 @@ extension Metal4TalkerEngine.LinearWeights {
     }
 }
 
+extension Metal4TalkerEngine.EmbeddingWeights {
+    /// The address of a BF16 table with rows of this width.
+    func bfloatTable(width: Int) -> UInt64? {
+        guard case .dense(let table, isF32: false) = encoding, dim == width else { return nil }
+        return table
+    }
+}
+
+extension Metal4TalkerEngine {
+    /// Copies bytes of the mapped model file. 3.2.1 read the same rows with a file handle.
+    func copyWeights(at address: UInt64, count: Int, to target: UnsafeMutableRawPointer) {
+        let offset = Int(address - mapped.buffer.gpuAddress)
+        precondition(offset >= 0 && count >= 0 && offset + count <= mapped.buffer.length)
+        _ = unsafe memcpy(target, mapped.buffer.contents().advanced(by: offset), count)
+    }
+}
+
 /// A quantized product and, when the input is split, the sum of its parts.
 struct ExactLinear {
     let product: ExactDispatch
@@ -235,6 +252,12 @@ struct ExactLayerBuilder {
             for column in row + 1 ..< max(rows, row + 1) { values[row * rows + column] = blocked }
         }
         return try runtime.makeSharedBuffer(copying: values, label: "Exact.Mask")
+    }
+
+    /// The sum of two BF16 values, rounded once. FP32 is wide enough that rounding
+    /// its sum to BF16 gives the same bits as a single BF16 addition.
+    static func sum(_ a: UInt16, _ b: UInt16) -> UInt16 {
+        bfloat16(Float(bitPattern: UInt32(a) << 16) + Float(bitPattern: UInt32(b) << 16))
     }
 
     /// Nearest BF16 value, ties to even.

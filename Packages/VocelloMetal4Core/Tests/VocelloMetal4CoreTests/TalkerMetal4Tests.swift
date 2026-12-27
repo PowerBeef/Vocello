@@ -2657,6 +2657,7 @@ final class TalkerMetal4Tests: XCTestCase {
         headDim: Int = 16,
         cpHeadDimOverride: Int? = nil,
         predictorVocabulary: Int? = nil,
+        talkerVocabulary: Int? = nil,
         uniformHeads: Bool = false,
         oddVocab: Bool = false,
         force8ByteDataStart: Bool = false,
@@ -2743,7 +2744,7 @@ final class TalkerMetal4Tests: XCTestCase {
         let hidden = exactLayout ? 512 : (headDim == 128) ? 256 : 64
         let inter = exactLayout ? 1_024 : (headDim == 128) ? 256 : 128
         let numLayers = numTalkerLayers, numQ = 4, numKV = 2
-        let textVocab = 64, vocab = oddVocab ? 65 : 64
+        let textVocab = 64, vocab = talkerVocabulary ?? (oddVocab ? 65 : 64)
         let cpHidden = exactLayout ? 512 : withMTP ? ((headDim == 128) ? 64 : 32) : hidden
         let cpInter = exactLayout ? 1_024 : (headDim == 128) ? 128 : 64
         let cpLayers = 2

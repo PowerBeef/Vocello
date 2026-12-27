@@ -53,10 +53,7 @@ final class ExactPredictor {
             throw Metal4Error.invalidInput("Exact predictor requires BF16 normalisation weights.")
         }
         let passes = engine.cpLMHeads.count
-        embeddings = engine.cpCodecEmbeddings.prefix(passes).compactMap { embedding in
-            guard case .dense(let table, isF32: false) = embedding.encoding, embedding.dim == shape.hiddenSize else { return nil }
-            return table
-        }
+        embeddings = engine.cpCodecEmbeddings.prefix(passes).compactMap { $0.bfloatTable(width: shape.hiddenSize) }
         guard embeddings.count == passes else {
             throw Metal4Error.invalidInput("Exact predictor requires a BF16 embedding table for every code.")
         }

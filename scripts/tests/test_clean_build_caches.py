@@ -1065,6 +1065,58 @@ raise SystemExit(0 if payload.get("_fixtureValid") is True else 1)
         self.assertTrue(paths["old-judge"].exists())
         self.assertFalse(paths["audio"].exists())
 
+    def judging_fixture(self) -> tuple[list[Path], list[Path]]:
+        cache = self.root / "build" / "cache"
+        targets = [cache / "qc" / "models", cache / "qc" / "runtimes", cache / "audio-qc-corpora", cache / "delivery-analysis"]
+        for target in targets:
+            self.write(target / "nested" / "file")
+        kept = [
+            self.write(cache / "qc" / "results" / "score.json"),
+            self.write(cache / "qc" / "work" / "file"),
+            self.write(cache / "xcode" / "macos" / "cache"),
+            self.write(cache / "replay" / "mlx" / "file"),
+            self.write(self.root / "build" / "private" / "qc" / "study" / "voice.wav"),
+        ]
+        return targets, kept
+
+    def test_judging_data_cleanup_removes_only_its_four_folders(self) -> None:
+        targets, kept = self.judging_fixture()
+        self.run_clean("--qc-judging-data", expected=2)
+        self.run_clean("--qc-judging-data", "--routine", "--yes", expected=2)
+        preview = self.run_clean("--qc-judging-data", "--dry-run").stdout
+        listed = [line for line in preview.splitlines() if line.startswith("would-remove:")]
+        self.assertEqual(len(listed), len(targets), preview)
+        for target, line in zip(targets, listed):
+            self.assertIn(f"path={target.resolve()} ", line)
+            self.assertTrue(target.exists())
+
+        self.run_clean("--qc-judging-data", "--yes")
+
+        for target in targets:
+            self.assertFalse(target.exists(), target)
+        for path in kept:
+            self.assertTrue(path.exists(), path)
+        self.run_clean("--qc-judging-data", "--yes")
+
+    def test_judging_data_cleanup_checks_everything_before_removing_anything(self) -> None:
+        targets, _ = self.judging_fixture()
+        lock = self.root / "build" / "cache" / "qc" / "run.lock"
+        with lock.open("a+b") as handle:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            result = self.run_clean("--qc-judging-data", "--yes", expected=1)
+            self.assertIn("a qc.py run holds", result.stderr)
+        with (targets[-1] / "nested" / "file").open("rb"):
+            result = self.run_clean("--qc-judging-data", "--yes", expected=1)
+            self.assertIn("appears to be in use", result.stderr)
+        outside = self.write(Path(self.temporary.name) / "outside" / "file")
+        shutil.rmtree(targets[0])
+        targets[0].symlink_to(outside.parent, target_is_directory=True)
+        result = self.run_clean("--qc-judging-data", "--yes", expected=1)
+        self.assertIn("through a symlink", result.stderr)
+        self.assertTrue(outside.exists())
+        for target in targets[1:]:
+            self.assertTrue((target / "nested" / "file").exists(), target)
+
     def test_symlinked_build_root_cannot_escape_repository(self) -> None:
         outside = Path(self.temporary.name) / "outside"
         self.write(outside / "scratch" / "derived-data" / "foundation" / "payload")

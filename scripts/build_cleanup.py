@@ -69,6 +69,15 @@ CACHE_ALIASES = {
 }
 
 
+# What `--qc-judging-data` removes: a policy entry, and one child of it or the whole entry.
+QC_JUDGING_TARGETS: tuple[tuple[str, str | None], ...] = (
+    ("qc-cache", "models"),
+    ("qc-cache", "runtimes"),
+    ("audio-qc-corpora-cache", None),
+    ("delivery-analysis-cache", None),
+)
+
+
 class CleanupError(RuntimeError):
     pass
 
@@ -1400,6 +1409,35 @@ def remove_qc_v1(cleaner: Cleaner, policy: dict[str, Any]) -> None:
         )
 
 
+def remove_qc_judging_data(cleaner: Cleaner, policy: dict[str, Any]) -> None:
+    """Remove the offline judges' models, runtimes and corpora, and nothing else.
+
+    Cached results, work files and every private study stay. All checks run before
+    the first removal: both audio QC locks are free, no target is reached through a
+    symlink and no process has a file open in one.
+    """
+    entries = {entry["id"]: managed_path(entry) for entry in policy_entries(policy)}
+    targets = [entries[name] / child if child else entries[name] for name, child in QC_JUDGING_TARGETS]
+    for target in targets:
+        relative = target.relative_to(REPO_ROOT).as_posix()
+        if any(path.is_symlink() for path in (target, *target.parents) if REPO_ROOT in path.parents):
+            raise CleanupError(f"refusing to clean through a symlink: {relative}")
+        if target.exists() and not target.is_dir():
+            raise CleanupError(f"judging-data target is not a directory: {relative}")
+    contract = qc_v1_contract(policy)
+    hold = not cleaner.dry_run
+    with exclusive_lock(
+        contract["runLock"], hold=hold,
+        busy=f"a qc.py run holds {contract['runLock'].relative_to(REPO_ROOT)}; retry once it has finished",
+    ), exclusive_lock(
+        contract["analysisLock"], hold=hold, busy="an audio QC analyzer holds the host analysis lock; "
+        "retry once it has finished",
+    ):
+        assert_paths_idle(targets)
+        for target in targets:
+            cleaner.remove(target, reason="qc-judging-data")
+
+
 def remove_external_xcode(cleaner: Cleaner, policy: dict[str, Any]) -> None:
     lsof = shutil.which("lsof")
     for candidate in matching_external_derived_data(policy):
@@ -1447,6 +1485,13 @@ def parse_arguments() -> argparse.Namespace:
         help="remove the retired v1 audio QC models, caches, corpora and evidence that the policy's "
         "qcV1Cleanup names, keeping what QC v2 still links to; --dry-run prints the plan, removal requires --yes",
     )
+    modes.add_argument(
+        "--qc-judging-data",
+        action="store_true",
+        help="remove the offline audio QC judges' models, runtimes and corpora (build/cache/qc/models, "
+        "build/cache/qc/runtimes, build/cache/audio-qc-corpora, build/cache/delivery-analysis); speaker "
+        "corpora cannot be rebuilt by the current tools; --dry-run prints the plan, removal requires --yes",
+    )
     modes.add_argument("--external-xcode", action="store_true")
     modes.add_argument("--clobber", action="store_true")
     parser.add_argument("--ui-keep", type=int, default=1)
@@ -1478,7 +1523,7 @@ def parse_arguments() -> argparse.Namespace:
         for value in (
             args.routine, args.aggressive, args.prune_ui_results, args.dist,
             args.models, bool(args.cache), bool(args.compact_profile_failure),
-            args.prune_confirmation_caches, args.qc_v1, args.external_xcode, args.clobber,
+            args.prune_confirmation_caches, args.qc_v1, args.qc_judging_data, args.external_xcode, args.clobber,
         )
     )
     if args.aggressive and args.routine:
@@ -1493,8 +1538,10 @@ def parse_arguments() -> argparse.Namespace:
         parser.error("--external-xcode and --clobber require --yes")
     if args.qc_v1 and not (args.dry_run or args.yes):
         parser.error("--qc-v1 requires --dry-run to print the plan or --yes to remove")
-    if args.yes and not (args.external_xcode or args.clobber or args.qc_v1):
-        parser.error("--yes is valid only with --external-xcode, --clobber or --qc-v1")
+    if args.qc_judging_data and not (args.dry_run or args.yes):
+        parser.error("--qc-judging-data requires --dry-run to print the plan or --yes to remove")
+    if args.yes and not (args.external_xcode or args.clobber or args.qc_v1 or args.qc_judging_data):
+        parser.error("--yes is valid only with --external-xcode, --clobber, --qc-v1 or --qc-judging-data")
     return args
 
 
@@ -1511,7 +1558,7 @@ def main() -> int:
             (
                 args.routine, args.aggressive, args.prune_ui_results, args.dist,
                 args.models, bool(args.cache), bool(args.compact_profile_failure),
-                args.prune_confirmation_caches, args.qc_v1, args.external_xcode, args.clobber,
+                args.prune_confirmation_caches, args.qc_v1, args.qc_judging_data, args.external_xcode, args.clobber,
             )
         )
         if not any_mode:
@@ -1584,6 +1631,8 @@ def main() -> int:
             prune_confirmation_caches(cleaner, policy, older_than_hours=args.older_than_hours)
         elif args.qc_v1:
             remove_qc_v1(cleaner, policy)
+        elif args.qc_judging_data:
+            remove_qc_judging_data(cleaner, policy)
         elif args.external_xcode:
             remove_external_xcode(cleaner, policy)
         elif args.clobber:

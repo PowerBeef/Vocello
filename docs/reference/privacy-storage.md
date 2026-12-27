@@ -674,6 +674,12 @@ open file and, among the evidence runs, the `qc-takes-*` and `variation-experime
 anything created on or after 2026-10-01. It refuses while a `qc.py` run holds `build/cache/qc/run.lock` or a v1 analyzer holds
 the host analysis lock, and a removal holds both. Its summary counts a hard-linked file once, and
 only when all its links go.
+`--qc-judging-data` removes the offline judges' data: `build/cache/qc/models`,
+`build/cache/qc/runtimes`, `build/cache/audio-qc-corpora` and `build/cache/delivery-analysis`. Cached
+results and private studies stay. `--dry-run` prints the plan and removal needs `--yes`. It refuses
+while an audio QC lock is held, a file is open there or a target is reached through a symlink.
+Offline QC then stops working until the models are fetched again. The speaker corpora also need the
+extractor that left the repository in `5e2d6858`.
 `--models` separately targets the debug app's model store. UI pruning includes smoke,
 benchmark, and model-download lanes: it keeps the latest pass, preserves matching benchmark
 publication-repair evidence, and reduces resolved failures or unrepairable unpublished results to
@@ -760,7 +766,12 @@ That is why the first command ignores missing files. The private record
 `build/private/qc/archives/retired-dec26-01.json` lists every removed path and
 SHA-256, with pinned Hugging Face sources for the official weights and FLEURS
 files. Rebuilding the three weight files is untested. Downloading anything
-again needs approval. After checksum verification,
+again needs approval. On the same day the maintainer approved deleting the offline judges' models,
+runtimes and corpora with `--qc-judging-data`. `retired-dec26-02.json` beside the first record lists
+31,713 of those files with their SHA-256. It names the runtimes only by their lock files. The 1,744
+Clone reference clips that private studies name were copied first to
+`build/private/qc/archives/clone-references-dec26-01/`, which has its own checksum index.
+After checksum verification,
 allow room for the full unpacked group above the reserve. For example,
 `bash build/private/qc/archives/6d3a7b64/restore.sh test recent-static`
 checks a temporary extraction under the native and QC locks. Use `restore` in

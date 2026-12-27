@@ -1,0 +1,2 @@
+# MLX's own sources stay byte for byte as mlx-swift ships them, trailing spaces included.
+Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/ExactKernels/Upstream/** -whitespace

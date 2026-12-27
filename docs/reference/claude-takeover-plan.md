@@ -20,12 +20,12 @@ improve on its readings is out of scope. `config/roadmap.json` assigns the work,
 
 ## Where the plan stands
 
-| Phase | Status on December 26, 2026 |
+| Phase | Status on December 27, 2026 |
 | --- | --- |
 | 0. Claude Code harness | Done. See the [setup](development-workflow.md#claude-code-setup-and-tool-routing) |
 | 1. Record every operation | Done for one Clone request. Built-in Voice, Voice Design and audio-only Clone are not recorded |
-| 2. Port kernels by family | Text and code generation done for transcript-backed Clone. Audio stage and encoders remain |
-| 3. Run freely | Started. Four French Clone requests give the same codes as 3.2.1. No matching audio yet |
+| 2. Port kernels by family | Text, codes and speech decoder done for transcript-backed Clone. AudioSeal, limiter and encoders remain |
+| 3. Run freely | Started. Four French Clone requests give the same codes and the same decoded samples as 3.2.1. The delivered file is not compared yet |
 | 4. Measure and decide | Not started. Needs a maintainer decision |
 
 | Part of the exact path | State |
@@ -34,8 +34,8 @@ improve on its readings is out of scope. `config/roadmap.json` assigns the work,
 | Code Predictor (`ExactPredictor`) | Matches |
 | Threefry keys and top-50 draws (`ExactSampler`) | Matches. Top-p is not ported |
 | Clone prompt and the generation loop (`ExactPrompt`, `ExactGenerator`) | Matches |
-| Mimi decoder in FP32 | **Next** |
-| AudioSeal, limiter and silence trimming | To do |
+| Mimi decoder in FP32 (`ExactMimiDecoder`) | Matches on GPUs with neural accelerators. Refuses others |
+| AudioSeal, limiter and silence trimming | **Next** |
 | Speaker encoder and Mimi encoder for new Clone voices | To do. Saved voices already carry their codes |
 | Built-in Voice, Voice Design and audio-only Clone prompts | To do |
 | Rotating cache, prompts under 33 rows, attention for 4,096 rows or more | Not compared |
@@ -49,6 +49,8 @@ connected to the product, and its speed, memory and energy have not been measure
 - **MLX's own source is enough.** Compiled ahead of time with the right build settings, it gives the
   recorded bits through Metal 4, so no kernel needs a hand-written imitation. The
   [package guide](../../Packages/VocelloMetal4Core/README.md#exact-321-kernels) lists the settings.
+- **The step size matters as much as the codes.** MLX chose the decoder's kernels from the number of
+  frames in a step, so a port must decode in the steps of 3.2.1: 25 for the voice codes, then 4 and 8.
 - **Compare codes, not sound.** Requests with identical codes had audio correlations from -0.07 to
   0.96 while the audio stage differed. Read the codes from a recording of 3.2.1.
 - **Check the inputs first.** Several apparent mismatches came from a curly apostrophe that the 3.2.1
@@ -198,8 +200,8 @@ MIT notice. Do not add MLX to the product. In order:
 5. Mimi decoder in FP32, then AudioSeal and the limiter
 6. Speaker encoder and Mimi encoder, including the 39 differing Clone codes
 
-Steps 1 to 4 are done for transcript-backed Clone. The decoder moved ahead of the encoders because the
-codes now match and saved voices do not need the encoders.
+Steps 1 to 4 and the decoder are done for transcript-backed Clone. The decoder moved ahead of the encoders
+because the codes match and saved voices do not need the encoders.
 
 Once the exact path can make audio, keep it behind one internal setting that is off by default until
 Phase 3 passes. Leave the current path in place for comparison.

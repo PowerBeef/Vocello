@@ -1,7 +1,7 @@
 import Foundation
 import Metal
 
-// Pieces that the exact Talker and the exact predictor share.
+// Pieces that the exact Talker, predictor and speech decoder share.
 
 /// Encodes prepared dispatches into one compute encoder.
 struct ExactPass {
@@ -162,11 +162,69 @@ struct ExactLinear {
     }
 }
 
+/// The number format of a path, with its names in MLX's and Vocello's kernels.
+enum ExactScalar {
+    case bfloat16, float32
+
+    var blockName: String { self == .bfloat16 ? "bfloat16" : "float32" }
+    var vectorName: String { self == .bfloat16 ? "bfloat16_t" : "float" }
+    var suffix: String { self == .bfloat16 ? "" : "_float" }
+}
+
+/// Keys and values of every layer, `[heads, capacity, dim]`. They grow by whole
+/// steps, as MLX's own cache does.
+final class ExactKeyValueCache {
+    private(set) var capacity = 0
+    private(set) var keys: [any MTLBuffer] = []
+    private(set) var values: [any MTLBuffer] = []
+    private var residency: (any MTLResidencySet)?
+    private let runtime: Metal4Runtime
+    private let (layers, heads, rowBytes, step): (Int, Int, Int, Int)
+
+    init(_ runtime: Metal4Runtime, layers: Int, heads: Int, rowBytes: Int, step: Int) {
+        self.runtime = runtime
+        (self.layers, self.heads, self.rowBytes, self.step) = (layers, heads, rowBytes, max(1, step))
+    }
+
+    deinit { reset() }
+
+    func reset() {
+        if let residency { runtime.detachResidencySet(residency) }
+        (residency, keys, values, capacity) = (nil, [], [], 0)
+    }
+
+    /// Makes room for `rows` in all, and keeps the first `used`.
+    func reserve(_ rows: Int, keeping used: Int) throws {
+        guard rows > capacity else { return }
+        let room = (rows + step - 1) / step * step
+        func grow(_ old: [any MTLBuffer], _ label: String) throws -> [any MTLBuffer] {
+            try (0 ..< layers).map { layer in
+                let buffer = try runtime.makeSharedBuffer(byteCount: heads * room * rowBytes, label: label)
+                guard !old.isEmpty else { return buffer }
+                for head in 0 ..< heads {
+                    _ = unsafe memcpy(
+                        buffer.contents().advanced(by: head * room * rowBytes),
+                        old[layer].contents().advanced(by: head * capacity * rowBytes),
+                        used * rowBytes
+                    )
+                }
+                return buffer
+            }
+        }
+        let grownKeys = try grow(keys, "Exact.Keys"), grownValues = try grow(values, "Exact.Values")
+        let set = try runtime.makeResidencySet(buffers: grownKeys + grownValues, label: "Exact.Cache")
+        if let residency { runtime.detachResidencySet(residency) }
+        runtime.attachResidencySet(set)
+        (residency, keys, values, capacity) = (set, grownKeys, grownValues, room)
+    }
+}
+
 /// Prepares the layer kernels, with their fixed parameters in one shared buffer.
 struct ExactLayerBuilder {
     let library: ExactKernelLibrary
     let parameters: ExactParameters
     let epsilon: Float
+    var scalar = ExactScalar.bfloat16
 
     func norm(rows: Int, width: Int) throws -> ExactDispatch {
         let threads = (width / 4 + 31) / 32 * 32
@@ -222,18 +280,53 @@ struct ExactLayerBuilder {
         if let mask {
             bound += [
                 (12, mask.gpuAddress), (13, try parameters.add(Int32(1))),
-                (14, try parameters.add(Int32(rows))), (15, try parameters.add(Int32(0))),
+                (14, try parameters.add(Int32(keys))), (15, try parameters.add(Int32(0))),
             ]
         }
         let product = try ExactDispatch(
-            library.pipeline("sdpa_vector_bfloat16_t_128_128", Self.vectorConstants(masked: mask != nil)),
+            library.pipeline(
+                "sdpa_vector_\(scalar.vectorName)_\(dim)_\(dim)", Self.vectorConstants(masked: mask != nil)
+            ),
             bound, groups: (heads, rows, 1), per: (1_024, 1, 1)
         )
         // One row is already in the layout that the next product reads.
         return (product, rows == 1 ? nil : try ExactDispatch(
-            library.pipeline("vocello_exact_join_heads"), [(2, try layout(heads, dim, stride: rows, first: 0))],
+            library.pipeline("vocello_exact_join_heads\(scalar.suffix)"), [(2, try layout(heads, dim, stride: rows, first: 0))],
             threads: (dim, rows, heads), per: (dim, 1, 1)
         ))
+    }
+
+    /// Attention for more rows, which it writes as `[rows, heads, dim]`.
+    func blockAttention(
+        heads: Int, keyHeads: Int, dim: Int, rows: Int, keys: Int, capacity: Int, mask: any MTLBuffer, accelerated: Bool
+    ) throws -> ExactDispatch {
+        let (queryBlock, keyBlock) = accelerated ? (64, 32) : (32, 16)
+        let shape: [Int32] = [
+            1, Int32(heads), Int32(dim), Int32(rows), Int32(keys), Int32(heads / keyHeads),
+            Int32(bitPattern: (1 / Float(dim).squareRoot()).bitPattern),
+            Int32((rows + queryBlock - 1) / queryBlock), Int32((keys + keyBlock - 1) / keyBlock),
+            Int32(rows / queryBlock), Int32(keys / keyBlock),
+            Int32(rows % queryBlock), Int32(keys % keyBlock), Int32(keys - rows),
+        ]
+        let strides: [Int64] = [
+            Int64(heads * rows * dim), Int64(rows * dim), Int64(dim),
+            Int64(keyHeads * capacity * dim), Int64(capacity * dim), Int64(dim),
+            Int64(keyHeads * capacity * dim), Int64(capacity * dim), Int64(dim),
+            Int64(rows * heads * dim), Int64(dim), Int64(heads * dim),
+        ]
+        let words = shape + strides.flatMap { [Int32(truncatingIfNeeded: $0), Int32(truncatingIfNeeded: $0 >> 32)] }
+        let name = scalar.blockName
+        return try ExactDispatch(
+            library.pipeline(
+                "steel_attention_\(name)_bq\(queryBlock)_bk\(keyBlock)_bd\(dim)_wm4_wn1_mask\(name)",
+                [
+                    .flag(200, rows.isMultiple(of: queryBlock)), .flag(201, keys.isMultiple(of: keyBlock)),
+                    .flag(300, true), .flag(301, false), .flag(302, false),
+                ]
+            ),
+            [(4, try parameters.add(words)), (5, try parameters.add([Int64(0), 0, Int64(keys)])), (6, mask.gpuAddress)],
+            groups: ((rows + queryBlock - 1) / queryBlock, heads, 1), per: (32, 4, 1)
+        )
     }
 
     static func vectorConstants(masked: Bool) -> [ExactKernelLibrary.Constant] {

@@ -36,7 +36,7 @@ kernel rounds differently. `ExactKernelRules` makes the same choices, `ExactKern
 kernels and `ExactTalker` runs the 28 layers with BF16 activations and cache. `ExactPredictor` runs
 all passes of a frame in one submission and `ExactSampler` draws the codes. `ExactPrompt` builds a
 Clone prompt from tokens and saved voice codes, and `ExactGenerator` runs the whole loop from a seed
-until the end token. It returns codes, not audio. The engine does not
+until the end token. `ExactMimiDecoder` turns the codes into 24 kHz samples in FP32. The engine does not
 call this path yet, and no app or packaged CLI contains its shader bundles.
 
 - `ExactKernels/Upstream/` holds MLX's own MIT-licensed kernel sources from the mlx-swift revision
@@ -53,6 +53,11 @@ call this path yet, and no app or packaged CLI contains its shader bundles.
   predictor's. The predictor's draw was a compiled MLX kernel whose constants kept seven digits, so
   it divides by 4,294,967,040. The Talker's draw divides by 2^32. The sort, sum, running sum and
   search are MLX's own.
+- The number of frames in a decoding step selects the kernels too, so `ExactMimiDecoder` must run the
+  steps of 3.2.1: 25 frames at a time for the voice codes, then 4 and 8 at a time for the take
+  (`referenceSteps`, `takeSteps`). It needs a GPU with neural accelerators and refuses others.
+- An error before the GPU starts leaves the decoder's state unchanged. After a GPU failure the runtime
+  refuses all work, so a new runtime and decoder are needed.
 
 ## Build hygiene and concurrency
 

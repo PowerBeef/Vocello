@@ -19,21 +19,12 @@ final class ExactTalker {
 
     static let cacheStep = 256
 
-    private let cacheStep: Int
     private let engine: Metal4TalkerEngine
     private let library: ExactKernelLibrary
     private let runtime: Metal4Runtime
     private let inverseFrequencies: any MTLBuffer
-    private var cache: Cache?
+    private let cache: ExactKeyValueCache
     private(set) var offset = 0
-
-    /// BF16 keys and values for each layer, `[heads, capacity, headDim]`.
-    private struct Cache {
-        let capacity: Int
-        let keys: [any MTLBuffer]
-        let values: [any MTLBuffer]
-        let residency: any MTLResidencySet
-    }
 
     init(engine: Metal4TalkerEngine, library: ExactKernelLibrary, cacheStep: Int = ExactTalker.cacheStep) throws {
         let shape = engine.configuration
@@ -58,7 +49,9 @@ final class ExactTalker {
             throw Metal4Error.invalidInput("Exact Talker requires BF16 normalisation weights.")
         }
         self.engine = engine
-        self.cacheStep = max(1, cacheStep)
+        self.cache = ExactKeyValueCache(
+            engine.runtime, layers: shape.numLayers, heads: shape.numKVHeads, rowBytes: shape.headDim * 2, step: cacheStep
+        )
         self.library = library
         self.runtime = engine.runtime
 
@@ -76,11 +69,8 @@ final class ExactTalker {
         self.inverseFrequencies = frequencies
     }
 
-    deinit { reset() }
-
     func reset() {
-        if let cache { runtime.detachResidencySet(cache.residency) }
-        cache = nil
+        cache.reset()
         offset = 0
     }
 
@@ -98,15 +88,15 @@ final class ExactTalker {
             throw Metal4Error.invalidInput("Exact Talker sequence is longer than the model allows.")
         }
         engine.wake()
-        let cache = try reserve(offset + rows)
+        try cache.reserve(offset + rows, keeping: offset)
         let plan = try Plan(self, rows: rows, keys: offset + rows, capacity: cache.capacity)
         let work = try Workspace(runtime, shape, rows: rows, plan: plan, embeddings: embeddings)
 
         try runtime.submitAndWait(
             temporaryBuffers: work.buffers + [plan.parameters.buffer, inverseFrequencies],
-            retainedBuffers: [engine.mapped.buffer]
+            retainedBuffers: [engine.mapped.buffer] + cache.keys + cache.values
         ) { encoder, table in
-            encode(encoder, table, plan: plan, work: work, cache: cache)
+            encode(encoder, table, plan: plan, work: work)
         }
         offset += rows
         return Output(
@@ -119,7 +109,7 @@ final class ExactTalker {
 
     private func encode(
         _ encoder: any MTL4ComputeCommandEncoder, _ table: any MTL4ArgumentTable,
-        plan: Plan, work: Workspace, cache: Cache
+        plan: Plan, work: Workspace
     ) {
         let pass = ExactPass(encoder: encoder, table: table)
         func barrier() { pass.barrier() }
@@ -185,40 +175,6 @@ final class ExactTalker {
         norm(plan.stateNorm, engine.talkerNorm, work.state, work.norm)
         barrier()
         products([(plan.head, engine.codecHead, work.norm, work.logits, work.partsA)])
-    }
-
-    // MARK: - Cache
-
-    private func reserve(_ rows: Int) throws -> Cache {
-        if let cache, cache.capacity >= rows { return cache }
-        let shape = engine.configuration
-        let capacity = (rows + cacheStep - 1) / cacheStep * cacheStep
-        let rowBytes = shape.headDim * 2
-        func make(_ old: [any MTLBuffer]?, _ label: String) throws -> [any MTLBuffer] {
-            try (0 ..< shape.numLayers).map { layer in
-                let buffer = try runtime.makeSharedBuffer(
-                    byteCount: shape.numKVHeads * capacity * rowBytes, label: label
-                )
-                if let old, let previous = cache {
-                    for head in 0 ..< shape.numKVHeads {
-                        _ = unsafe memcpy(
-                            buffer.contents().advanced(by: head * capacity * rowBytes),
-                            old[layer].contents().advanced(by: head * previous.capacity * rowBytes),
-                            offset * rowBytes
-                        )
-                    }
-                }
-                return buffer
-            }
-        }
-        let keys = try make(cache?.keys, "Exact.Keys")
-        let values = try make(cache?.values, "Exact.Values")
-        let residency = try runtime.makeResidencySet(buffers: keys + values, label: "Exact.Cache")
-        if let cache { runtime.detachResidencySet(cache.residency) }
-        runtime.attachResidencySet(residency)
-        let grown = Cache(capacity: capacity, keys: keys, values: values, residency: residency)
-        cache = grown
-        return grown
     }
 
     private static func lastRow(of buffer: any MTLBuffer, rows: Int, width: Int) -> [UInt16] {
@@ -291,7 +247,6 @@ extension ExactTalker {
             self.mask = mask
             let choice = library.rules.attention(rows: rows, keys: keys, queryHeads: heads, keyHeads: keyHeads)
             let scale = 1 / Float(dim).squareRoot()
-            let group = Int32(heads / keyHeads)
             let headStride = UInt64(capacity * dim), rowStride = UInt64(dim)
             switch choice {
             case .vector:
@@ -327,32 +282,9 @@ extension ExactTalker {
                 guard let mask else {
                     throw Metal4Error.invalidInput("Exact Talker prompt attention requires its mask.")
                 }
-                let (queryBlock, keyBlock) = choice == .accelerated ? (64, 32) : (32, 16)
-                let shapeInfo: [Int32] = [
-                    1, Int32(heads), Int32(dim), Int32(rows), Int32(keys), group, Int32(bitPattern: scale.bitPattern),
-                    Int32((rows + queryBlock - 1) / queryBlock), Int32((keys + keyBlock - 1) / keyBlock),
-                    Int32(rows / queryBlock), Int32(keys / keyBlock),
-                    Int32(rows % queryBlock), Int32(keys % keyBlock), Int32(keys - rows),
-                ]
-                let strides: [Int64] = [
-                    Int64(heads * rows * dim), Int64(rows * dim), Int64(dim),
-                    Int64(keyHeads * capacity * dim), Int64(capacity * dim), Int64(dim),
-                    Int64(keyHeads * capacity * dim), Int64(capacity * dim), Int64(dim),
-                    Int64(rows * heads * dim), Int64(dim), Int64(heads * dim),
-                ]
-                let words = shapeInfo + strides.flatMap {
-                    [Int32(truncatingIfNeeded: $0), Int32(truncatingIfNeeded: $0 >> 32)]
-                }
-                let attention = try ExactDispatch(
-                    library.pipeline(
-                        "steel_attention_bfloat16_bq\(queryBlock)_bk\(keyBlock)_bd128_wm4_wn1_maskbfloat16",
-                        [
-                            .flag(200, rows.isMultiple(of: queryBlock)), .flag(201, keys.isMultiple(of: keyBlock)),
-                            .flag(300, true), .flag(301, false), .flag(302, false),
-                        ]
-                    ),
-                    [(4, try fixed.add(words)), (5, try fixed.add([Int64(0), 0, Int64(rows)])), (6, mask.gpuAddress)],
-                    groups: ((rows + queryBlock - 1) / queryBlock, heads, 1), per: (32, 4, 1)
+                let attention = try layers.blockAttention(
+                    heads: heads, keyHeads: keyHeads, dim: dim, rows: rows, keys: keys, capacity: capacity,
+                    mask: mask, accelerated: choice == .accelerated
                 )
                 self.attention = .direct(attention, join: nil)
                 passBlocks = 0

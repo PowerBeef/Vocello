@@ -30,6 +30,8 @@ MLX_LICENSE = Path("Source/Cmlx/mlx/LICENSE")
 # Entry points used by ExactKernels/Base and ExactKernels/Accelerator. Their
 # relative includes are followed, so this list names only what we include.
 ENTRY_POINTS = (
+    "gemv.h",
+    "layer_norm.metal",
     "quantized.h",
     "quantized_nax.h",
     "quantized_utils.h",
@@ -43,8 +45,13 @@ ENTRY_POINTS = (
     "sort.h",
     "steel/attn/kernels/steel_attention.h",
     "steel/attn/kernels/steel_attention_nax.h",
+    "steel/conv/conv.h",
+    "steel/conv/kernels/steel_conv.h",
     "steel/gemm/gemm.h",
     "steel/gemm/gemm_nax.h",
+    "steel/gemm/kernels/steel_gemm_fused_nax.h",
+    "steel/gemm/kernels/steel_gemm_splitk.h",
+    "steel/gemm/kernels/steel_gemm_splitk_nax.h",
     "unary_ops.h",
     "utils.h",
 )

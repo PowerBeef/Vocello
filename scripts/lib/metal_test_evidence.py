@@ -19,7 +19,13 @@ INSTALLED_PARITY = "AudioSealMetal4Tests/testRealInstalledAudioSealMatchesMLXCPU
 SYNTHETIC_PARITY = "AudioSealMetal4Tests/testSyntheticGeneratorMatchesMLXCPUGoldenAndWindowedParityAndEdgeCases"
 NAX_TEST = "MimiCodecMetal4Tests/testApple10NAXMimiKernelsMatchCPUAndTiledReferenceAndResistTF32Drift"
 # These need the neural accelerators. A Metal 4 Mac without them still runs the rest.
-ACCELERATOR_TESTS = (NAX_TEST, "ExactKernelTests/testAcceleratorProductsComputeTheProduct")
+ACCELERATOR_TESTS = (
+    NAX_TEST,
+    "ExactKernelTests/testAcceleratorProductsComputeTheProduct",
+    "ExactKernelTests/testDecoderProductsComputeTheProduct",
+    "ExactKernelTests/testDecoderStepsCarryTheirState",
+    "ExactKernelTests/testTiledProductsMatchTheWholeProduct",
+)
 # Both functions require a Metal 4 device. The first compiles and inspects
 # the actual bundled shaders, the second dispatches the GPU known-answer test.
 GPU_TESTS = (

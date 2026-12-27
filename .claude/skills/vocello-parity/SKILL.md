@@ -53,8 +53,9 @@ inputs. What decides the result is the build:
 
 The ported kernels are in `Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/ExactKernels`, and
 `ExactKernelRules` holds the choices. `ExactPrompt`, `ExactTalker`, `ExactPredictor`, `ExactSampler`
-and `ExactGenerator` run them. Extend these for a new family. Joined steps are safe for plain BF16 operations as long as
-every separate rounding stays.
+and `ExactGenerator` run them, and `ExactMimiDecoder` decodes the codes. Extend these for a new family. Joined steps are
+safe for plain BF16 operations as long as every separate rounding stays. In FP32 a joined step also needs
+`#pragma METAL fp contract(off)`, or a product and a sum become one rounding.
 
 ## Comparing with 3.2.1
 
@@ -67,6 +68,8 @@ every separate rounding stays.
   a kernel.
 - **Codes before sound.** Audio similarity cannot show whether codes match. Identical codes gave
   correlations from -0.07 to 0.96 while the audio stage was not ported. The signed app also trims silence.
+- **Audio.** Compare the hash of every decoding step with the recording, in the steps of 3.2.1. The test
+  in `r400-10-port-dec27-05` goes from tokens and seed to decoded samples for the four recorded requests.
 - **After a change** to an `Exact*` file, repeat the replay under a new study ID.
 
 ## Running a study

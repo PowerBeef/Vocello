@@ -1,10 +1,11 @@
 import Foundation
 import Metal
 
-/// The kernel that MLX in shipped 3.2.1 chose for each quantized product and
+/// The kernel that MLX in shipped 3.2.1 chose for each product, convolution and
 /// attention call. Different kernels round differently, so the choice is part of
-/// the result. Ported from `quantized.cpp` and `scaled_dot_product_attention.cpp`
-/// of the pinned MLX; see `docs/reference/mlx-guide.md`.
+/// the result. Ported from `quantized.cpp`, `matmul.cpp`, `conv.cpp` and
+/// `scaled_dot_product_attention.cpp` of the pinned MLX; see
+/// `docs/reference/mlx-guide.md`.
 struct ExactKernelRules: Sendable, Equatable {
     /// GPU generation from the architecture name, such as 18 in `applegpu_g18g`.
     let generation: Int
@@ -82,6 +83,48 @@ struct ExactKernelRules: Sendable, Equatable {
             throw Metal4Error.invalidInput("Exact kernels do not support this projection shape.")
         }
         return .accelerated(rowBlock: rows <= 32 ? 32 : 64)
+    }
+
+    enum DenseProduct: Equatable, Sendable {
+        /// One matrix-vector product.
+        case vector
+        /// The input width cut into parts whose results are summed.
+        case split(block: Int, inputBlock: Int, part: Int)
+        case whole(rowBlock: Int, inputBlock: Int)
+    }
+
+    /// The FP32 products of the speech decoder. Other shapes and GPUs without the
+    /// accelerator path take kernels that no recording covers yet.
+    func denseProduct(rows: Int, inputs: Int, outputs: Int) throws -> DenseProduct {
+        guard usesAccelerator else {
+            throw Metal4Error.invalidInput("Exact FP32 products require a GPU with neural accelerators.")
+        }
+        guard rows > 0, inputs > 64, inputs.isMultiple(of: 64), outputs >= 64, outputs.isMultiple(of: 32) else {
+            throw Metal4Error.invalidInput("Exact kernels do not support this FP32 product.")
+        }
+        if rows == 1 {
+            guard inputs < 16 * outputs, outputs < 4_096 else {
+                throw Metal4Error.invalidInput("Exact kernels do not support this FP32 product.")
+            }
+            return .vector
+        }
+        let widest = max(rows, outputs)
+        if inputs >= 3 * widest || (widest <= 1_024 && inputs > 2 * widest) {
+            let small = (rows + outputs) / 2 < 512 || inputs <= 4_096
+            let part = inputs <= 1_024 ? inputs / 2 : inputs <= 2_048 ? 1_024 : inputs <= 4_096 ? 2_048 : 4_096
+            return .split(block: small ? 64 : 128, inputBlock: small ? 256 : 512, part: part)
+        }
+        guard size == "s" || size == "d" else { return .whole(rowBlock: 128, inputBlock: 512) }
+        return .whole(rowBlock: 64, inputBlock: inputs >= 8_192 && inputs > rows + outputs ? 64 : 256)
+    }
+
+    /// Tile sizes of an FP32 convolution: output rows, then output channels.
+    func convolutionBlocks(rows: Int, inputs: Int, outputs: Int) throws -> (rows: Int, outputs: Int) {
+        guard rows > 0, inputs >= 64, inputs.isMultiple(of: 16), outputs > 0,
+              outputs <= 16 || (outputs >= 64 && outputs.isMultiple(of: 16)) else {
+            throw Metal4Error.invalidInput("Exact kernels do not support this convolution.")
+        }
+        return (rows >= 8_192 ? 64 : 32, outputs <= 16 ? 8 : 64)
     }
 
     /// Bits of each FP32 factor that MLX kept in the rotary phase product. For

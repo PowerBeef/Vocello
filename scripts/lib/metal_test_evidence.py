@@ -25,6 +25,7 @@ ACCELERATOR_TESTS = (
     "ExactKernelTests/testDecoderProductsComputeTheProduct",
     "ExactKernelTests/testDecoderStepsCarryTheirState",
     "ExactKernelTests/testTiledProductsMatchTheWholeProduct",
+    "ExactKernelTests/testWatermarkFollowsTheProductEngine",
 )
 # Both functions require a Metal 4 device. The first compiles and inspects
 # the actual bundled shaders, the second dispatches the GPU known-answer test.

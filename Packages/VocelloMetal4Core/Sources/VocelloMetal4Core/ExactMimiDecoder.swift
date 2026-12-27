@@ -170,6 +170,8 @@ final class ExactMimiDecoder {
 // MARK: - Network
 
 extension ExactMimiDecoder {
+    typealias Upsampling = ExactUpsampling
+
     struct Dense {
         let inputs, outputs: Int
         let weight: UInt64
@@ -181,14 +183,6 @@ extension ExactMimiDecoder {
         let inputs, outputs, taps, dilation: Int
         let filter, bias, history: UInt64
         var padding: Int { (taps - 1) * dilation }
-    }
-
-    /// A transposed convolution that turns each row into `stride` rows.
-    struct Upsampling {
-        let inputs, outputs, taps, stride: Int
-        let filter, bias: UInt64
-        /// The last row of the step before, when the filter spans two rows.
-        let context: UInt64?
     }
 
     struct Snake {
@@ -434,15 +428,15 @@ extension ExactMimiDecoder {
 
 extension ExactMimiDecoder {
     /// Encodes one streaming step. All arrays are FP32 `[rows, channels]`.
-    private struct Step {
+    private struct Step: ExactFloatSteps {
         let decoder: ExactMimiDecoder
         let work: Workspace
         let pass: ExactPass
         let layers: ExactLayerBuilder
 
+        var scratch: any MTLBuffer { work.scratch }
+        var parts: any MTLBuffer { work.parts }
         private var network: Network { decoder.network }
-        private var library: ExactKernelLibrary { decoder.library }
-        private var parameters: ExactParameters { layers.parameters }
 
         /// Leaves the samples in `work.b`.
         func run(codes: any MTLBuffer, mask: (any MTLBuffer)?, keys: Int) throws {
@@ -643,19 +637,6 @@ extension ExactMimiDecoder {
             )
         }
 
-        private func multiply(
-            _ choice: ExactKernelRules.DenseProduct, _ source: UInt64, _ weight: UInt64, _ bias: UInt64?,
-            _ out: UInt64, _ rows: Int, inputs: Int, outputs: Int
-        ) throws {
-            let product = try ExactDenseProduct(
-                library, parameters, choice, rows: rows, inputs: inputs, outputs: outputs, biased: bias != nil
-            )
-            guard product.partBytes <= work.parts.length else {
-                throw Metal4Error.invalidInput("A split product exceeds its buffer.")
-            }
-            product.encode(pass, x: source, weight: weight, bias: bias, out: out, parts: work.parts.gpuAddress)
-        }
-
         /// `source` keeps room for the layer's history in front of its `rows` new rows.
         private func convolve(_ layer: Convolution, _ source: UInt64, _ out: UInt64, _ rows: Int) throws {
             let history = layer.padding * layer.inputs
@@ -668,31 +649,6 @@ extension ExactMimiDecoder {
             )
             if history > 0 { try copy(source.floats(rows * layer.inputs), layer.history, history) }
             if layer.bias != 0 { try addBias(layer.bias, to: out, rows, layer.outputs) }
-        }
-
-        /// MLX lays out the input of every output row, then multiplies. This does the
-        /// same in tiles of whole kernel blocks, which bounds the memory it takes.
-        private func upsample(_ layer: Upsampling, _ source: UInt64, _ out: UInt64, _ rows: Int) throws {
-            let count = (rows - 1) * layer.stride + layer.taps
-            let width = layer.taps * layer.inputs
-            let choice = try library.rules.denseProduct(rows: count, inputs: width, outputs: layer.outputs)
-            let fit = work.scratch.length / (width * 4)
-            let tile = fit >= count ? count : fit / 128 * 128
-            for first in stride(from: 0, to: count, by: tile) {
-                let part = min(tile, count - first)
-                try dispatch(
-                    "vocello_exact_unfold", [source, work.scratch.gpuAddress],
-                    [(2, try parameters.add([
-                        UInt32(layer.inputs), UInt32(layer.stride), UInt32(rows), UInt32(first),
-                    ]))],
-                    threads: (layer.inputs, layer.taps, part), per: (64, 2, 2)
-                )
-                try multiply(
-                    choice, work.scratch.gpuAddress, layer.filter, nil, out.floats(first * layer.outputs), part,
-                    inputs: width, outputs: layer.outputs
-                )
-            }
-            try addBias(layer.bias, to: out, count, layer.outputs)
         }
 
         private func activate(_ snake: Snake, _ source: UInt64, _ out: UInt64, _ rows: Int) throws {
@@ -709,38 +665,5 @@ extension ExactMimiDecoder {
                 "vocello_exact_add_scaled", [out, source, scale], rows * width, [(3, try parameters.add(UInt32(width)))]
             )
         }
-
-        private func addBias(_ bias: UInt64, to out: UInt64, _ rows: Int, _ width: Int) throws {
-            try each("vocello_exact_add_bias_float", [out, bias], rows * width, [(2, try parameters.add(UInt32(width)))])
-        }
-
-        private func copy(_ source: UInt64, _ out: UInt64, _ count: Int) throws {
-            try each("vocello_exact_copy", [source, out], count)
-        }
-
-        // MARK: Dispatches, each followed by a barrier
-
-        private func each(
-            _ name: String, _ arrays: [UInt64], _ count: Int, _ fixed: [(index: Int, address: UInt64)] = []
-        ) throws {
-            try dispatch(name, arrays, fixed, threads: (count, 1, 1), per: (256, 1, 1))
-        }
-
-        private func dispatch(
-            _ name: String, _ arrays: [UInt64], _ fixed: [(index: Int, address: UInt64)],
-            threads: (Int, Int, Int), per group: (Int, Int, Int)
-        ) throws {
-            step(try ExactDispatch(library.pipeline(name), fixed, threads: threads, per: group), arrays)
-        }
-
-        private func step(_ dispatch: ExactDispatch, _ arrays: [UInt64]) {
-            pass.run(dispatch, arrays)
-            pass.barrier()
-        }
     }
-}
-
-private extension UInt64 {
-    /// The address of an FP32 value that many places further.
-    func floats(_ count: Int) -> UInt64 { self + UInt64(count * 4) }
 }

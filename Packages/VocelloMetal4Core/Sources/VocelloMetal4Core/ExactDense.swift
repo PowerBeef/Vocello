@@ -1,7 +1,8 @@
 import Foundation
 import Metal
 
-// FP32 products and convolutions of the speech decoder, dispatched as MLX did.
+// FP32 products and convolutions of the speech decoder and the watermark, dispatched
+// as MLX did.
 
 /// `x` times a transposed weight, plus a bias when the layer has one.
 struct ExactDenseProduct {
@@ -110,14 +111,16 @@ struct ExactDenseProduct {
 }
 
 extension ExactLayerBuilder {
-    /// A convolution without padding from `[rows, inputs]`, bound as input, filter and output.
-    func convolution(rows: Int, inputs: Int, outputs: Int, taps: Int, dilation: Int) throws -> ExactDispatch {
+    /// A convolution without padding to `[rows, outputs]`, bound as input, filter and output.
+    func convolution(
+        rows: Int, inputs: Int, outputs: Int, taps: Int, dilation: Int = 1, stride: Int = 1
+    ) throws -> ExactDispatch {
         let block = try library.rules.convolutionBlocks(rows: rows, inputs: inputs, outputs: outputs)
-        let source = rows + (taps - 1) * dilation
+        let source = (rows - 1) * stride + (taps - 1) * dilation + 1
         let (c, o, step) = (Int32(inputs), Int32(outputs), Int32(inputs * dilation))
         let shape: [Int32] = [
             1, c, o, Int32(source), 1, Int32(taps), 1, Int32(rows), 1,
-            1, 1, 0, 0, Int32(dilation), 1, 1, 1, 0,
+            Int32(stride), 1, 0, 0, Int32(dilation), 1, 1, 1, 0,
             Int32(source) * c, 0, c, 0, 0, 0, 1, 0,
             Int32(taps) * c, 0, c, 0, 0, 0, 1, 0,
             Int32(rows) * o, 0, o, 0, 0, 0, 1, 0,
@@ -125,13 +128,14 @@ extension ExactLayerBuilder {
         ]
         let across = (outputs + block.outputs - 1) / block.outputs, down = (rows + block.rows - 1) / block.rows
         let tiles: [Int32] = [
-            Int32(rows), o, Int32(taps) * c, Int32(taps * inputs / 16),
+            Int32(rows), o, Int32(taps) * c, Int32((taps * inputs + 15) / 16),
             0, step, 16 - Int32(taps - 1) * step, Int32(across), Int32(down), 0,
         ]
         let (tall, wide) = block.outputs == 8 ? (4, 1) : (2, 2)
         return try ExactDispatch(
             library.pipeline(
-                "implicit_gemm_conv_2d_float32_bm\(block.rows)_bn\(block.outputs)_bk16_wm\(tall)_wn\(wide)_channel_l_filter_s"
+                "implicit_gemm_conv_2d_float32_bm\(block.rows)_bn\(block.outputs)_bk16_wm\(tall)_wn\(wide)"
+                    + (inputs == 1 ? "_channel_1_filter_l" : "_channel_l_filter_s")
             ),
             [(3, try parameters.add(shape)), (4, try parameters.add(tiles))],
             groups: (across, down, 1), per: (32, wide, tall)
@@ -166,4 +170,95 @@ extension ExactLayerBuilder {
             threads: (32, rows, 1), per: (32, 1, 1)
         )
     }
+}
+
+/// A transposed convolution that turns each row into `stride` rows.
+struct ExactUpsampling {
+    let inputs, outputs, taps, stride: Int
+    let filter, bias: UInt64
+    /// The last row of the step before, when a streamed filter spans two rows.
+    let context: UInt64?
+}
+
+/// Encodes FP32 layers over `[rows, channels]`. Each dispatch ends with a barrier.
+protocol ExactFloatSteps {
+    var pass: ExactPass { get }
+    var layers: ExactLayerBuilder { get }
+    /// Space for the laid out input of an upsampling, and for the parts of a split product.
+    var scratch: any MTLBuffer { get }
+    var parts: any MTLBuffer { get }
+}
+
+extension ExactFloatSteps {
+    var library: ExactKernelLibrary { layers.library }
+    var parameters: ExactParameters { layers.parameters }
+
+    func multiply(
+        _ choice: ExactKernelRules.DenseProduct, _ source: UInt64, _ weight: UInt64, _ bias: UInt64?,
+        _ out: UInt64, _ rows: Int, inputs: Int, outputs: Int
+    ) throws {
+        let product = try ExactDenseProduct(
+            library, parameters, choice, rows: rows, inputs: inputs, outputs: outputs, biased: bias != nil
+        )
+        guard product.partBytes <= parts.length else {
+            throw Metal4Error.invalidInput("A split product exceeds its buffer.")
+        }
+        product.encode(pass, x: source, weight: weight, bias: bias, out: out, parts: parts.gpuAddress)
+    }
+
+    /// MLX lays out the input of every output row, then multiplies. This does the
+    /// same in tiles of whole kernel blocks, which bounds the memory it takes.
+    func upsample(_ layer: ExactUpsampling, _ source: UInt64, _ out: UInt64, _ rows: Int) throws {
+        let count = (rows - 1) * layer.stride + layer.taps
+        let width = layer.taps * layer.inputs
+        let choice = try library.rules.denseProduct(rows: count, inputs: width, outputs: layer.outputs)
+        let fit = scratch.length / (width * 4)
+        let tile = fit >= count ? count : fit / 128 * 128
+        for first in stride(from: 0, to: count, by: tile) {
+            let part = min(tile, count - first)
+            try dispatch(
+                "vocello_exact_unfold", [source, scratch.gpuAddress],
+                [(2, try parameters.add([
+                    UInt32(layer.inputs), UInt32(layer.stride), UInt32(rows), UInt32(first),
+                ]))],
+                threads: (layer.inputs, layer.taps, part), per: (64, 2, 2)
+            )
+            try multiply(
+                choice, scratch.gpuAddress, layer.filter, nil, out.floats(first * layer.outputs), part,
+                inputs: width, outputs: layer.outputs
+            )
+        }
+        try addBias(layer.bias, to: out, count, layer.outputs)
+    }
+
+    func addBias(_ bias: UInt64, to out: UInt64, _ rows: Int, _ width: Int) throws {
+        try each("vocello_exact_add_bias_float", [out, bias], rows * width, [(2, try parameters.add(UInt32(width)))])
+    }
+
+    func copy(_ source: UInt64, _ out: UInt64, _ count: Int) throws {
+        try each("vocello_exact_copy", [source, out], count)
+    }
+
+    func each(
+        _ name: String, _ arrays: [UInt64], _ count: Int, _ fixed: [(index: Int, address: UInt64)] = []
+    ) throws {
+        try dispatch(name, arrays, fixed, threads: (count, 1, 1), per: (256, 1, 1))
+    }
+
+    func dispatch(
+        _ name: String, _ arrays: [UInt64], _ fixed: [(index: Int, address: UInt64)],
+        threads: (Int, Int, Int), per group: (Int, Int, Int)
+    ) throws {
+        step(try ExactDispatch(library.pipeline(name), fixed, threads: threads, per: group), arrays)
+    }
+
+    func step(_ dispatch: ExactDispatch, _ arrays: [UInt64]) {
+        pass.run(dispatch, arrays)
+        pass.barrier()
+    }
+}
+
+extension UInt64 {
+    /// The address of an FP32 value that many places further.
+    func floats(_ count: Int) -> UInt64 { self + UInt64(count * 4) }
 }

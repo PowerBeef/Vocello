@@ -140,25 +140,34 @@ struct ExactLinear {
                 try library.pipeline("affine_qmm_t_splitk_\(suffix)_alN_true"), fixed,
                 groups: (outputs / 32, (rows + 31) / 32, count), per: (32, 2, 2)
             )
-            // MLX sums fewer than 32 partitions with its small column kernel.
-            guard count < 32 else {
-                throw Metal4Error.invalidInput("Exact kernels do not support this many partitions.")
-            }
-            let state = try library.pipeline("col_reduce_small_1_reduce_sumbfloat16")
-            let lanes = min(8, min(state.maxTotalThreadsPerThreadgroup / 32, count))
-            sum = try ExactDispatch(
-                state,
-                [
-                    (2, try parameters.add(UInt64(count))), (3, try parameters.add(Int64(stride))),
-                    (4, try parameters.add(Int32(1))), (5, try parameters.add(Int64(stride))),
-                    (6, try parameters.add(Int32(1))), (7, try parameters.add(Int32(count))),
-                    (8, try parameters.add(Int64(stride))), (9, try parameters.add(Int32(1))),
-                    (10, try parameters.add(UInt64(1))),
-                ],
-                groups: ((stride / 4 + 31) / 32, 1, 1), per: (32, lanes, 1)
-            )
+            sum = try ExactDispatch.columnSums(library, parameters, "bfloat16", rows: count, width: stride)
             partBytes = count * stride * 2
         }
+    }
+}
+
+extension ExactDispatch {
+    /// The sum of each column of `[rows, width]`, bound as input and output.
+    static func columnSums(
+        _ library: ExactKernelLibrary, _ parameters: ExactParameters, _ scalar: String, rows: Int, width: Int
+    ) throws -> ExactDispatch {
+        // MLX sums fewer than 32 rows with its small column kernel.
+        guard rows < 32 else {
+            throw Metal4Error.invalidInput("Exact kernels do not support a column sum over this many rows.")
+        }
+        let state = try library.pipeline("col_reduce_small_1_reduce_sum\(scalar)")
+        let lanes = min(8, min(state.maxTotalThreadsPerThreadgroup / 32, rows))
+        return try ExactDispatch(
+            state,
+            [
+                (2, try parameters.add(UInt64(rows))), (3, try parameters.add(Int64(width))),
+                (4, try parameters.add(Int32(1))), (5, try parameters.add(Int64(width))),
+                (6, try parameters.add(Int32(1))), (7, try parameters.add(Int32(rows))),
+                (8, try parameters.add(Int64(width))), (9, try parameters.add(Int32(1))),
+                (10, try parameters.add(UInt64(1))),
+            ],
+            groups: (((width + 3) / 4 + 31) / 32, 1, 1), per: (32, lanes, 1)
+        )
     }
 }
 

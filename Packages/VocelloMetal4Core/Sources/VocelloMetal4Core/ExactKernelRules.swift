@@ -93,13 +93,13 @@ struct ExactKernelRules: Sendable, Equatable {
         case whole(rowBlock: Int, inputBlock: Int)
     }
 
-    /// The FP32 products of the speech decoder. Other shapes and GPUs without the
-    /// accelerator path take kernels that no recording covers yet.
+    /// The FP32 products of the speech decoder and the watermark. Other shapes and GPUs
+    /// without the accelerator path take kernels that no recording covers yet.
     func denseProduct(rows: Int, inputs: Int, outputs: Int) throws -> DenseProduct {
         guard usesAccelerator else {
             throw Metal4Error.invalidInput("Exact FP32 products require a GPU with neural accelerators.")
         }
-        guard rows > 0, inputs > 64, inputs.isMultiple(of: 64), outputs >= 64, outputs.isMultiple(of: 32) else {
+        guard rows > 0, inputs > 64, inputs.isMultiple(of: 64), outputs > 0, outputs.isMultiple(of: 32) else {
             throw Metal4Error.invalidInput("Exact kernels do not support this FP32 product.")
         }
         if rows == 1 {
@@ -120,11 +120,13 @@ struct ExactKernelRules: Sendable, Equatable {
 
     /// Tile sizes of an FP32 convolution: output rows, then output channels.
     func convolutionBlocks(rows: Int, inputs: Int, outputs: Int) throws -> (rows: Int, outputs: Int) {
-        guard rows > 0, inputs >= 64, inputs.isMultiple(of: 16), outputs > 0,
-              outputs <= 16 || (outputs >= 64 && outputs.isMultiple(of: 16)) else {
+        // MLX has other kernels for two to four inputs.
+        guard rows > 0, inputs == 1 || (inputs > 0 && inputs.isMultiple(of: 16)), outputs > 0,
+              outputs <= 16 || outputs.isMultiple(of: 16) else {
             throw Metal4Error.invalidInput("Exact kernels do not support this convolution.")
         }
-        return (rows >= 8_192 ? 64 : 32, outputs <= 16 ? 8 : 64)
+        let block = rows >= 8_192 && inputs >= 64 ? 64 : 32
+        return (block, outputs <= 16 ? 8 : block == 64 || outputs >= 64 ? 64 : 32)
     }
 
     /// Bits of each FP32 factor that MLX kept in the rotary phase product. For

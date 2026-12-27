@@ -81,6 +81,62 @@ final class ExactKernelTests: XCTestCase {
         XCTAssertThrowsError(try mac.convolutionBlocks(rows: 8, inputs: 256, outputs: 24))
     }
 
+    /// Every shape here appears in a recorded 3.2.1 watermark until the split of short windows.
+    func testWatermarkChoicesMatchTheRecorded321Requests() throws {
+        let mac = try rules("applegpu_g18g")
+        for (rows, inputs, outputs, block) in [
+            (23_040, 1, 32, (32, 32)), (23_040, 32, 16, (32, 8)), (23_040, 16, 32, (32, 32)), (11_520, 32, 64, (32, 64)),
+            (11_520, 64, 32, (64, 64)), (8_000, 64, 32, (32, 32)), (2_880, 64, 128, (32, 64)), (302, 512, 128, (32, 64)),
+            (23_040, 32, 1, (32, 8)),
+        ] {
+            XCTAssertTrue(try mac.convolutionBlocks(rows: rows, inputs: inputs, outputs: outputs) == block, "\(rows) \(inputs) \(outputs)")
+        }
+        XCTAssertEqual(
+            try mac.denseProduct(rows: 584, inputs: 8_192, outputs: 256), .split(block: 64, inputBlock: 256, part: 4_096)
+        )
+        for (rows, inputs, outputs) in [(302, 512, 2_048), (2_885, 2_560, 128), (11_524, 1_024, 64), (23_042, 256, 32)] {
+            XCTAssertEqual(
+                try mac.denseProduct(rows: rows, inputs: inputs, outputs: outputs), .whole(rowBlock: 128, inputBlock: 512)
+            )
+        }
+        // A last window of 25 frames or less makes MLX split the second upsampling too.
+        for (frames, splits) in [(25, true), (26, false)] {
+            XCTAssertEqual(
+                try mac.denseProduct(rows: (frames * 8 - 1) * 5 + 10, inputs: 2_560, outputs: 128),
+                splits ? .split(block: 64, inputBlock: 256, part: 2_048) : .whole(rowBlock: 128, inputBlock: 512)
+            )
+        }
+        // The third splits only in a reading of three frames or less.
+        for (frames, splits) in [(3, true), (4, false)] {
+            XCTAssertEqual(
+                try mac.denseProduct(rows: (frames * 40 - 1) * 4 + 8, inputs: 1_024, outputs: 64),
+                splits ? .split(block: 64, inputBlock: 256, part: 512) : .whole(rowBlock: 128, inputBlock: 512)
+            )
+        }
+        // Max and Ultra GPUs use smaller blocks, but split in the same way.
+        for name in ["applegpu_g18s", "applegpu_g18d"] {
+            let large = try rules(name)
+            XCTAssertEqual(
+                try large.denseProduct(rows: 584, inputs: 8_192, outputs: 256), .split(block: 64, inputBlock: 256, part: 4_096)
+            )
+            for (rows, inputs, outputs) in [(302, 512, 2_048), (2_885, 2_560, 128), (23_042, 256, 32)] {
+                XCTAssertEqual(
+                    try large.denseProduct(rows: rows, inputs: inputs, outputs: outputs), .whole(rowBlock: 64, inputBlock: 256)
+                )
+            }
+        }
+        XCTAssertThrowsError(try mac.convolutionBlocks(rows: 8, inputs: 2, outputs: 32))
+    }
+
+    func testWatermarkWindowsFollow321() {
+        typealias Window = ExactAudioSeal.Window
+        XCTAssertEqual(Window.covering(80), [Window(written: 0 ..< 80, read: 0 ..< 80)])
+        XCTAssertEqual(Window.covering(81), [
+            Window(written: 0 ..< 64, read: 0 ..< 72), Window(written: 64 ..< 81, read: 56 ..< 81),
+        ])
+        XCTAssertEqual(Window.covering(302).map(\.read), [0 ..< 72, 56 ..< 136, 120 ..< 200, 184 ..< 264, 248 ..< 302])
+    }
+
     func testDecoderStepsFollow321() {
         XCTAssertEqual(ExactMimiDecoder.referenceSteps(170), [25, 25, 25, 25, 25, 25, 20])
         XCTAssertEqual(ExactMimiDecoder.takeSteps(39), [4, 8, 8, 8, 8, 3])
@@ -455,6 +511,119 @@ final class ExactKernelTests: XCTestCase {
             }
             XCTAssertEqual(wrong, 0, "\(rows) rows, \(inputs) to \(outputs), \(taps) taps, dilation \(dilation)")
         }
+    }
+
+    /// The shapes of the watermark: samples as one input, few channels and strides.
+    @MainActor
+    func testConvolutionsSkipRows() throws {
+        let library = try library(accelerator: false)
+        for (rows, inputs, outputs, taps, step) in [
+            (300, 1, 32, 7, 1), (300, 32, 16, 3, 1), (300, 16, 32, 1, 1), (70, 32, 64, 4, 2), (33, 64, 128, 8, 4),
+            (9, 128, 256, 10, 5), (5, 256, 512, 16, 8), (8_200, 64, 32, 3, 1), (100, 64, 32, 3, 1), (300, 32, 1, 7, 1),
+        ] {
+            let source = (rows - 1) * step + taps
+            let x = (0 ..< source * inputs).map(Self.whole)
+            let filter = (0 ..< outputs * taps * inputs).map { Self.whole($0 &* 5) }
+            let actual = try run(library, [x, filter], outputs: rows * outputs) { pass, layers, arrays, out in
+                pass.run(
+                    try layers.convolution(rows: rows, inputs: inputs, outputs: outputs, taps: taps, stride: step), arrays + [out]
+                )
+            }
+            var wrong = 0
+            for row in 0 ..< rows {
+                let from = row * step * inputs
+                for output in 0 ..< outputs {
+                    let expected = (0 ..< taps * inputs).reduce(Float(0)) {
+                        $0 + x[from + $1] * filter[output * taps * inputs + $1]
+                    }
+                    if actual[row * outputs + output] != expected { wrong += 1 }
+                }
+            }
+            XCTAssertEqual(wrong, 0, "\(rows) rows, \(inputs) to \(outputs), \(taps) taps, stride \(step)")
+        }
+    }
+
+    @MainActor
+    func testWatermarkStepsFollowTheirFormulas() throws {
+        let library = try library(accelerator: false)
+        // Zeros stay zeros, and only values that are not positive change.
+        let x: [Float] = [2, -1, 0, 0.5, -20, -0.25]
+        for activates in [true, false] {
+            let padded = try run(library, [x], outputs: 11) { pass, layers, arrays, out in
+                pass.run(try ExactDispatch(
+                    library.pipeline("vocello_exact_pad"),
+                    [(2, try layers.parameters.add([3, UInt32(x.count), activates ? 1 : 0]))],
+                    threads: (11, 1, 1), per: (11, 1, 1)
+                ), arrays + [out])
+            }
+            let values = activates ? x.map { $0 > 0 ? $0 : expm1($0) } : x
+            for (actual, expected) in zip(padded, [0, 0, 0] + values + [0, 0]) {
+                XCTAssertEqual(actual, expected, accuracy: abs(expected) * 1e-6)
+            }
+        }
+
+        let width = 64
+        var noise = Noise(21)
+        let projected = noise.floats(4 * width, 2), recurrent = noise.floats(4 * width, 2), cell = noise.floats(width, 1.5)
+        // The kernel also replaces the cell, so keep it behind the output.
+        let actual = try run(library, [projected, recurrent, cell], outputs: 2 * width) { pass, _, arrays, out in
+            let next = out + UInt64(width * 4)
+            pass.run(try ExactDispatch(
+                library.pipeline("vocello_exact_copy"), threads: (width, 1, 1), per: (width, 1, 1)
+            ), [arrays[2], next])
+            pass.barrier()
+            pass.run(try ExactDispatch(
+                library.pipeline("vocello_exact_recur"), threads: (width, 1, 1), per: (width, 1, 1)
+            ), [arrays[0], arrays[1], next, out])
+        }
+        for i in 0 ..< width {
+            let gates = (0 ..< 4).map { Double(projected[$0 * width + i]) + Double(recurrent[$0 * width + i]) }
+            func share(_ value: Double) -> Double { 1 / (1 + exp(-value)) }
+            let next = share(gates[1]) * Double(cell[i]) + share(gates[0]) * tanh(gates[2])
+            XCTAssertEqual(Double(actual[width + i]), next, accuracy: 1e-6)
+            XCTAssertEqual(Double(actual[i]), share(gates[3]) * tanh(next), accuracy: 1e-6)
+        }
+    }
+
+    /// The product's watermark is a separate implementation of the same network, in
+    /// FP16 and FP32. Agreement within its error covers layouts, padding and windows.
+    /// The recorded 3.2.1 requests, which are private, are the evidence of parity.
+    @MainActor
+    func testWatermarkFollowsTheProductEngine() async throws {
+        let library = try library(accelerator: true)
+        let url = try AudioSealMetal4Tests.makeSyntheticAudioSealSafetensors(latentTaps: 7)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let exact = try ExactAudioSeal(weightsURL: url, library: library)
+        let product = try Metal4AudioSealGenerator(weightsURL: url, runtime: library.runtime)
+        XCTAssertEqual(try exact.mark([]), [])
+        var digest: UInt64 = 0xCBF2_9CE4_8422_2325
+        // Short windows that split more upsamplings, a full one, then five windows. The last
+        // reading has 257 frames, which leaves the recurrent layers a block of one row, a
+        // last window of nine frames and a partial frame.
+        var noise = Noise(35)
+        for count in [1, 3_217, 25_600, 82_225] {
+            let pcm = noise.floats(count, 0.3)
+            let marked = try exact.mark(pcm)
+            XCTAssertEqual(marked.count, count)
+            XCTAssertTrue(marked == (try exact.mark(pcm)), "Two passes differ")
+            digest = Self.digest(digest, marked.map(\.bitPattern))
+            let other = try product.watermark(pcm: pcm)
+            let peak = zip(other, pcm).map { abs($0 - $1) }.max() ?? 0
+            XCTAssertGreaterThan(peak, 1e-4)
+            let error = zip(marked, other).map { abs($0 - $1) }.max() ?? .infinity
+            XCTAssertLessThan(error, peak * 0.01, "\(count) samples")
+        }
+        // A cancelled reading leaves nothing behind.
+        let pcm = noise.floats(3_217, 0.3), marked = try exact.mark(pcm)
+        let cancelled = Task { try exact.mark(pcm) }
+        cancelled.cancel()
+        do {
+            _ = try await cancelled.value
+            XCTFail("A cancelled watermark finished")
+        } catch is CancellationError {}
+        XCTAssertTrue(marked == (try exact.mark(pcm)))
+        // From the code that reproduced the signed 3.2.1 recordings on this GPU.
+        if library.runtime.device.architecture.name == "applegpu_g18g" { XCTAssertEqual(digest, 11_577_016_217_784_719_554) }
     }
 
     /// Tiles start at a row of the whole layout, so each one must match that part of it.

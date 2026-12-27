@@ -28,13 +28,13 @@ Narrative authority: [`docs/development-progress.md`](development-progress.md)
 
 **Progress on `R400-10` · 2026-12-27**
 
-**Four Clone requests decode to the same samples.** From text tokens, saved voice codes and a seed, with nothing replayed, all 189 frames (3,024 codes) and all 362,880 decoded samples of four signed French Clone requests matched 3.2.1 on one Mac. The watermark, limiter and trimming that follow are not ported, so no delivered file is compared. No product uses this exact path yet.
+**28 Clone readings give the same finished audio.** From text tokens, saved voice codes and a seed, with nothing replayed, all 2,505,600 samples of 28 signed French Clone recordings matched 3.2.1 on one Mac, watermark included. The signed CLI made 20 of them after the port, with seeds fixed in advance. Trimming and the limiter are the product's own code, unchanged since 3.2.1. No product uses this exact path yet.
 
-**Remaining, in order.** 1. AudioSeal, limiter and silence trimming. 2. Clone encoders. 3. Built-in Voice, Voice Design and audio-only Clone. 4. Ten languages and long-form. 5. iPhone. 6. Speed, memory and energy. The [parity plan](reference/claude-takeover-plan.md#where-the-plan-stands) tracks each part.
+**Remaining, in order.** 1. Clone encoders. 2. Built-in Voice, Voice Design and audio-only Clone. 3. Ten languages and long-form. 4. iPhone. 5. Speed, memory and energy. The [parity plan](reference/claude-takeover-plan.md#where-the-plan-stands) tracks each part.
 
 **Maintainer decisions.** Whether an exact match can replace an RF-57 screen, and when the product switches to the exact path.
 
-**Still open.** The [independent comparison](reference/metal4-mlx-audio-comparison.md#first-decision-on-the-bounded-mac-comparison) matched 0 of 22 delivered recordings. Other modes and languages are unverified. Production and QC are unchanged. Keep 3.2.1 public and 4.0 on hold.
+**Still open.** The product's current path matched 0 of 22 recordings in the [independent comparison](reference/metal4-mlx-audio-comparison.md#first-decision-on-the-bounded-mac-comparison). Other modes and languages are unverified on the exact path. Production and QC are unchanged. Keep 3.2.1 public and 4.0 on hold.
 
 - **`R400-10`** (in-flight) — Match 3.2.1 output and retain Metal 4 performance on the same workload.
   gate: Compare independent generations on the same device with identical model files, text, voice or reference, settings and seed. Match the delivery or refusal outcome. For delivered speech, require identical sample rate, channel count, length and every final PCM sample, including complete joined recordings. Exclude file metadata. Similar scores, matching transcripts or replayed codes alone cannot establish parity. Preserve time to first audio, sustained generation speed, peak physical memory and energy efficiency against comparable optimized Metal 4 results. Report unverified cases and performance tradeoffs explicitly. MLX is the reference only.

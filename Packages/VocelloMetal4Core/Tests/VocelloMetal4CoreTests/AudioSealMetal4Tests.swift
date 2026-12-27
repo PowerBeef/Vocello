@@ -313,7 +313,9 @@ final class AudioSealMetal4Tests: XCTestCase {
         return url
     }
 
+    /// The shipped file has `latentTaps: 7`. The golden values above came from 3.
     static func makeSyntheticAudioSealSafetensors(
+        latentTaps: Int = 3,
         omitting omitted: String? = nil,
         corruptShapeFor: String? = nil,
         overrideDtypeFor: (name: String, dtype: String)? = nil
@@ -377,7 +379,7 @@ final class AudioSealMetal4Tests: XCTestCase {
             ch *= 2
         }
         addLSTM("encoder.model.13", hidden: 512)
-        addConv("encoder.model.15", cOut: 128, cIn: 512, k: 3)
+        addConv("encoder.model.15", cOut: 128, cIn: 512, k: latentTaps)
         addTensor("msg_processor.msg_processor.weight", shape: [32, 128], scale: 0.05)
 
         addConv("decoder.model.0", cOut: 512, cIn: 128, k: 7)

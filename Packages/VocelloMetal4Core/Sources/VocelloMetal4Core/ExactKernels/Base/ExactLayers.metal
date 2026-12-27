@@ -347,3 +347,46 @@ kernel void vocello_exact_order_filter(
     uint3 size [[threads_per_grid]]) {
     out[(pos.z * size.y + pos.y) * size.x + pos.x] = x[pos.z * p.outputStride + pos.x * p.inputStride + pos.y];
 }
+
+// MARK: - Watermark
+
+struct ExactPaddingParams {
+    /// Zeros before the values, then the number of values. More zeros follow.
+    uint first;
+    uint count;
+    uint activates;
+};
+
+/// The input of a convolution with its zero padding: x, or its ELU.
+kernel void vocello_exact_pad(
+    device const float* x [[buffer(0)]],
+    device float* out [[buffer(1)]],
+    constant ExactPaddingParams& p [[buffer(2)]],
+    uint i [[thread_position_in_grid]]) {
+    if (i < p.first || i - p.first >= p.count) {
+        out[i] = 0;
+        return;
+    }
+    float value = x[i - p.first];
+    out[i] = p.activates && !(value > 0) ? Expm1()(value) : value;
+}
+
+/// One step of a recurrent layer. Each input holds the input, forget, value and
+/// output gates one after the other.
+kernel void vocello_exact_recur(
+    device const float* projected [[buffer(0)]],
+    device const float* recurrent [[buffer(1)]],
+    device float* cell [[buffer(2)]],
+    device float* out [[buffer(3)]],
+    uint i [[thread_position_in_grid]],
+    uint width [[threads_per_grid]]) {
+    float take = Sigmoid()(projected[i] + recurrent[i]);
+    float keep = Sigmoid()(projected[width + i] + recurrent[width + i]);
+    float value = Tanh()(projected[2 * width + i] + recurrent[2 * width + i]);
+    float show = Sigmoid()(projected[3 * width + i] + recurrent[3 * width + i]);
+    float kept = keep * cell[i];
+    float added = take * value;
+    float next = kept + added;
+    cell[i] = next;
+    out[i] = show * Tanh()(next);
+}

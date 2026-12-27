@@ -52,10 +52,11 @@ inputs. What decides the result is the build:
   sets the rotary phase of every prompt row. One-row steps use full FP32.
 
 The ported kernels are in `Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/ExactKernels`, and
-`ExactKernelRules` holds the choices. `ExactPrompt`, `ExactTalker`, `ExactPredictor`, `ExactSampler`
-and `ExactGenerator` run them, and `ExactMimiDecoder` decodes the codes. Extend these for a new family. Joined steps are
-safe for plain BF16 operations as long as every separate rounding stays. In FP32 a joined step also needs
-`#pragma METAL fp contract(off)`, or a product and a sum become one rounding.
+`ExactKernelRules` holds the choices. `ExactPrompt`, `ExactTalker`, `ExactPredictor`, `ExactSampler` and
+`ExactGenerator` run them, `ExactMimiDecoder` decodes the codes and `ExactAudioSeal` adds the watermark.
+Extend these for a new family. Joined steps are safe for plain BF16 operations as long as every separate
+rounding stays. In FP32 a joined step also needs `#pragma METAL fp contract(off)`, or a product and a sum
+become one rounding.
 
 ## Comparing with 3.2.1
 
@@ -68,8 +69,12 @@ safe for plain BF16 operations as long as every separate rounding stays. In FP32
   a kernel.
 - **Codes before sound.** Audio similarity cannot show whether codes match. Identical codes gave
   correlations from -0.07 to 0.96 while the audio stage was not ported. The signed app also trims silence.
-- **Audio.** Compare the hash of every decoding step with the recording, in the steps of 3.2.1. The test
-  in `r400-10-port-dec27-05` goes from tokens and seed to decoded samples for the four recorded requests.
+- **Audio.** Compare the finished samples with the signed recordings, not the files, which carry a date.
+  The test in `r400-10-port-dec27-07` goes from tokens and seed to finished samples for 28 signed
+  readings in 40 seconds, and its `fresh.py` makes more with the signed CLI. When one differs,
+  `r400-10-port-dec27-05` compares each decoding step with the recordings.
+- **After the decoder.** 3.2.1 trimmed silence, limited the level, rounded to 16 bits, then added the
+  watermark to the values it read back. The product's trimming and limiter are unchanged since 3.2.1.
 - **After a change** to an `Exact*` file, repeat the replay under a new study ID.
 
 ## Running a study

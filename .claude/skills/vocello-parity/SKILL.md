@@ -6,8 +6,9 @@ description: Match shipped 3.2.1 MLX speech in the Metal 4 engine by porting who
 # Parity with 3.2.1
 
 The goal is `R400-10`: the same request and seed gives the same samples as the signed 3.2.1 CLI.
-Phases and open decisions are in `docs/reference/claude-takeover-plan.md`. Check its status line
-before starting a phase, and `docs/development-progress.md` for the current step.
+3.2.1 is the quality target, including its mistakes. Do not try to improve on its readings.
+What is ported, what remains and the open decisions are in `docs/reference/claude-takeover-plan.md`.
+Check that table first, then `docs/development-progress.md` for the current step.
 
 ## Method
 
@@ -51,8 +52,22 @@ inputs. What decides the result is the build:
   sets the rotary phase of every prompt row. One-row steps use full FP32.
 
 The ported kernels are in `Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/ExactKernels`, and
-`ExactKernelRules` holds the choices. Joined steps are safe for plain BF16 operations as long as
+`ExactKernelRules` holds the choices. `ExactPrompt`, `ExactTalker`, `ExactPredictor`, `ExactSampler`
+and `ExactGenerator` run them. Extend these for a new family. Joined steps are safe for plain BF16 operations as long as
 every separate rounding stays.
+
+## Comparing with 3.2.1
+
+- **Truth.** Take operations and codes from a recorder run whose PCM equals the signed take. A
+  metadata-only run hashes every operation in 4 to 5 minutes. Each drawn code is one integer, so its
+  value can be recovered from its hash. Recorder and scripts: `r400-10-recorder-dec26-04`, and
+  `record.py` and `codes.py` in `r400-10-port-dec26-07`.
+- **Inputs.** Give the engine what 3.2.1 gave it. The app first replaced curly apostrophes and quotes
+  and normalized the text (`SpokenTextPlanning.swift` at `v3.2.1`). Check token hashes before blaming
+  a kernel.
+- **Codes before sound.** Audio similarity cannot show whether codes match. Identical codes gave
+  correlations from -0.07 to 0.96 while the audio stage was not ported. The signed app also trims silence.
+- **After a change** to an `Exact*` file, repeat the replay under a new study ID.
 
 ## Running a study
 

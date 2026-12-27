@@ -2,7 +2,7 @@
 status: historical
 owner: backend-and-platform
 reviewed: 2026-12-12
-summary: Historical 3.x MLX implementation, dependency versions, numerical behavior, error scopes and optimization experiments. Use the Metal 4 performance guide for main.
+summary: Historical 3.x MLX implementation, dependency versions, numerical behavior, error scopes and optimization experiments. Orientation for R400-10, whose specification is the pinned MLX source.
 sourceOfTruth:
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Runtime.swift
   - docs/ARCHITECTURE.md
@@ -18,6 +18,9 @@ sourceOfTruth:
 > benchmarks and source line numbers below refer to that earlier implementation.
 > Inspect it at `v3.2.1`. For the 4.0 candidate use the [architecture](../ARCHITECTURE.md),
 > [Metal 4 performance guide](performance-guide.md) and [Swift pin policy](../../config/swift-dependency-update-policy.json).
+>
+> **For R400-10,** this engine's behavior is the target again. Use this guide for orientation and the
+> pinned source for every detail. The [parity plan](claude-takeover-plan.md) lists what is ported.
 >
 > Reviewed 2026-11-25 against the shipping pins (mlx-swift 0.32.3, mlx-swift-lm 3.32.3,
 > swift-transformers 1.3.5 and swift-huggingface 1.0.0, moved together by CONV-21 on 2026-10-16),

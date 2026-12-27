@@ -23,7 +23,7 @@ sourceOfTruth:
 References, read only what the change needs: `docs/reference/performance-guide.md`,
 `docs/reference/macos-app-guide.md`, `docs/reference/ios-app-guide.md`,
 `docs/reference/localization.md`, `docs/reference/qc.md` (audio QC), `docs/ARCHITECTURE.md`
-(`docs/reference/mlx-guide.md` is historical 3.x MLX reference only).
+(`docs/reference/mlx-guide.md` describes the 3.x engine. For parity the pinned MLX source is the specification).
 Verification uses `scripts/dev.sh test --all` (Mac unit and Qwen3 facade tests),
 `scripts/dev.sh test --metal` (synthetic Metal 4 XCTest) and `scripts/dev.sh ios`
 (generic device-SDK compile). Push CI, and `dev.sh check` when UI-test sources or `project.yml`
@@ -35,6 +35,20 @@ For private arithmetic experiments, start with the saved vectors and
 [replay build procedure](development-workflow.md#private-replay-builds).
 Reuse one slot per engine. Preserve new inputs and outputs in the study before reusing
 the slot. Keep MLX out of the product and use signed 3.2.1 for independent comparisons.
+
+## Exact 3.2.1 path (`Exact*.swift`, `ExactKernels/`)
+
+- `ExactKernels/Upstream` is MLX's source and is never edited. `scripts/vendor_mlx_kernels.py --check`
+  proves it. Add an entry point to `Base` or `Accelerator` instead.
+- Keep the build settings: safe math with fast FP32 functions, Metal 4.0, 26.0 for `Base` and 26.2 for
+  `Accelerator`. They decide the bits.
+- A joined kernel keeps every BF16 rounding that the separate MLX operations had. Pass a row count
+  through `ExactKernelRules` instead of choosing a kernel in the caller.
+- Refuse an input that 3.2.1 handled in a way the port does not reproduce. Never approximate it.
+- Synthetic tests check the arithmetic against independent CPU values and pin digests on the recorded
+  GPU. The evidence against 3.2.1 comes from private replays, so repeat the replay after a change.
+- Do not connect this path to a host or change the current path's samples without the maintainer's
+  decision and RF-57 evidence.
 
 ## Engine and runtime (`Packages/VocelloMetal4Core`, `Packages/VocelloQwen3Core`, `Sources/QwenVoiceCore`)
 
@@ -72,7 +86,7 @@ the slot. Keep MLX out of the product and use signed 3.2.1 for independent compa
   class (`VocelloQwen3MemoryConfiguration`).
 - **Sampling is request-local.** Every request gets an effective seed and deterministic GPU
   Philox4x32-10 sampling state (`Metal4TalkerEngine` / `Metal4TalkerBatchSession`); never introduce
-  process-global RNG state.
+  process-global RNG state. The exact path splits one request-local Threefry key instead.
 - **Production ownership.** `NativeRuntimeFactory.make` installs `Metal4MemoryAllocatorBackend`.
   The product initializer of `MLXTTSEngine` enables `Metal4SpeechEngineActor`, which owns the
   runtime, loaded synthesizer, bounded clone-prompt LRU and standalone marker. Route synthesis

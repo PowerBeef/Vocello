@@ -7,7 +7,8 @@ description: Isolate Metal 4 inference and speech regressions or triage a Vocell
 
 ## Inference regressions
 
-Read R400-10 in `docs/development-progress.md`. Use
+For a difference from 3.2.1 use vocello-parity, which ports whole kernels. The steps below are for a
+regression in the current Metal path. Read R400-10 in `docs/development-progress.md`. Use
 `docs/reference/metal4-mlx-audio-comparison.md` for historical evidence.
 Compare independent final outputs against shipped 3.2.1. Do not restart completed experiments or add QC detectors.
 Use vocello-audio-qc to interpret audio.

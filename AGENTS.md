@@ -16,10 +16,11 @@ explicit paths. Never stash or broadly stage.
    for Swift, Metal, Xcode and runtime, [tooling and evidence](docs/reference/tooling-and-evidence.md)
    for contracts, scripts, CI and measurements, [website/AGENTS.md](website/AGENTS.md) for the site.
    The [documentation index](docs/INDEX.md) lists the rest.
-3. For engine work read the [architecture](docs/ARCHITECTURE.md),
+3. For parity work read the [parity plan](docs/reference/claude-takeover-plan.md), the
+   [exact kernels](Packages/VocelloMetal4Core/README.md#exact-321-kernels) and the `vocello-parity` skill.
+   The pinned MLX source is the specification (mlx-swift 0.32.3 at `v3.2.1`). Python MLX and newer MLX
+   differ from it. For other engine work read the [architecture](docs/ARCHITECTURE.md),
    [Qwen3 1.7B](docs/reference/qwen3-tts-guide.md) and [performance](docs/reference/performance-guide.md).
-   For parity with 3.2.1 the pinned MLX source is the specification (mlx-swift 0.32.3 at `v3.2.1`).
-   `docs/reference/mlx-guide.md` explains that engine. Python MLX and newer MLX differ from it.
 4. Verify, review the diff and run `scripts/hooks/commit_lint.sh --staged` before committing.
    Substantive Swift needs a read-only `vocello-swift-review`, recorded with
    `--trailer 'Reviewed-by: vocello-swift-review'`. Hook, security, persistence and release edits
@@ -34,9 +35,14 @@ explicit paths. Never stash or broadly stage.
   TestFlight beta builds.
 - **Development on `main`** has one [objective](docs/ROADMAP.md), `R400-10`: reproduce shipped 3.2.1
   MLX speech sample for sample for the same request and seed, imperfections included, while
-  preserving Metal 4 speed and efficiency, especially on iPhone. Parity is unproven, and
+  preserving Metal 4 speed and efficiency, especially on iPhone. 3.2.1 is the quality target. Do not
+  try to improve on its readings. Parity is unproven, and
   [comparing fresh takes](docs/reference/telemetry-and-benchmarking.md#compare-shipped-321-with-current-metal)
-  with signed 3.2.1 is the test. Earlier device results apply only to their commits. MLX stays test-only. Defer QC expansion.
+  with signed 3.2.1 is the test. Earlier device results apply only to their commits.
+- **Method.** Port whole MLX kernels, compiled ahead of time, into the exact path (`Exact*` in
+  `VocelloMetal4Core`). Compare every operation with recorded 3.2.1 values, then let the path generate
+  freely. Do not chase single values, tune the current path or build new QC detectors or corpora.
+  The product keeps its current path until the maintainer decides to switch. MLX stays test-only.
 - **Sources of truth, in order:** `Sources/` and `Packages/` → `project.yml` → `config/` contracts →
   `scripts/` → CI → this file and the reference rules → other prose. Fix conflicting active prose.
 - `config/public-product-facts.json` owns public claims, `project.yml` the build version, and
@@ -44,7 +50,7 @@ explicit paths. Never stash or broadly stage.
 
 ## Architecture
 
-- **Build.** 16 targets in `project.yml`. Release only, macOS/iOS 26.0, Swift 6, strict memory safety,
+- **Build.** 18 targets in `project.yml`. Release only, macOS/iOS 26.0, Swift 6, strict memory safety,
   `NonisolatedNonsendingByDefault`, `InferIsolatedConformances`, `MemberImportVisibility` and
   warnings as errors except in `VocelloiOSPurchaseUITests`.
 - **Layering.** `QwenVoiceBackendCore` ← `QwenVoiceCore` ← {`VocelloSharedPolicies`,
@@ -57,7 +63,8 @@ explicit paths. Never stash or broadly stage.
   AudioSeal (`0x56C0`) and `LIST`/`INFO` provenance, runs Fast QC and checks cancellation before atomic
   publication. One slot everywhere. Stream each section. Respect explicit opt-outs.
 - **Owned packages.** `Packages/VocelloMetal4Core` is the Swift and Metal 4 engine with an
-  ahead-of-time `VocelloMetal4Shaders.bundle/default.metallib` and no external dependencies.
+  ahead-of-time `VocelloMetal4Shaders.bundle/default.metallib` and no external dependencies. The exact
+  path adds two bundles, built beside the development CLI only. Never edit `ExactKernels/Upstream`.
   `Packages/VocelloQwen3Core` holds zero-MLX contracts, capabilities and clone-prompt manifests.
 - **Models.** `qwenvoice_contract.json` and `qwenvoice_production_model_catalog.json` pin sizes and
   SHA-256. Verify before atomic activation. See [model delivery](docs/reference/model-delivery.md).

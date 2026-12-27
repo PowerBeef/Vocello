@@ -62,6 +62,7 @@ For engine changes, start with the [Qwen3 guide](docs/reference/qwen3-tts-guide.
 Use [retained comparisons](docs/reference/telemetry-and-benchmarking.md#recheck-saved-mac-audio)
 to investigate prior runs. Generate new candidate takes to verify an optimization.
 Matching samples across two Metal builds cannot establish parity with the 3.x MLX engine.
+That work follows the [parity plan](docs/reference/claude-takeover-plan.md).
 
 ## Project layout
 

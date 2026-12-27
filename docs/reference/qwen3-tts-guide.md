@@ -107,7 +107,8 @@ Each request uses its supplied seed or a freshly resolved effective UInt64. The
 [bridge](../../Sources/QwenVoiceCore/Metal4GenerationBridge.swift) derives a second seed
 for the predictor by wrapping addition of `0x9E37_79B9_7F4A_7C15`. The Metal sampler uses
 Philox4x32-10 on the GPU. A 3.x seed used another generator and cannot establish byte identity
-across releases. Keep benchmark seeds fixed and compare like-for-like runtime identities.
+across releases. The unconnected [exact path](../ARCHITECTURE.md#exact-321-path) reproduces that
+generator and gave the same codes as 3.2.1 for four Clone requests. Keep benchmark seeds fixed and compare like-for-like runtime identities.
 Record the request kind, sampling receipt, model revision, prompt mode and build alongside
 any reproducibility claim. Keep private inputs local.
 
@@ -778,8 +779,9 @@ gave EOS. Neither original slow reading changed an EOS decision.
 These are alternate inputs taken from fixed prefixes. A real generator
 would receive different feedback after a changed draw. The evidence
 establishes sensitivity, with no direction of benefit to accuracy or
-identity. Keep FP16 KV for both stages. Changing either cache would
-require the registered sample-changing comparison.
+identity. Keep FP16 KV for both stages of the current path. Changing either
+cache there would require the registered sample-changing comparison. The exact
+3.2.1 path uses a BF16 cache, as 3.2.1 did.
 
 ### Where the model attends as speech progresses
 

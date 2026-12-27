@@ -19,7 +19,8 @@ sourceOfTruth:
 > unchanged for 3.2, `RF-54` declined), and `RF-73` (App Store 3.2.0 readiness: 8 GB+ iPads,
 > `QVOICE_DEVICE_DIAGNOSTICS` binary hygiene, 10-language impersonation guardrails, inline clone
 > consent, Terms/Privacy updates) all landed on `main` ahead of Phase 4 (`RF-71` Mac/CLI 3.2.0 and
-> `v3.2.0-ios.N`). For live status see `docs/development-progress.md` and `config/roadmap.json`.
+> `v3.2.0-ios.N`). On December 26, 2026 Claude Code became the only development client and the Codex
+> and Antigravity files named below were removed. For live status see `docs/development-progress.md` and `config/roadmap.json`.
 
 > [!IMPORTANT]
 > **Purpose & Authority:** This document is a point-in-time forensic reconstruction of Vocello's first nine months of engineering history—**3,294 commits**, **38 signed/annotated tags**, **411 validated benchmark records**, **34+ technical audits**, and **481 tracked roadmap items** (`347` closed, `134` open at the snapshot) from initial commit `083bdbd6` (`2026-02-21`) through `dea8ec6e` (`2026-11-20`). Every metric, failure root cause, harness switch, and architectural pivot below was verified directly from Git objects, release notes, and retained audit ledgers so that hard-won lessons are never repeated.

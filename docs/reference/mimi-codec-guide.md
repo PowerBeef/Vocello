@@ -34,6 +34,10 @@ Each frame has 16 codes and expands to 1,920 samples at 24 kHz. The codec source
 [`VocelloMetal4Core`](../../Packages/VocelloMetal4Core/README.md) using ahead-of-time
 compiled shaders. Follow the [model guide](qwen3-tts-guide.md) for sampling and EOS.
 
+**Parity work.** 3.2.1 decoded in FP32, while production here uses FP16 matrices. With identical codes
+the current decoder still gives different audio from 3.2.1, and the cause is not known yet. Porting the
+FP32 decoder is the next step of the [parity plan](claude-takeover-plan.md#where-the-plan-stands).
+
 ### Reference audio
 
 The bridge checks the actor's conditioning cache before normalizing a miss to 24 kHz mono.

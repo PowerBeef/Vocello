@@ -7,7 +7,7 @@
 **Current execution plan: Reproduce Vocello 3.2.1 speech exactly while retaining Metal 4 speed and efficiency** (`metal4-mlx-321-parity`).
 Progress counts completed milestones. Release approval is separate.
 
-**Focus lock** (decided 2026-12-22): This is the sole objective. The Mac CLI comparison checks final samples and delivery outcomes. Exact output and efficiency remain unverified. Vocello 3.2.1 stays public and 4.0 remains on hold.
+**Focus lock** (decided 2026-12-22): This is the sole objective. The method is to port MLX's kernels whole into native Metal 4. The Mac CLI comparison checks final samples and delivery outcomes. Exact output and efficiency remain unverified. Vocello 3.2.1 stays public and 4.0 remains on hold.
 Only this plan may hold planned or in-flight work, at most 1 item in flight.
 
 **Frozen** at `35ddd3016a3a2eb844a02191b2949360e70d6dfb`: every later commit names an item of this plan in its subject.
@@ -28,11 +28,13 @@ Narrative authority: [`docs/development-progress.md`](development-progress.md)
 
 **Progress on `R400-10` · 2026-12-26**
 
-**Four Clone requests generate the same codes.** `ExactPrompt` and `ExactGenerator` join the ported Talker, predictor and draws. From text tokens, saved voice codes and a seed, with nothing replayed, all 189 frames (3,024 codes) of four signed French Clone requests matched 3.2.1 on one Mac. Nothing calls this path yet, and its audio stage still differs.
+**Four Clone requests generate the same codes.** From text tokens, saved voice codes and a seed, with nothing replayed, all 189 frames (3,024 codes) of four signed French Clone requests matched 3.2.1 on one Mac. No product uses this exact path yet.
 
-**Next.** Port the FP32 Mimi decoder, then AudioSeal, the limiter and the Clone encoders. See the [parity plan](reference/claude-takeover-plan.md).
+**Remaining, in order.** 1. FP32 Mimi decoder. 2. AudioSeal, limiter and silence trimming. 3. Clone encoders. 4. Built-in Voice, Voice Design and audio-only Clone. 5. Ten languages and long-form. 6. iPhone. 7. Speed, memory and energy. The [parity plan](reference/claude-takeover-plan.md#where-the-plan-stands) tracks each part.
 
-**Still open.** The [independent comparison](reference/metal4-mlx-audio-comparison.md#first-decision-on-the-bounded-mac-comparison) matched 0 of 22 delivered recordings sample for sample. iPhone, other modes and languages, speed, memory and energy are unverified for the new path. Production and QC are unchanged. Keep 3.2.1 public and 4.0 on hold.
+**Maintainer decisions.** Whether an exact match can replace an RF-57 screen, and when the product switches to the exact path.
+
+**Still open.** The [independent comparison](reference/metal4-mlx-audio-comparison.md#first-decision-on-the-bounded-mac-comparison) matched 0 of 22 delivered recordings sample for sample. iPhone, other modes and languages, speed, memory and energy are unverified. Production and QC are unchanged. Keep 3.2.1 public and 4.0 on hold.
 
 - **`R400-10`** (in-flight) — Match 3.2.1 output and retain Metal 4 performance on the same workload.
   gate: Compare independent generations on the same device with identical model files, text, voice or reference, settings and seed. Match the delivery or refusal outcome. For delivered speech, require identical sample rate, channel count, length and every final PCM sample, including complete joined recordings. Exclude file metadata. Similar scores, matching transcripts or replayed codes alone cannot establish parity. Preserve time to first audio, sustained generation speed, peak physical memory and energy efficiency against comparable optimized Metal 4 results. Report unverified cases and performance tradeoffs explicitly. MLX is the reference only.

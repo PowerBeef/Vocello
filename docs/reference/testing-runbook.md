@@ -99,6 +99,10 @@ imports a previous run's parity status. Keep the Metal run directory name when
 copying evidence. Offline triage verifies that the verdict, receipt and summary
 belong to that run. Older receipts lack this extra binding.
 
+For the exact 3.2.1 path use `scripts/dev.sh test --metal --only ExactKernelTests`. It needs no weights.
+Its digests are pinned on `applegpu_g18g` only, and other GPUs run the remaining assertions. A pass
+shows that the arithmetic did not change. It does not compare with 3.2.1.
+
 The full local synthetic lane requires every test to pass. The independent
 `config/metal4-synthetic-tests.json` roster currently lists 24 CPU and 88
 hardware-dependent cases. Review it whenever tests move, change names or gain a

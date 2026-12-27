@@ -8,7 +8,8 @@ description: Diagnose Vocello speech, timing, pronunciation, voice identity and 
 Start with R400-10 in `docs/development-progress.md`. Use the smallest saved
 replay in `docs/reference/qc.md`. For Metal versus shipped 3.2.1 MLX follow
 `docs/reference/telemetry-and-benchmarking.md` and vocello-debug. Require matching
-outcomes and exact final PCM for delivered pairs, including joins. A historical
+outcomes and exact final PCM for delivered pairs, including joins. That needs no judges or corpora,
+and their local data was deleted on December 26, 2026. Report the gap instead of downloading it again. A historical
 replay, score or matching transcript cannot prove independent output parity.
 
 Preserve sealed studies, failed runs and local archives. If cleanup removed a

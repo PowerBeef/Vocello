@@ -74,7 +74,7 @@ all 27 EU member states). On `main`, **Vocello 4.0.0** (build `37`, unpublished 
 ## 1. Module & target dependency graph
 
 The Xcode project is generated from [`project.yml`](../project.yml) (XcodeGen
-2.46.0). There are 16 targets split into **frameworks/bundles** and **apps/CLI/tests**; since
+2.46.0). There are 18 targets split into **frameworks/bundles** and **apps/CLI/tests**; since
 2026-09-15 no target is macOS-only except the app, the CLI, the CLI's `VocelloCLICore` framework
 (2026-10-19), the CLI's share of the app, `VocelloDesktopCore` (2026-10-21), and their test bundles.
 Since 2026-11-21 (`deca64ee`), `VocelloiOSPolicies` isolates pure iOS-only policies into a static
@@ -161,6 +161,8 @@ for the exact link graph.)
 | `QwenVoiceCore` | framework.static | iOS + macOS | `QwenVoiceCore` | `com.qwenvoice.core` | **Engine core**: `TTSEngine` protocol, `MLXTTSEngine` host coordinator, `Metal4GenerationBridge`, `Metal4SpeechEngineActor`, `Metal4TokenizerLoader`, generation semantics, memory policy, telemetry. |
 | `QwenVoiceBackendCore` | framework.static | iOS + macOS | `QwenVoiceBackendCore` | `com.qwenvoice.backend-core` | Backend provenance, generation defaults and policy vocabulary, finish reason, and the minimal synthesis abstraction. Metal 4 loading, synthesis, and codecs live in `QwenVoiceCore` and `VocelloMetal4Core`. |
 | `VocelloMetal4Shaders` | bundle | iOS + macOS | `VocelloMetal4Shaders` | `com.qwenvoice.metal4.shaders` | Ahead-of-time compiled Metal 4 shader library (`VocelloMetal4Shaders.bundle/default.metallib`) built from `Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Shaders/*.metal`; ships zero raw `.metal` source files in release bundles (Guideline 2.5.19). |
+| `VocelloExactShaders` | bundle | macOS | `VocelloExactShaders` | `com.qwenvoice.exact-shaders` | MLX's own kernels for the [exact 3.2.1 path](#exact-321-path), compiled ahead of time from `ExactKernels/Base` for 26.0. Built beside the development CLI only. |
+| `VocelloExactAcceleratorShaders` | bundle | macOS | `VocelloExactAcceleratorShaders` | `com.qwenvoice.exact-accelerator-shaders` | The neural accelerator kernels of that path, from `ExactKernels/Accelerator`, built for 26.2. Built beside the development CLI only. |
 | `VocelloSharedPolicies` | framework.static | iOS + macOS | `VocelloSharedPolicies` | `com.qwenvoice.shared-policies` | Pure platform-neutral runtime-release, generation-ownership, Studio attempt-authority, foreground-exit, retry-policy, handoff and notification types compiled once instead of 4-5x by path across `QwenVoice`, `VocelloiOS`, `VocelloDesktopCore`, `VocelloCoreTests` and `VocelloiOSLogicTests` (P2-3 / DW-03). |
 | `VocelloiOSPolicies` | framework.static | iOS + macOS | `VocelloiOSPolicies` | `com.qwenvoice.ios-policies` | Thirteen pure iOS-only policy files (startup recovery/reliability, download admission/cancellation/progress mapping, storage protection, device eligibility, export access/purchase state, audio session, Studio draft persistence, leftover-audio analysis, attribution manifest) linked only by `VocelloiOS`, `VocelloCoreTests` and `VocelloiOSLogicTests` with zero link on `QwenVoice` or `VocelloCLI` (Wave 4 / DW-03). |
 | `VocelloCoreTests` | bundle.unit-test | macOS | `VocelloCoreTests` | `com.qwenvoice.core.tests` | Core semantics, typed telemetry compatibility, atomic/readable output contracts, the host-runnable iOS policy assertions from `Tests/VocelloiOSLogicTests`, which this target also compiles, and the shared orchestrators compiled by path (engine store over a fake engine, Studio coordinator, History database service, export gate, iPhone model inventory, long-form coordinator and runner). |
@@ -485,6 +487,18 @@ See [Qwen3 generation](reference/qwen3-tts-guide.md) for the current source map.
 `GenerationSemantics` and `Qwen3TTSRuntimeProfile` check Built-in Voice delivery instructions
 and Voice Design conditioning for prohibited imitation intent. `.disallowedVoiceImitation`
 is a typed request refusal.
+
+#### Exact 3.2.1 path
+
+`VocelloMetal4Core` holds a second path that reproduces 3.2.1's arithmetic for
+[R400-10](ROADMAP.md). `ExactGenerator` builds a Clone prompt with `ExactPrompt`, then runs
+`ExactTalker`, `ExactPredictor` and `ExactSampler` until the end token. It keeps BF16 activations and
+cache, draws with Threefry and picks each kernel as MLX did (`ExactKernelRules`). It shares the mapped
+weights, runtime and submission rules of the current engine.
+
+It returns codes, not audio. No host, app or CLI command calls it, and its bundles are not in any
+shipped package. The [package guide](../Packages/VocelloMetal4Core/README.md#exact-321-kernels)
+explains the kernels and the [parity plan](reference/claude-takeover-plan.md) lists what remains.
 
 **Compatibility boundary.** The typed lease, reservation, classified channel and finalization
 tests in `VocelloQwen3Core` and `GenerationOutputAdapter` document the earlier contract.

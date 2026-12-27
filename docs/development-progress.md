@@ -21,7 +21,8 @@ then `0a63f634` (November 16 to 25), `3eeed981` (October 26 to November 15), `20
 
 [R400-10](ROADMAP.md) is the sole objective: reproduce shipped 3.2.1 MLX speech sample for sample
 on native Metal 4 and keep the Metal 4 speed, memory and energy advantages. The reference includes
-readings where 3.2.1 makes mistakes. Parity is not reached: 0 of 22 delivered recordings match, and
+readings where 3.2.1 makes mistakes, because the maintainer treats 3.2.1 as the quality target. The
+method is to port MLX's kernels whole. Parity is not reached: 0 of 22 delivered recordings match, and
 the product still uses the old path.
 
 - **Free generation.** `ExactGenerator` took the text tokens, saved voice codes, speaker values and
@@ -46,11 +47,14 @@ the product still uses the old path.
 - **Where it runs.** Nothing calls this path yet. Its shader bundles are built beside the
   development CLI only. The apps and the packaged CLI are unchanged.
 - **Limits.** Four French Clone requests on one Mac (`applegpu_g18g`), with token lists and voice
-  codes prepared outside the engine. No iPhone, older GPU, other language, Built-in or Voice Design result. The rotating cache, prompts under 33 rows and the two-pass attention for 4,096 rows or more
+  codes prepared outside the engine. No iPhone, older GPU, other language, Built-in or Voice Design
+  result. The rotating cache, prompts under 33 rows and the two-pass attention for 4,096 rows or more
   have not been compared. Speed, memory and energy are not measured.
 - **Next.** Port the FP32 Mimi decoder, so that these codes give the same audio. AudioSeal, the
-  limiter and the Clone encoders follow.
-  See the [plan](reference/claude-takeover-plan.md).
+  limiter and the Clone encoders follow. The [parity plan](reference/claude-takeover-plan.md#where-the-plan-stands)
+  lists every remaining part.
+- **Decisions the maintainer still holds.** Whether an exact match can replace an RF-57 screen, and
+  when the product switches to the exact path.
 
 ### Working state
 
@@ -60,7 +64,8 @@ the product still uses the old path.
   At `6ecfcca2` both engines refused the same Korean seed twice. Metal stopped one section earlier.
 - **Saved evidence.** All 8,122 entries in 45 parity studies verified on December 26. Keep
   `r400-10-recorder-dec26-02`, `-03` and `-04` (every recorded 3.2.1 operation),
-  `r400-10-aot-dec26-04` (kernel replays), `r400-10-port-dec26-01` to `-09` (each ported part, free runs, and in `-07` the 3.2.1 codes),
+  `r400-10-aot-dec26-04` (kernel replays), `r400-10-port-dec26-01` to `-09` (each ported part, free
+  runs, and in `-07` the 3.2.1 codes),
   `r400-10-f0-text-body-dec24-01` (saved arrays and the latest `metal.patch` and `mlx.patch`),
   `r400-10-f0-three-dec24-01` (predictor control), `r400-10-f0-text-wide-dec24-01/wide.patch` and
   [both archive sets](reference/privacy-storage.md#safe-cleanup-and-recovery).

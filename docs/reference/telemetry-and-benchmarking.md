@@ -1375,6 +1375,9 @@ Use the [private replay slots](development-workflow.md#private-replay-builds) to
 individual calculations. Their diagnostic binaries cannot substitute for either independent
 comparison input below.
 
+This command runs the product path. The [exact path](../ARCHITECTURE.md#exact-321-path) is not
+connected yet, so its codes are compared with recordings of 3.2.1 in private studies.
+
 For R400-10 first inspect retained evidence. When new generation is warranted,
 use a clean committed Mac checkpoint, its optimized CLI and shader bundle,
 the retained signed 3.2.1 CLI package and receipt, and the installed catalog

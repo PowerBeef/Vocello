@@ -191,9 +191,11 @@ In 4.0 the Mac app, command line and iPhone app share a Swift 6 engine that runs
 
 **Difficult readings.** In a [follow-up on difficult Mac requests](docs/reference/metal4-mlx-audio-comparison.md#december-20-desktop-follow-up), both recognizers matched the requested words on 17 of 24 Built-in Voice takes with 3.2.1 and 11 with Metal 4. Voice Design went from nine to eleven matches in 20 takes. These selected examples don’t measure typical performance.
 
-Two examples show why 4.0 remains on hold. In a [controlled replay](docs/reference/metal4-mlx-audio-comparison.md#exchanging-earlier-audio-groups), both engines fell behind when they started from the same slow Mandarin opening. A Korean reading stopped early. Applying the 3.2.1 sampling rule to the recorded Metal scores and random draws reproduced that stop. We still need a fix that preserves the words, pacing and voice.
+Two earlier examples show why 4.0 remains on hold. In a [controlled replay](docs/reference/metal4-mlx-audio-comparison.md#exchanging-earlier-audio-groups), both engines fell behind when they started from the same slow Mandarin opening. A Korean reading stopped early. Applying the 3.2.1 sampling rule to the recorded Metal scores and random draws reproduced that stop.
 
-The [roadmap](docs/ROADMAP.md) defines exact parity. The Mac CLI comparison now checks the final audio sample by sample. Matching output and efficiency remain unverified. The [checkpoint](docs/development-progress.md#resume-now) preserves the investigation results.
+**Current work.** We are porting the exact calculations that 3.2.1 used to native Metal 4. In development tests on one Mac, four French Voice Cloning requests now produce the same speech codes as 3.2.1. Turning those codes into identical audio is the next step. The 4.0 apps don’t use this work yet, and no 4.0 recording has matched 3.2.1 sample for sample.
+
+The [roadmap](docs/ROADMAP.md) defines exact parity and the [parity plan](docs/reference/claude-takeover-plan.md) lists what remains. Matching audio and efficiency remain unverified. The [checkpoint](docs/development-progress.md#resume-now) preserves the investigation results.
 
 ### Preview measurements
 

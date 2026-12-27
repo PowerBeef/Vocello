@@ -235,7 +235,8 @@ adherence. Never substitute an aggregate WER for local omissions or listening.
 
 The [roadmap](../ROADMAP.md) sets shipped 3.2.1 audio as the reference.
 The two engines currently [draw different random numbers](metal4-mlx-audio-comparison.md#why-the-audio-codes-diverged)
-for the same seed. Identical model files alone cannot deliver that goal.
+for the same seed on the product path. Identical model files alone cannot deliver that goal.
+The [exact path](../ARCHITECTURE.md#exact-321-path) uses 3.2.1's draws and arithmetic and is not connected yet.
 A change in a code or final sample also cannot establish that listeners
 would prefer one take.
 

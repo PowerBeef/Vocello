@@ -43,6 +43,10 @@ sourceOfTruth:
 ---
 # What changed in Mac speech between MLX and Metal 4
 
+> **Superseded as a method on December 26, 2026.** Parity work no longer searches for individual causes.
+> It ports MLX's kernels whole, as the [parity plan](claude-takeover-plan.md) describes. This page keeps
+> its evidence and assigns no work.
+
 For current work start with the [resume checkpoint](../development-progress.md#resume-now).
 Use [reusable builds](development-workflow.md#private-replay-builds) for new diagnostic
 patches. Keep the older study directories intact. The [recovery guide](privacy-storage.md#safe-cleanup-and-recovery)

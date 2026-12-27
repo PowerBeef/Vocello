@@ -12,6 +12,10 @@ sourceOfTruth:
 ---
 # What could explain the Korean omissions and Mandarin slowdown?
 
+> **Superseded as a method on December 26, 2026.** Parity work no longer searches for individual causes.
+> It ports MLX's kernels whole, as the [parity plan](claude-takeover-plan.md) describes. This page keeps
+> its evidence and assigns no work.
+
 **The root cause is open.** On the same recorded audio codes, both engines
 would stop early on the two affected Korean sections. Both also followed
 the slow Mandarin readings at nearly the same pace. The unresolved question

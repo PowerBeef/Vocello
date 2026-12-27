@@ -27,7 +27,7 @@ verdict. The [commit lint](#the-commit-lint) is also callable without client hoo
 ## New Mac setup
 
 A fresh clone contains the whole project: source, the tracked Xcode project and schemes, contracts,
-scripts, CI, `AGENTS.md` and the Codex and Antigravity configurations. What it cannot contain is the machine:
+scripts, CI, `AGENTS.md` and the Claude Code configuration. What it cannot contain is the machine:
 Xcode and its downloadable components, command-line tools, Python and Node toolchains, credentials,
 signing identities, privacy grants, downloaded models and caches. This guide sets those up in order.
 Use `config/toolchain.json` for exact pins. Setup examples that install tools, download components,
@@ -153,7 +153,7 @@ and a clean `npm ci` removes it. Only the browser suite proves launch and page b
 
 Set a global identity (`git config --global user.name …` and `user.email …`) and do not add a
 repository-local override. HTTPS credentials come from `gh auth login` or the macOS keychain. There
-are no Git hooks, submodules or LFS files. Codex and Antigravity supply supplementary hooks. Release tags must be
+are no Git hooks, submodules or LFS files. Claude Code supplies supplementary hooks. Release tags must be
 signed and GitHub-verified (`git tag -s`), so configure a signing key only if you cut releases
 ([`macos-release-qa.md`](macos-release-qa.md)).
 
@@ -349,7 +349,7 @@ be missed locally; the Linux CI job still runs the whole suite.
 
 ## The commit lint
 
-`scripts/hooks/commit_lint.sh` is shared by the Codex and Antigravity adapters.
+`scripts/hooks/commit_lint.sh` is used by the Claude Code hooks and also runs on its own.
 Run `scripts/hooks/commit_lint.sh --staged` on the exact staged set. It requires
 branch `main` in the main checkout, or a `worktree-*` or `claude/*` branch in a
 registered linked worktree; pushes only from `main` in the main checkout; a whitespace-clean staged
@@ -774,7 +774,7 @@ CI routes harness edits to the hook tests without native builds.
 | Work | Authoritative route | Assistance |
 | --- | --- | --- |
 | Builds, tests and native UI | Repository scripts, owned caches and XCUITest (`scripts/ui_test.sh`) | MobileBuildMCP and Xcode tools for discovery and coverage reads only |
-| Parity with 3.2.1 | Pinned MLX source and `vocello-parity` | Read-only subagents for reading kernels |
+| Parity with 3.2.1 | Pinned MLX source, the [parity plan](claude-takeover-plan.md) and `vocello-parity` | Read-only subagents for reading kernels |
 | Metal 4 runtime | Owned engine, ahead-of-time shaders and `docs/ARCHITECTURE.md` | Metal 4 pipeline, resource and synchronization skills |
 | Apple APIs | Source, Apple documentation and retained artifacts | Axiom skills and auditors, Sosumi |
 | Code review | The actual diff and the reference rules | `vocello-swift-review` (`Reviewed-by: vocello-swift-review`) |

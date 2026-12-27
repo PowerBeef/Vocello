@@ -14,6 +14,10 @@ sourceOfTruth:
 ---
 # Diagnosing early Korean endings and slow Mandarin speech
 
+> **Superseded as a method on December 26, 2026.** Parity work no longer searches for individual causes.
+> It ports MLX's kernels whole, as the [parity plan](claude-takeover-plan.md) describes. This page keeps
+> its evidence and assigns no work.
+
 **Research decision, December 22, 2026.** Treat the two symptoms separately.
 The Korean Talker can decide that an unfinished passage is over. In the
 original Mandarin case it kept speaking and reached the end slowly.

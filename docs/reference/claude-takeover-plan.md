@@ -2,27 +2,67 @@
 status: active
 owner: backend-and-platform
 reviewed: 2026-12-26
-summary: Plan for Claude Code to run development and to reach 3.2.1 parity by porting whole MLX kernels instead of comparing single values.
+summary: Active plan and status for reaching 3.2.1 parity by porting whole MLX kernels into the Metal 4 engine, with the phases, remaining parts and open maintainer decisions.
 sourceOfTruth:
   - config/roadmap.json
   - AGENTS.md
   - scripts/hooks/claude_hook.py
+  - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/ExactKernelRules.swift
+  - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/ExactGenerator.swift
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Shaders/TalkerKernels.metal
 ---
 # Claude takeover and parity plan
 
-**Status, December 26, 2026.** Phase 0 is done, including the removal of the Codex and Antigravity
-files. The [Claude Code setup](development-workflow.md#claude-code-setup-and-tool-routing) describes
-the result. Phase 1 has recorded every operation of one Clone request. Phase 2 has started: the
-ported prompt, Talker, predictor and random draws generate the same codes as 3.2.1 for four Clone
-requests, as the [checkpoint](../development-progress.md#resume-now) describes. The audio stage is not ported. Phases 3 and 4 still need the decisions listed at the end.
-`config/roadmap.json` assigns the work. The review covered `0bd7112f` and changed no product code.
+The goal is the same samples as shipped 3.2.1 for the same request and seed, with the memory and
+efficiency of native Metal 4. The maintainer treats 3.2.1 as the quality target, so work that tries to
+improve on its readings is out of scope. `config/roadmap.json` assigns the work, and the
+[checkpoint](../development-progress.md#resume-now) holds the evidence and limits.
 
-## What the review found
+## Where the plan stands
+
+| Phase | Status on December 26, 2026 |
+| --- | --- |
+| 0. Claude Code harness | Done. See the [setup](development-workflow.md#claude-code-setup-and-tool-routing) |
+| 1. Record every operation | Done for one Clone request. Built-in Voice, Voice Design and audio-only Clone are not recorded |
+| 2. Port kernels by family | Text and code generation done for transcript-backed Clone. Audio stage and encoders remain |
+| 3. Run freely | Started. Four French Clone requests give the same codes as 3.2.1. No matching audio yet |
+| 4. Measure and decide | Not started. Needs a maintainer decision |
+
+| Part of the exact path | State |
+| --- | --- |
+| Kernel choice, products, norms, attention, rotary phase, BF16 cache (`ExactTalker`) | Matches |
+| Code Predictor (`ExactPredictor`) | Matches |
+| Threefry keys and top-50 draws (`ExactSampler`) | Matches. Top-p is not ported |
+| Clone prompt and the generation loop (`ExactPrompt`, `ExactGenerator`) | Matches |
+| Mimi decoder in FP32 | **Next** |
+| AudioSeal, limiter and silence trimming | To do |
+| Speaker encoder and Mimi encoder for new Clone voices | To do. Saved voices already carry their codes |
+| Built-in Voice, Voice Design and audio-only Clone prompts | To do |
+| Rotating cache, prompts under 33 rows, attention for 4,096 rows or more | Not compared |
+| 3.2.1 text planning in front of the engine | Not connected. It changes curly apostrophes to straight ones |
+
+"Matches" means bit for bit against recordings on one Mac (`applegpu_g18g`). The exact path is not
+connected to the product, and its speed, memory and energy have not been measured.
+
+### What the port has taught
+
+- **MLX's own source is enough.** Compiled ahead of time with the right build settings, it gives the
+  recorded bits through Metal 4, so no kernel needs a hand-written imitation. The
+  [package guide](../../Packages/VocelloMetal4Core/README.md#exact-321-kernels) lists the settings.
+- **Compare codes, not sound.** Requests with identical codes had audio correlations from -0.07 to
+  0.96 while the audio stage differed. Read the codes from a recording of 3.2.1.
+- **Check the inputs first.** Several apparent mismatches came from a curly apostrophe that the 3.2.1
+  app had already replaced.
+- **No research corpus is needed.** The signed 3.2.1 CLI, its saved takes and the recorder are enough.
+  The judging data was deleted on December 26. Restore it only for a question that needs it.
+
+## What the first review found
+
+This section records the state at `0bd7112f`, before the port started.
 
 ### The port is stuck on its method
 
-The current method finds the first differing value, explains it, then looks for the next one.
+The method then found the first differing value, explained it, then looked for the next one.
 
 | Measure | Result |
 | --- | --- |
@@ -154,11 +194,14 @@ MIT notice. Do not add MLX to the product. In order:
 2. BF16 activations and KV cache, RMSNorm, RoPE, SiLU, bias and residual additions
 3. Attention for one row and for the prompt
 4. Threefry draws, exact top-50 and tie handling
-5. Speaker encoder and Mimi encoder, including the 39 differing Clone codes
-6. Mimi decoder in FP32, then AudioSeal and the limiter
+5. Mimi decoder in FP32, then AudioSeal and the limiter
+6. Speaker encoder and Mimi encoder, including the 39 differing Clone codes
 
-Keep this behind one internal engine setting until Phase 3 passes. Leave the current path in place
-for comparison.
+Steps 1 to 4 are done for transcript-backed Clone. The decoder moved ahead of the encoders because the
+codes now match and saved voices do not need the encoders.
+
+Once the exact path can make audio, keep it behind one internal setting that is off by default until
+Phase 3 passes. Leave the current path in place for comparison.
 
 **Done when** each family matches every saved value on this Mac, on Metal, for each kernel it uses.
 
@@ -189,8 +232,8 @@ same source thresholds, but its numerical results are untested. Older GPUs and O
 
 ## Checkpoints that stop the work
 
-- If the accelerator kernel cannot be reproduced on saved prompt inputs in Phase 2, pause before
-  porting the remaining families. This is the largest technical risk.
+- The largest risk, the accelerator kernel, is settled on this Mac. Phones use the same source but
+  their results are untested.
 - If three attempts on one family produce no new matches, record it in the map and move on.
 - No study may stop at one differing value or add a dated section to the comparison record.
 
@@ -200,5 +243,6 @@ same source thresholds, but its numerical results are untested. Older GPUs and O
 | --- | --- | --- |
 | Remove Codex and Antigravity files | Done on December 26, 2026 | Phase 0, step 9 |
 | Lift the BF16, Philox and FP16-cache decisions for parity work | Done on December 26, 2026, behind an internal path that is off by default | Phase 2 |
-| Accept a sample-exact match to 3.2.1 in place of an RF-57 quality screen | Yes, only for exact matches | Phase 3 |
+| Accept a sample-exact match to 3.2.1 in place of an RF-57 quality screen | **Open.** Yes, only for exact matches | Connecting the exact path to the product |
+| Switch the product to the exact path | **Open.** Wait for the Phase 4 table | Phase 4 |
 | Free disk space from the 115 GiB of private studies | Done on December 26, 2026. 17.65 GiB of large model and audio files removed, results kept | Phase 1 |

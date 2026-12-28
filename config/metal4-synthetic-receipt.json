@@ -10,7 +10,7 @@
     "swift": "6.4.4",
     "xcode": "27.3"
   },
-  "packageSHA256": "5a37d778e6bf57fb90474edb4e919c469d38b2b8434f3f8cc60eb257a40ad535",
+  "packageSHA256": "d7a13ed60371562d4db068f83667a5515b5716d0d4a129ab84d3023d8dc0faf8",
   "passed": 146,
   "schemaVersion": 2,
   "selection": "synthetic",

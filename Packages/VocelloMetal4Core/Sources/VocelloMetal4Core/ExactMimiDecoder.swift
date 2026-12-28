@@ -52,10 +52,11 @@ final class ExactMimiDecoder {
     }
 
     /// The state after the codes of one voice sample.
-    private struct Voice {
+    struct Voice {
         let codes: [[UInt32]]
-        let cache, history: [UInt8]
-        var byteCount: Int { cache.count + history.count }
+        /// The rows of the cache, then the history. Between takes the system may take this memory back,
+        /// so it does not count for the app. A freed array would, because the system keeps those for reuse.
+        let state: any MTLBuffer
     }
 
     /// How much is kept of recent voices: 528 KiB for each, and 64 KiB for each frame of
@@ -81,7 +82,7 @@ final class ExactMimiDecoder {
     private var running: (ticket: Metal4Runtime.SubmissionTicket, work: Workspace)?
     private(set) var offset = 0
     /// The most recent last.
-    private var voices: [Voice] = []
+    private(set) var voices: [Voice] = []
     private let voiceLimits: VoiceLimits
     /// The mapped weights and what is computed from them. Metal 4 commands do not
     /// keep their buffers alive.
@@ -139,8 +140,12 @@ final class ExactMimiDecoder {
             if let known = voices.firstIndex(where: { $0.codes == codes }) {
                 try Task.checkCancellation()
                 try runtime.requireNotPoisoned()
-                voices.append(voices.remove(at: known))
-                return try autoreleasepool { try restore(voices[voices.count - 1]) }
+                let isThere = try autoreleasepool { try restore(voices[known]) }
+                let voice = voices.remove(at: known)
+                if isThere {
+                    voices.append(voice)
+                    return
+                }
             }
             for count in Self.referenceSteps(codes.count) {
                 try Task.checkCancellation()
@@ -153,10 +158,11 @@ final class ExactMimiDecoder {
         // Older voices make room first. The new one stays even when it is larger than the limit.
         let size = cache.byteCount(rows: offset) + network.history.length
         while !voices.isEmpty,
-              voices.count >= voiceLimits.voices || voices.reduce(size, { $0 + $1.byteCount }) > voiceLimits.bytes {
+              voices.count >= voiceLimits.voices || voices.reduce(size, { $0 + $1.state.length }) > voiceLimits.bytes {
             voices.removeFirst()
         }
-        voices.append(autoreleasepool { currentState(codes) })
+        // Without room for it the next take only starts later.
+        if let voice = autoreleasepool(invoking: { try? currentState(codes) }) { voices.append(voice) }
     }
 
     /// Decodes a whole take from a fresh state, as 3.2.1 did without streaming. The voice
@@ -185,19 +191,24 @@ final class ExactMimiDecoder {
     /// Gives the memory of recent voices back.
     func forgetVoices() { voices = [] }
 
-    private func currentState(_ codes: [[UInt32]]) -> Voice {
-        let history = unsafe UnsafeRawBufferPointer(start: network.history.contents(), count: network.history.length)
-        return unsafe Voice(codes: codes, cache: cache.copy(rows: offset), history: [UInt8](history))
+    private func currentState(_ codes: [[UInt32]]) throws -> Voice {
+        let rows = cache.byteCount(rows: offset), history = network.history
+        let state = try runtime.makeSharedBuffer(byteCount: rows + history.length, label: "Exact.Voice")
+        cache.copy(rows: offset, to: state)
+        _ = unsafe memcpy(state.contents().advanced(by: rows), history.contents(), history.length)
+        state.setPurgeableState(.volatile)
+        return Voice(codes: codes, state: state)
     }
 
-    private func restore(_ voice: Voice) throws {
-        try cache.restore(voice.cache, rows: voice.codes.count)
-        voice.history.withUnsafeBytes { source in
-            if let address = source.baseAddress {
-                _ = unsafe memcpy(network.history.contents(), address, source.count)
-            }
-        }
-        offset = voice.codes.count
+    /// Returns false when the system has taken the state back.
+    private func restore(_ voice: Voice) throws -> Bool {
+        guard voice.state.setPurgeableState(.nonVolatile) != .empty else { return false }
+        defer { voice.state.setPurgeableState(.volatile) }
+        let count = voice.codes.count, history = network.history
+        try cache.restore(rows: count, from: voice.state)
+        _ = unsafe memcpy(history.contents(), voice.state.contents().advanced(by: cache.byteCount(rows: count)), history.length)
+        offset = count
+        return true
     }
 
     /// Decodes the next step, given as the 16 codes of each frame. Codes that it refuses leave

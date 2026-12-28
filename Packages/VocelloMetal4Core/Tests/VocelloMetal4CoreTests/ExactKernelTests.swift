@@ -1739,6 +1739,16 @@ final class ExactKernelTests: XCTestCase {
             XCTAssertEqual(two.offset, 0)
             XCTAssertEqual(try steps(two, voice), again)
         }
+
+        // The system may take the memory of a kept voice back. The sample is then decoded again, once.
+        func states() -> [MTLPurgeableState] { two.voices.map { $0.state.setPurgeableState(.keepCurrent) } }
+        XCTAssertEqual(two.voices.map(\.codes.count), [third.count, short.count])
+        XCTAssertEqual(states(), [.volatile, .volatile])
+        two.voices[1].state.setPurgeableState(.empty)
+        XCTAssertEqual(try steps(two, short), 1)
+        XCTAssertEqual(try steps(two, short), 0)
+        XCTAssertEqual(two.voices.map(\.codes.count), [third.count, short.count])
+        XCTAssertEqual(states(), [.volatile, .volatile])
     }
 
     /// Max and Ultra GPUs attend to 1,024 keys or more in two passes. Another partition of
@@ -2025,7 +2035,7 @@ final class ExactKernelTests: XCTestCase {
         let cache = ExactKeyValueCache(runtime, layers: 6, heads: 4, rowBytes: 64, step: step)
         let sets = runtime.attachedResidencySetCount
         let rows = (0 ..< cache.byteCount(rows: used)).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ $0 >> 9) }
-        try autoreleasepool { try cache.restore(rows, rows: used) }
+        try autoreleasepool { try cache.restore(rows: used, from: runtime.makeSharedBuffer(copying: rows)) }
         XCTAssertEqual(cache.capacity, used)
 
         // This lasts longer than the growth and does not touch the cache.
@@ -2050,7 +2060,9 @@ final class ExactKernelTests: XCTestCase {
         XCTAssertEqual(sizes.count, 2 + cache.keys.count + cache.values.count)
         let most = try XCTUnwrap(sizes.max()) - sizes[0]
         XCTAssertLessThan(most, rows.count / 2, "The old cache is still there")
-        XCTAssertTrue(autoreleasepool { cache.copy(rows: used) } == rows)
+        let saved = try runtime.makeSharedBuffer(byteCount: rows.count)
+        cache.copy(rows: used, to: saved)
+        XCTAssertTrue(saved.read(rows.count) as [UInt8] == rows)
 
         // Without memory nothing is left, and the cache says so until its owner starts again.
         XCTAssertThrowsError(try cache.reserve(1 << 40, keeping: used))

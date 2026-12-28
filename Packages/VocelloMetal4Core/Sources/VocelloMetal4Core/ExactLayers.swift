@@ -256,45 +256,35 @@ final class ExactKeyValueCache {
         }
     }
 
-    /// The size of what `copy` returns.
+    /// The size of what `copy` writes.
     func byteCount(rows: Int) -> Int { 2 * layers * heads * rows * rowBytes }
 
-    /// A copy of the first `rows` of every head, without the room after them.
-    func copy(rows: Int) -> [UInt8] {
-        precondition((1 ... max(1, capacity)).contains(rows) && !keys.isEmpty, "The cache does not hold these rows")
-        let part = rows * rowBytes, size = byteCount(rows: rows)
-        return unsafe [UInt8](unsafeUninitializedCapacity: size) { target, filled in
-            if let address = target.baseAddress {
-                for (index, buffer) in (keys + values).enumerated() {
-                    for head in 0 ..< heads {
-                        _ = unsafe memcpy(
-                            address.advanced(by: (index * heads + head) * part),
-                            buffer.contents().advanced(by: head * capacity * rowBytes), part
-                        )
-                    }
-                }
-            }
-            filled = size
-        }
+    /// Copies the first `rows` of every head to the start of `target`, without the room after them.
+    func copy(rows: Int, to target: any MTLBuffer) {
+        precondition(
+            (1 ... max(1, capacity)).contains(rows) && !keys.isEmpty && target.length >= byteCount(rows: rows),
+            "The cache does not hold these rows, or they do not fit"
+        )
+        move(rows: rows, target, saving: true)
     }
 
-    /// Starts again with what `copy` returned.
-    func restore(_ copy: [UInt8], rows: Int) throws {
+    /// Starts again with the rows that `copy` wrote.
+    func restore(rows: Int, from source: any MTLBuffer) throws {
         reset()
-        let part = rows * rowBytes
-        guard copy.count == byteCount(rows: rows) else {
+        guard source.length >= byteCount(rows: rows) else {
             throw Metal4Error.shapeMismatch("Saved keys and values do not match their row count.")
         }
         try reserve(rows, keeping: 0)
-        copy.withUnsafeBytes { source in
-            guard let address = source.baseAddress else { return }
-            for (index, buffer) in (keys + values).enumerated() {
-                for head in 0 ..< heads {
-                    _ = unsafe memcpy(
-                        buffer.contents().advanced(by: head * capacity * rowBytes),
-                        address.advanced(by: (index * heads + head) * part), part
-                    )
-                }
+        move(rows: rows, source, saving: false)
+    }
+
+    private func move(rows: Int, _ saved: any MTLBuffer, saving: Bool) {
+        let part = rows * rowBytes
+        for (index, buffer) in (keys + values).enumerated() {
+            for head in 0 ..< heads {
+                let place = unsafe saved.contents().advanced(by: (index * heads + head) * part)
+                let row = unsafe buffer.contents().advanced(by: head * capacity * rowBytes)
+                _ = unsafe saving ? memcpy(place, row, part) : memcpy(row, place, part)
             }
         }
     }

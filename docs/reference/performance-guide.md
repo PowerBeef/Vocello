@@ -176,8 +176,8 @@ retain the general sampler. Keep the installed predictor replay and both
 registered output panels when checking a change to this path.
 
 The exact 3.2.1 path uses other rules: MLX's own sort and running sum, and one Threefry key split
-per draw. Its speed, memory and energy have not been measured. Compare it with the current
-path and 3.2.1 on the same requests before drawing a conclusion, as [Phase 4](claude-takeover-plan.md#phase-4-measure-the-cost-then-decide) describes.
+per draw. On one Mac it is faster than 3.2.1, as fast as the current path, and takes less energy
+than both. See its [cost](claude-takeover-plan.md#cost-of-the-exact-path-on-the-mac). No iPhone has been measured.
 
 ### Compute and batching
 

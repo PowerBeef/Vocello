@@ -92,7 +92,8 @@ The engine does not call this path yet, and no app or packaged CLI contains its 
   the other part keeps its buffers until that work ends.
 - `ExactMimiDecoder.start(voice:)` begins a Clone. Like 3.2.1 it keeps the state after a voice sample, for four voices
   and 96 MiB on a Mac and one voice and 48 MiB on an iPhone. The next take of that voice does not decode the sample
-  again. `forgetVoices()` gives the memory back, and a product has to call it when memory is short.
+  again. Between takes this memory is volatile. It does not count for the process, and the system can take it back, after
+  which the sample is decoded again. `forgetVoices()` gives it back at once.
 - Without streaming, 3.2.1 decoded a take when all its codes were ready: the voice codes and the take as one list, 25
   frames at a time from the start of the voice. Use `ExactMimiDecoder.decodeWhole`, without voice codes for a Clone that has
   no transcript. The same codes then give slightly other samples than a streamed take, as in 3.2.1. Only the CLI did this,

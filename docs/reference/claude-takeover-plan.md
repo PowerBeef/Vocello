@@ -26,7 +26,7 @@ improve on its readings is out of scope. `config/roadmap.json` assigns the work,
 | 1. Record every operation | Done for one Clone request. The other modes needed no recording |
 | 2. Port kernels by family | Done for every mode, on GPUs with and without neural accelerators |
 | 3. Run freely | Started. 174 readings on this Mac and 311 on imitated devices give the same finished audio as 3.2.1, in ten languages, in long texts and without streaming. The iPhone is **next** |
-| 4. Measure and decide | [Measured on this Mac](#cost-of-the-exact-path-on-the-mac): faster than 3.2.1 with a fifth of its memory. The maintainer chose the exact path for 4.0, and it is being made faster and lighter first. The iPhone remains |
+| 4. Measure and decide | [Measured on this Mac](#cost-of-the-exact-path-on-the-mac): a quarter less time and GPU energy than 3.2.1, with a seventeenth of its memory. The maintainer chose the exact path for 4.0. The iPhone remains |
 
 | Part of the exact path | State |
 | --- | --- |
@@ -53,30 +53,39 @@ connected to the product.
 
 ### Cost of the exact path on the Mac
 
-Measured on December 27, 2026 on a Mac mini M6 with macOS 27.3.1, against signed 3.2.1 and the engine at `8d128ce9`. Eight
-warm takes for each engine and mode, in two rounds of opposite order. Built-in / Design / Clone:
+Measured on December 28, 2026 on a Mac mini M6 with macOS 27.3.1, against signed 3.2.1 and the current engine, whose
+sources did not change since `8d128ce9`. Medians of eight warm takes for each engine and mode, in two rounds of opposite
+order. Built-in / Design / Clone:
 
 | | 3.2.1 | Current engine | Exact path |
 | --- | --- | --- | --- |
-| Warm RTF | 0.285 / 0.282 / 0.282 | 0.225 / 0.226 / 0.228 | 0.248 / 0.242 / 0.241 |
-| First audio, ms | 151 / 203 / 160 | 144 / 135 / 161 | 116 / 116 / 124 |
-| Peak footprint in a warm take, MiB | 2,335 / 2,605 / 2,851 | 302 / 304 / 295 | 465 / 481 / 456 |
-| CPU time per second of audio, ms | 136 / 143 / 142 | 15 / 15 / 16 | 9 / 9 / 9 |
+| Warm RTF | 0.286 / 0.285 / 0.284 | 0.229 / 0.230 / 0.232 | 0.220 / 0.218 / 0.218 |
+| First audio, ms | 152 / 206 / 161 | 146 / 137 / 162 | 110 / 109 / 118 |
+| Peak footprint in a warm take, MiB | 2,327 / 2,577 / 2,857 | 303 / 302 / 295 | 135 / 144 / 139 |
+| GPU energy per second of audio, J | 1.89 / 1.89 / 1.89 | 2.42 / 2.44 / 2.48 | 1.42 / 1.39 / 1.41 |
+| CPU energy per second of audio, J | 0.79 / 0.81 / 0.80 | 0.10 / 0.10 / 0.10 | 0.04 / 0.04 / 0.04 |
+| CPU time per second of audio, ms | 138 / 147 / 145 | 17 / 18 / 19 | 7 / 7 / 6 |
 
-- The exact path does not run Fast QC, write a file or tokenize. 3.2.1 needs 183 to 689 ms after its last chunk. With
-  all of it added, the exact path is still 6 to 8 percent faster than 3.2.1.
+- The exact path does not run Fast QC, write a file or tokenize. 3.2.1 needs 190 to 286 ms after its last chunk, and the
+  current engine 170 to 282. With all of that added, the exact path is still 17 percent faster than 3.2.1, and 2 to 4
+  percent slower than the current engine.
+- The energy comes from the counters of macOS: the GPU of the whole Mac, which takes 0.1 W at rest, and the CPU of the
+  process. The memory chips are in neither. During a take the GPU drew 6.6 W for 3.2.1, 10.6 for the current engine and 6.4
+  for the exact path.
 - The footprint leaves out the mapped weights of both Metal engines. 3.2.1 holds its weights in memory.
-- 223 MB of the exact path's footprint were reordered decoder filters. Since December 28 the decoder reads them from the
-  mapped model file, except for 14.6 MB.
-- The Clone numbers of 3.2.1 and of the exact path were measured again after the decoder learned to keep the state of a
-  voice, as 3.2.1 does. Before that a Clone started after 193 ms. The first take with a voice still decodes its sample,
-  which takes 69 ms for 2.5 seconds of voice and 1.5 seconds for 60. Later takes need less than 3 ms.
-- The Talker took 42 percent of the time, the predictor 38, the decoder 14 and the watermark 4.
-- On December 28 each frame became one GPU submission, with two on the GPU at a time and the decoder beside them. Then the
-  decoder's steps were joined in fewer kernels. Last, the watermark stopped keeping its weights, the caches grew one buffer
-  at a time and each random draw became one kernel. In exploratory runs the same takes needed 10 to 12 percent less time,
-  and peaked at 129 to 152 MB. The table will be measured again with the final kernels.
-- Energy needs an administrator tool and was not measured. The iPhone was not measured.
+- The caches need 2.2 MB for each second of audio. A reading of 93 seconds peaks at 303 MB, and three seconds later 87
+  remain. Measure this with a limiter that gets an empty list at every step, as in the product. One growing list left 246
+  MB of old copies in the process.
+- On December 27 the exact path had an RTF of 0.241 to 0.248 and peaks of 456 to 481 MB. Since then each frame is one GPU
+  submission, with two on the GPU at a time and the decoder beside them. The decoder's steps run in fewer kernels and read
+  their filters from the mapped model file, except for 14.6 MB. The watermark keeps no weights, the caches grow one buffer
+  at a time, each random draw is one kernel, and the states of recent voices are in memory that the system can take back.
+- Little more speed is left. The Talker and the predictor take about 80 percent of the time, and reading their weights
+  from memory limits both.
+- The first take with a voice decodes its sample. On December 27 that took 69 ms for 2.5 seconds of voice and 1.5 seconds
+  for 60. Later takes need less than 3 ms.
+- 27 takes in a row in each mode, every ninth stopped early, gave the same samples, constant buffers and steady times.
+- The iPhone was not measured.
 
 ### Chips with and without neural accelerators
 

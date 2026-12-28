@@ -15,7 +15,8 @@ final class ExactMimiDecoder {
     /// 3.2.1 never decoded more frames in one step.
     static let largestStep = 25
 
-    /// The steps in which 3.2.1 decoded the voice codes of a Clone before the take.
+    /// The steps in which 3.2.1 decoded the voice codes of a Clone before a streamed take,
+    /// and everything when it did not stream.
     static func referenceSteps(_ frames: Int) -> [Int] { steps(frames, first: largestStep, later: largestStep) }
 
     /// Frames in the first step of a streamed take in 3.2.1, which depend on the device.
@@ -135,6 +136,29 @@ final class ExactMimiDecoder {
             voices.removeFirst()
         }
         voices.append(autoreleasepool { currentState(codes) })
+    }
+
+    /// Decodes a whole take from a fresh state, as 3.2.1 did without streaming. The voice
+    /// codes of a Clone and the take are one list there, so a step can hold the end of one
+    /// and the start of the other, and the state of a recent voice is of no use. A Clone
+    /// without a transcript has no voice codes. Returns the samples of the take, and leaves
+    /// the decoder as it was after `reset`.
+    func decodeWhole(_ take: [[UInt32]], voice: [[UInt32]] = []) throws -> [Float] {
+        reset()
+        guard !take.isEmpty else { return [] }
+        defer { reset() }
+        let codes = voice + take
+        // Growing step by step would hold the old and the new cache at once.
+        try autoreleasepool { try cache.reserve(codes.count, keeping: 0) }
+        var samples: [Float] = []
+        samples.reserveCapacity(take.count * Self.samplesPerFrame)
+        for count in Self.referenceSteps(codes.count) {
+            try Task.checkCancellation()
+            let ofVoice = min(count, max(0, voice.count - offset))
+            let step = try decode(Array(codes[offset ..< offset + count]))
+            samples += step.dropFirst(ofVoice * Self.samplesPerFrame)
+        }
+        return samples
     }
 
     /// Gives the memory of recent voices back.

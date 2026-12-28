@@ -82,8 +82,12 @@ The engine does not call this path yet, and no app or packaged CLI contains its 
 - `ExactMimiDecoder.start(voice:)` begins a Clone. Like 3.2.1 it keeps the state after a voice sample, for four voices
   and 96 MiB on a Mac and one voice and 48 MiB on an iPhone. The next take of that voice does not decode the sample
   again. `forgetVoices()` gives the memory back, and a product has to call it when memory is short.
-- An error in a step before the GPU starts leaves the decoder's state unchanged. An error in `start(voice:)`
-  empties it. After a GPU failure the runtime refuses all work, so a new runtime and decoder are needed.
+- Without streaming, 3.2.1 decoded a take when all its codes were ready: the voice codes and the take as one list, 25
+  frames at a time from the start of the voice. Use `ExactMimiDecoder.decodeWhole`, without voice codes for a Clone that has
+  no transcript. The same codes then give slightly other samples than a streamed take, as in 3.2.1. Only the CLI did this,
+  for `--no-stream` and for `vocello batch` without `--long-form`. The apps always stream.
+- An error in a step before the GPU starts leaves the decoder's state unchanged. An error in `start(voice:)` or
+  `decodeWhole` empties it. After a GPU failure the runtime refuses all work, so a new runtime and decoder are needed.
 
 ## Build hygiene and concurrency
 

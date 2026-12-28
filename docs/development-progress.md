@@ -17,7 +17,7 @@ then `0a63f634` (November 16 to 25), `3eeed981` (October 26 to November 15), `20
 
 ## Resume now
 
-### December 27, 2026 · The exact path matches 3.2.1 on one Mac, is faster and uses a fifth of its memory
+### December 28, 2026 · The exact path matches 3.2.1 on one Mac, is faster and uses a fifth of its memory
 
 [R400-10](ROADMAP.md) is the sole objective: reproduce shipped 3.2.1 MLX speech sample for sample
 on native Metal 4 and keep the Metal 4 speed, memory and energy advantages. The reference includes
@@ -25,8 +25,11 @@ readings where 3.2.1 makes mistakes, because the maintainer treats 3.2.1 as the 
 method is to port MLX's kernels whole. The product still uses the old path, which matched 0 of 22
 delivered recordings.
 
-- **On this Mac.** 121 of 121 finished recordings are the same as those of the signed 3.2.1 CLI, 31,792,800 samples:
-  61 Clones with a transcript, 28 Built-in Voices, 24 Voice Designs and 8 Clones without a transcript.
+- **On this Mac.** 174 of 174 finished recordings are the same as those of the signed 3.2.1 CLI, 47,097,120 samples:
+  82 Clones with a transcript, 43 Built-in Voices, 39 Voice Designs and 10 Clones without a transcript.
+- **Without streaming.** 142 of all recordings were made with `--no-stream` or `vocello batch`, 53 on this Mac and 89 as other chips.
+  3.2.1 then decodes the voice codes and the take as one list, 25 frames at a time. `ExactMimiDecoder.decodeWhole` does
+  the same. Only the CLI works this way. For 30 requests 3.2.1 itself never gave the same samples with and without streaming.
 - **Ten languages.** One reading in each language as a Built-in Voice, a Voice Design and a Clone with a transcript: 30 of
   30 the same. Another 30, one mode for each imitated chip, also matched.
 - **Long texts.** 3.2.1 splits a long script into segments. Six scripts of 76 to 121 seconds, in English, Chinese, French,
@@ -36,7 +39,7 @@ delivered recordings.
   without a delivery gets the Neutral preset's instruction. A single take gets neither. Four segments differed until the
   prepared input followed this. The engine did not change.
 - **Other chips, imitated.** MLX obeys `MLX_METAL_GPU_ARCH`, so the unmodified signed CLI made references on this Mac
-  with the kernel choices of other chips. 222 of 222 recordings matched, 124,363,680 samples: M1 to M4 with their Max and
+  with the kernel choices of other chips. 311 of 311 recordings matched, 149,373,120 samples: M1 to M4 with their Max and
   Ultra versions, an M5 Max, iPhone 15 Pro, 16 and 17, and 8 GB Macs. For the longer decoding steps of phones and 8 GB Macs
   the reference is a private build of 3.2.1, which first repeated two signed readings.
 - **Takes over 81 seconds on Max and Ultra GPUs.** From 1,024 frames on, these GPUs take another attention kernel. The
@@ -72,9 +75,8 @@ delivered recordings.
 - **Where it runs.** Nothing calls this path yet. Its shader bundles are built beside the
   development CLI only. The apps and the packaged CLI are unchanged.
 - **Limits.** An imitated chip has the arithmetic of this M6, so no older Mac and no iPhone has confirmed anything
-  yet. Token lists and the split into segments were prepared outside the engine. Each language has few readings. Not
-  compared: takes without streaming (`--no-stream`, `vocello batch`). Energy is not measured, and speed and memory only on
-  this Mac.
+  yet. Token lists and the split into segments were prepared outside the engine. Each language has few readings.
+  Energy is not measured, and speed and memory only on this Mac.
 - **Next.** Run the exact path on the iPhone 17 Pro and measure its speed and memory there. The maintainer
   wants the neural accelerators used wherever a device has them, and older devices supported.
 - **Decisions the maintainer still holds.** Whether an exact match can replace an RF-57 screen, and
@@ -89,7 +91,7 @@ delivered recordings.
 - **Saved evidence.** All 8,122 entries in 45 parity studies verified on December 26. Keep
   `r400-10-recorder-dec26-02`, `-03` and `-04` (every recorded 3.2.1 operation),
   `r400-10-aot-dec26-04` (kernel replays), `r400-10-port-dec26-01` to `-09` (each ported part, free
-  runs, and in `-07` the 3.2.1 codes), `r400-10-port-dec27-01` to `-21` (decoder steps, text to finished audio, new voices, the other modes, other chips, languages, long texts, takes over 81 seconds, the languages again on macOS 27.3.1, then kept voices), `r400-10-speed-dec27-01` and `-02` (speed and memory, then the start of a Clone),
+  runs, and in `-07` the 3.2.1 codes), `r400-10-port-dec27-01` to `-21` (decoder steps, text to finished audio, new voices, the other modes, other chips, languages, long texts, takes over 81 seconds, the languages again on macOS 27.3.1, then kept voices), `r400-10-port-dec28-01` (takes without streaming), `r400-10-speed-dec27-01` and `-02` (speed and memory, then the start of a Clone),
   `r400-10-f0-text-body-dec24-01` (saved arrays and the latest `metal.patch` and `mlx.patch`),
   `r400-10-f0-three-dec24-01` (predictor control), `r400-10-f0-text-wide-dec24-01/wide.patch` and
   [both archive sets](reference/privacy-storage.md#safe-cleanup-and-recovery).
@@ -97,8 +99,8 @@ delivered recordings.
   2.47 GiB of the 5 GiB budget. The tagged package seed is
   `build/private/qc/r400-10-f0-layers-dec23-01/mlx`. A cold build needs 23 GiB free. Check
   `scripts/dev.sh storage` first.
-- **CI.** The last recorded run, at `92ca375e`,
-  [passed](https://github.com/PowerBeef/Vocello/actions/runs/52223285574) with the website checks skipped. Reruns need
+- **CI.** The last recorded run, at `6c725265`,
+  [passed](https://github.com/PowerBeef/Vocello/actions/runs/52228019218) with the website checks skipped. Reruns need
   explicit approval.
 - **Device.** No phone is needed now. Reuse compatible device baselines.
 - **Open causes.** Korean omissions and Mandarin slowdown remain unexplained. See the

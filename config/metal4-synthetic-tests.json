@@ -45,6 +45,7 @@
     "ExactKernelTests/testDecoderKeepsRecentVoices",
     "ExactKernelTests/testDecoderProductsComputeTheProduct",
     "ExactKernelTests/testDecoderStepsCarryTheirState",
+    "ExactKernelTests/testDecoderTakesAWholeListInFixedSteps",
     "ExactKernelTests/testEveryPartReleasesItsTemporaryBuffers",
     "ExactKernelTests/testEveryProductRouteComputesTheProduct",
     "ExactKernelTests/testGeneratorRunsFromItsSeedAndStopsAtTheEndToken",

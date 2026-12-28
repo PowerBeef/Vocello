@@ -20,12 +20,12 @@ improve on its readings is out of scope. `config/roadmap.json` assigns the work,
 
 ## Where the plan stands
 
-| Phase | Status on December 27, 2026 |
+| Phase | Status on December 28, 2026 |
 | --- | --- |
 | 0. Claude Code harness | Done. See the [setup](development-workflow.md#claude-code-setup-and-tool-routing) |
 | 1. Record every operation | Done for one Clone request. The other modes needed no recording |
 | 2. Port kernels by family | Done for every mode, on GPUs with and without neural accelerators |
-| 3. Run freely | Started. 121 readings on this Mac and 222 on imitated devices give the same finished audio as 3.2.1, in ten languages and in long texts. The iPhone is **next** |
+| 3. Run freely | Started. 174 readings on this Mac and 311 on imitated devices give the same finished audio as 3.2.1, in ten languages, in long texts and without streaming. The iPhone is **next** |
 | 4. Measure and decide | [Measured on this Mac](#cost-of-the-exact-path-on-the-mac): faster than 3.2.1 with a fifth of its memory. The iPhone and the maintainer's decision remain |
 
 | Part of the exact path | State |
@@ -39,7 +39,7 @@ improve on its readings is out of scope. `config/roadmap.json` assigns the work,
 | AudioSeal watermark in FP32 (`ExactAudioSeal`) | Matches |
 | Speaker encoder and Mimi encoder for new Clone voices (`ExactSpeakerEncoder`, `ExactMimiEncoder`) | Match for samples of 1.2 to 59.9 seconds. Refuse samples under 0.7 seconds |
 | Longer decoding steps of iPhones and 8 GB Macs | Match, imitated on this Mac |
-| Pieces of 25 frames without streaming (`--no-stream`, `vocello batch`) | Not compared |
+| Pieces of 25 frames without streaming (`--no-stream`, `vocello batch`; `ExactMimiDecoder.decodeWhole`) | Match |
 | Long-form segments | Match. Built-in Voice and Voice Design segments stream their text, and Voice Design adds the Neutral instruction |
 | Joining the segments | Matches. Product code, checked on the segments of 3.2.1 |
 | Rotating cache | Not needed. In 3.2.1 it was a debug setting that no shipped app used |

@@ -1245,6 +1245,78 @@ final class ExactKernelTests: XCTestCase {
         return Self.digest(0xCBF2_9CE4_8422_2325, audio.map(\.bitPattern))
     }
 
+    /// Without streaming, a voice sample and its take are decoded as one list.
+    @MainActor
+    func testDecoderTakesAWholeListInFixedSteps() async throws {
+        for library in try bothPaths() { try await checkDecoderTakesAWholeList(library) }
+    }
+
+    @MainActor
+    private func checkDecoderTakesAWholeList(_ library: ExactKernelLibrary) async throws {
+        let runtime = library.runtime
+        let url = try Self.writeSyntheticDecoder()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let weights = try MappedSafetensors(file: SafetensorsFile(url: url), device: runtime.device, tensorPrefix: "decoder.")
+        var noise = Noise(37)
+        func codes(_ count: Int) -> [[UInt32]] { (0 ..< count).map { _ in (0 ..< 16).map { _ in noise.next() % 2_048 } } }
+        let decoder = try ExactMimiDecoder(weights: weights, library: library)
+        let plain = try ExactMimiDecoder(weights: weights, library: library)
+        let frame = ExactMimiDecoder.samplesPerFrame
+        var otherwise = false
+        // Voices that end inside a step, at the end of one, and before a last step of one frame.
+        for (voice, take, steps) in [(0, 30, [25, 5]), (7, 12, [19]), (31, 26, [25, 25, 7]), (25, 26, [25, 25, 1])] {
+            let voice = codes(voice), take = codes(take)
+            let before = runtime.ownershipForTesting.committed
+            let whole = try decoder.decodeWhole(take, voice: voice)
+            XCTAssertEqual(runtime.ownershipForTesting.committed - before, UInt64(steps.count))
+            XCTAssertEqual(decoder.offset, 0)
+            plain.reset()
+            var joined: [Float] = []
+            for count in steps { joined += try plain.decode(Array((voice + take)[plain.offset ..< plain.offset + count])) }
+            XCTAssertEqual(joined.count, (voice.count + take.count) * frame)
+            XCTAssertTrue(whole == Array(joined[(voice.count * frame)...]), "Wrong steps or cut after \(voice.count) frames of voice")
+
+            XCTAssertTrue(try decoder.decode([take[0]]) == plain.decodeWhole([take[0]]), "A take left its state behind")
+            decoder.reset()
+
+            // Streaming the same codes takes other steps, but says the same thing.
+            try plain.start(voice: voice)
+            var streamed: [Float] = []
+            for count in ExactMimiDecoder.takeSteps(take.count, first: .usual, builtInVoice: false) {
+                streamed += try plain.decode(Array(take[(streamed.count / frame)...].prefix(count)))
+            }
+            XCTAssertEqual(whole.count, streamed.count)
+            let error = zip(whole, streamed).map { abs($0 - $1) }.max() ?? .infinity
+            let peak = streamed.map(abs).max() ?? 0
+            XCTAssertGreaterThan(peak, 0)
+            XCTAssertLessThan(error, peak * 0.01, "The take starts in the wrong place")
+            otherwise = otherwise || whole != streamed
+        }
+        XCTAssertTrue(otherwise, "Other steps never round differently, so these takes cannot tell them apart")
+        XCTAssertEqual(try decoder.decodeWhole([], voice: codes(3)), [])
+
+        // A failure or a cancellation leaves nothing behind, and recent voices stay.
+        let voice = codes(26), take = codes(9)
+        let first = try decoder.decodeWhole(take)
+        try decoder.start(voice: voice)
+        var wrong = take
+        wrong[8][3] = 2_048
+        XCTAssertThrowsError(try decoder.decodeWhole(wrong, voice: voice))
+        XCTAssertEqual(decoder.offset, 0)
+        let cancelled = Task { try decoder.decodeWhole(take, voice: voice) }
+        cancelled.cancel()
+        do {
+            _ = try await cancelled.value
+            XCTFail("A cancelled take finished")
+        } catch is CancellationError {}
+        XCTAssertEqual(decoder.offset, 0)
+        // One step, without the reset that `decodeWhole` begins with.
+        XCTAssertTrue(try decoder.decode(take) == first, "A failure left its state behind")
+        let before = runtime.ownershipForTesting.committed
+        try decoder.start(voice: voice)
+        XCTAssertEqual(runtime.ownershipForTesting.committed, before, "The voice was decoded again")
+    }
+
     /// A take after a known voice sounds as if the sample had been decoded again.
     @MainActor
     func testDecoderKeepsRecentVoices() async throws {

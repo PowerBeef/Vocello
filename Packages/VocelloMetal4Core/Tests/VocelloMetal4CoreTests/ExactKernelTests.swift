@@ -1245,6 +1245,88 @@ final class ExactKernelTests: XCTestCase {
         return Self.digest(0xCBF2_9CE4_8422_2325, audio.map(\.bitPattern))
     }
 
+    /// A take after a known voice sounds as if the sample had been decoded again.
+    @MainActor
+    func testDecoderKeepsRecentVoices() async throws {
+        for library in try bothPaths() { try await checkDecoderKeepsRecentVoices(library) }
+    }
+
+    @MainActor
+    private func checkDecoderKeepsRecentVoices(_ library: ExactKernelLibrary) async throws {
+        let runtime = library.runtime
+        let url = try Self.writeSyntheticDecoder()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let weights = try MappedSafetensors(file: SafetensorsFile(url: url), device: runtime.device, tensorPrefix: "decoder.")
+        var noise = Noise(31)
+        func codes(_ count: Int) -> [[UInt32]] { (0 ..< count).map { _ in (0 ..< 16).map { _ in noise.next() % 2_048 } } }
+        // The first needs a second growth of the cache, the second one step.
+        let long = codes(45), short = codes(7), third = codes(26), take = codes(12)
+        func speak(_ decoder: ExactMimiDecoder) throws -> [Float] {
+            try decoder.decode(Array(take[..<4])) + decoder.decode(Array(take[4...]))
+        }
+        let plain = try ExactMimiDecoder(weights: weights, library: library)
+        func expected(_ voice: [[UInt32]]) throws -> [Float] {
+            plain.reset()
+            for count in ExactMimiDecoder.referenceSteps(voice.count) {
+                _ = try plain.decode(Array(voice[plain.offset ..< plain.offset + count]))
+            }
+            return try speak(plain)
+        }
+        /// Starts a take, checks its sound and returns the number of steps that the voice took.
+        func steps(_ decoder: ExactMimiDecoder, _ voice: [[UInt32]], line: UInt = #line) throws -> UInt64 {
+            let want = try expected(voice), before = runtime.ownershipForTesting.committed
+            try decoder.start(voice: voice)
+            let used = runtime.ownershipForTesting.committed - before
+            XCTAssertEqual(decoder.offset, voice.count, line: line)
+            XCTAssertTrue(try speak(decoder) == want, "The voice changed the take", line: line)
+            return used
+        }
+
+        let two = try ExactMimiDecoder(
+            weights: weights, library: library, cacheStep: 20, voiceLimits: .init(voices: 2, bytes: 1 << 30)
+        )
+        XCTAssertFalse(try expected(long) == expected(short), "The voice has no effect on the take")
+        XCTAssertEqual(try steps(two, long), 2)
+        XCTAssertEqual(try steps(two, long), 0)
+        XCTAssertEqual(try steps(two, short), 1)
+        XCTAssertEqual(try steps(two, []), 0)
+        XCTAssertEqual(try steps(two, long), 0)
+        XCTAssertEqual(try steps(two, third), 2)
+        XCTAssertEqual(try steps(two, long), 0, "The voice used last was dropped")
+        XCTAssertEqual(try steps(two, short), 1, "The oldest voice was kept")
+        two.forgetVoices()
+        XCTAssertEqual(try steps(two, short), 1)
+
+        // Keys and values of 8 layers and the history, for both voices together.
+        let both = (long.count + short.count) * 65_536 + 2 * 540_928
+        for (bytes, again) in [(both, UInt64(0)), (both - 1, 2), (1, 2)] {
+            let tight = try ExactMimiDecoder(weights: weights, library: library, voiceLimits: .init(voices: 4, bytes: bytes))
+            XCTAssertEqual(try steps(tight, long), 2)
+            XCTAssertEqual(try steps(tight, long), 0, "The newest voice stays")
+            XCTAssertEqual(try steps(tight, short), 1)
+            XCTAssertEqual(try steps(tight, long), again, "Wrong limit in bytes: \(bytes)")
+        }
+
+        // A voice that fails or is cancelled is not kept, and leaves nothing behind.
+        var wrong = third
+        wrong[25][0] = 2_048
+        for _ in 0 ..< 2 {
+            XCTAssertThrowsError(try two.start(voice: wrong))
+            XCTAssertEqual(two.offset, 0)
+        }
+        XCTAssertTrue(try speak(two) == expected([]))
+        for (voice, again) in [(third, UInt64(2)), (short, 0)] {
+            let cancelled = Task { try two.start(voice: voice) }
+            cancelled.cancel()
+            do {
+                try await cancelled.value
+                XCTFail("A cancelled voice finished")
+            } catch is CancellationError {}
+            XCTAssertEqual(two.offset, 0)
+            XCTAssertEqual(try steps(two, voice), again)
+        }
+    }
+
     /// Max and Ultra GPUs attend to 1,024 keys or more in two passes. Another partition of
     /// the same sums may only round differently.
     @MainActor
@@ -1521,6 +1603,11 @@ final class ExactKernelTests: XCTestCase {
                 // Another step size needs another workspace.
                 _ = try decoder.decode(codes) + decoder.decode(Array(codes[..<3]))
             }),
+            ("new voice", small, {
+                decoder.forgetVoices()
+                try decoder.start(voice: codes)
+            }),
+            ("known voice", small, { try decoder.start(voice: codes) }),
             ("watermark", small, { _ = try seal.mark(sample) }),
             ("speaker", small, { _ = try speaker.embed(sample) }),
             ("voice codes", small, { _ = try encoder.encode(sample) }),

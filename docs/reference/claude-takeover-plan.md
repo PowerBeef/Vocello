@@ -57,16 +57,18 @@ warm takes for each engine and mode, in two rounds of opposite order. Built-in /
 
 | | 3.2.1 | Current engine | Exact path |
 | --- | --- | --- | --- |
-| Warm RTF | 0.285 / 0.282 / 0.281 | 0.225 / 0.226 / 0.228 | 0.248 / 0.242 / 0.246 |
-| First audio, ms | 151 / 203 / 160 | 144 / 135 / 161 | 116 / 116 / 193 |
-| Peak footprint in a warm take, MiB | 2,335 / 2,605 / 2,864 | 302 / 304 / 295 | 465 / 481 / 457 |
+| Warm RTF | 0.285 / 0.282 / 0.282 | 0.225 / 0.226 / 0.228 | 0.248 / 0.242 / 0.241 |
+| First audio, ms | 151 / 203 / 160 | 144 / 135 / 161 | 116 / 116 / 124 |
+| Peak footprint in a warm take, MiB | 2,335 / 2,605 / 2,851 | 302 / 304 / 295 | 465 / 481 / 456 |
 | CPU time per second of audio, ms | 136 / 143 / 142 | 15 / 15 / 16 | 9 / 9 / 9 |
 
 - The exact path does not run Fast QC, write a file or tokenize. 3.2.1 needs 183 to 689 ms after its last chunk. With
   all of it added, the exact path is still 6 to 8 percent faster than 3.2.1.
 - The footprint leaves out the mapped weights of both Metal engines. 3.2.1 holds its weights in memory.
 - About 223 MB of the exact path's footprint are reordered decoder filters.
-- A Clone waits 69 ms longer for its first audio because the exact path decodes the voice sample again for every take.
+- The Clone numbers of 3.2.1 and of the exact path were measured again after the decoder learned to keep the state of a
+  voice, as 3.2.1 does. Before that a Clone started after 193 ms. The first take with a voice still decodes its sample,
+  which takes 69 ms for 2.5 seconds of voice and 1.5 seconds for 60. Later takes need less than 3 ms.
 - The Talker takes 42 percent of the time, the predictor 38, the decoder 14 and the watermark 4.
 - Energy needs an administrator tool and was not measured. The iPhone was not measured.
 

@@ -79,8 +79,11 @@ The engine does not call this path yet, and no app or packaged CLI contains its 
   In memory they keep 48 MB of FP32 speaker weights and 54 MB of reordered filters.
 - Swift leaves a buffer in the surrounding autorelease pool when `contents()` is called. Every part that reads or fills
   temporary buffers therefore has a pool of its own, or a long reading would keep them all.
-- An error before the GPU starts leaves the decoder's state unchanged. After a GPU failure the runtime
-  refuses all work, so a new runtime and decoder are needed.
+- `ExactMimiDecoder.start(voice:)` begins a Clone. Like 3.2.1 it keeps the state after a voice sample, for four voices
+  and 96 MiB on a Mac and one voice and 48 MiB on an iPhone. The next take of that voice does not decode the sample
+  again. `forgetVoices()` gives the memory back, and a product has to call it when memory is short.
+- An error in a step before the GPU starts leaves the decoder's state unchanged. An error in `start(voice:)`
+  empties it. After a GPU failure the runtime refuses all work, so a new runtime and decoder are needed.
 
 ## Build hygiene and concurrency
 

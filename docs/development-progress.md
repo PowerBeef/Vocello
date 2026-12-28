@@ -65,8 +65,10 @@ delivered recordings.
 - **Memory on this Mac.** The peak footprint in warm takes is 451 to 504 MB, against 2.3 to 3.1 GB for 3.2.1 and 291 to 307 MB
   for the current engine. The exact path first kept its temporary buffers until its caller returned, 944 MB after five takes.
   Each part now releases them, and a test covers every part.
+- **Start of a Clone.** The first sound comes after 124 ms with a voice that was used before, against 160 in 3.2.1. It was
+  193 until the decoder kept the state of recent voices, as 3.2.1 does. 29 of 29 recordings of eleven voices still match.
 - **macOS 27.3.1.** The update was installed after the comparisons above. 3.2.1 repeats its readings on it, and the exact path
-  still matches: 70 of 70 readings in the speed study, and again the 30 in ten languages.
+  still matches: 80 of 80 readings in the speed studies, and again the 30 in ten languages.
 - **Where it runs.** Nothing calls this path yet. Its shader bundles are built beside the
   development CLI only. The apps and the packaged CLI are unchanged.
 - **Limits.** An imitated chip has the arithmetic of this M6, so no older Mac and no iPhone has confirmed anything
@@ -87,7 +89,7 @@ delivered recordings.
 - **Saved evidence.** All 8,122 entries in 45 parity studies verified on December 26. Keep
   `r400-10-recorder-dec26-02`, `-03` and `-04` (every recorded 3.2.1 operation),
   `r400-10-aot-dec26-04` (kernel replays), `r400-10-port-dec26-01` to `-09` (each ported part, free
-  runs, and in `-07` the 3.2.1 codes), `r400-10-port-dec27-01` to `-20` (decoder steps, text to finished audio, new voices, the other modes, other chips, languages, long texts, takes over 81 seconds, then the languages again on macOS 27.3.1), `r400-10-speed-dec27-01` (speed and memory),
+  runs, and in `-07` the 3.2.1 codes), `r400-10-port-dec27-01` to `-21` (decoder steps, text to finished audio, new voices, the other modes, other chips, languages, long texts, takes over 81 seconds, the languages again on macOS 27.3.1, then kept voices), `r400-10-speed-dec27-01` and `-02` (speed and memory, then the start of a Clone),
   `r400-10-f0-text-body-dec24-01` (saved arrays and the latest `metal.patch` and `mlx.patch`),
   `r400-10-f0-three-dec24-01` (predictor control), `r400-10-f0-text-wide-dec24-01/wide.patch` and
   [both archive sets](reference/privacy-storage.md#safe-cleanup-and-recovery).
@@ -95,8 +97,8 @@ delivered recordings.
   2.47 GiB of the 5 GiB budget. The tagged package seed is
   `build/private/qc/r400-10-f0-layers-dec23-01/mlx`. A cold build needs 23 GiB free. Check
   `scripts/dev.sh storage` first.
-- **CI.** The last recorded run, at `8d128ce9`,
-  [passed](https://github.com/PowerBeef/Vocello/actions/runs/52197174426) with the website checks skipped. Reruns need
+- **CI.** The last recorded run, at `92ca375e`,
+  [passed](https://github.com/PowerBeef/Vocello/actions/runs/52223285574) with the website checks skipped. Reruns need
   explicit approval.
 - **Device.** No phone is needed now. Reuse compatible device baselines.
 - **Open causes.** Korean omissions and Mandarin slowdown remain unexplained. See the

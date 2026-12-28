@@ -226,6 +226,49 @@ final class ExactKeyValueCache {
         runtime.attachResidencySet(set)
         (residency, keys, values, capacity) = (set, grownKeys, grownValues, room)
     }
+
+    /// The size of what `copy` returns.
+    func byteCount(rows: Int) -> Int { 2 * layers * heads * rows * rowBytes }
+
+    /// A copy of the first `rows` of every head, without the room after them.
+    func copy(rows: Int) -> [UInt8] {
+        precondition((1 ... max(1, capacity)).contains(rows) && !keys.isEmpty, "The cache does not hold these rows")
+        let part = rows * rowBytes, size = byteCount(rows: rows)
+        return unsafe [UInt8](unsafeUninitializedCapacity: size) { target, filled in
+            if let address = target.baseAddress {
+                for (index, buffer) in (keys + values).enumerated() {
+                    for head in 0 ..< heads {
+                        _ = unsafe memcpy(
+                            address.advanced(by: (index * heads + head) * part),
+                            buffer.contents().advanced(by: head * capacity * rowBytes), part
+                        )
+                    }
+                }
+            }
+            filled = size
+        }
+    }
+
+    /// Starts again with what `copy` returned.
+    func restore(_ copy: [UInt8], rows: Int) throws {
+        reset()
+        let part = rows * rowBytes
+        guard copy.count == byteCount(rows: rows) else {
+            throw Metal4Error.shapeMismatch("Saved keys and values do not match their row count.")
+        }
+        try reserve(rows, keeping: 0)
+        copy.withUnsafeBytes { source in
+            guard let address = source.baseAddress else { return }
+            for (index, buffer) in (keys + values).enumerated() {
+                for head in 0 ..< heads {
+                    _ = unsafe memcpy(
+                        buffer.contents().advanced(by: head * capacity * rowBytes),
+                        address.advanced(by: (index * heads + head) * part), part
+                    )
+                }
+            }
+        }
+    }
 }
 
 /// Prepares the layer kernels, with their fixed parameters in one shared buffer.

@@ -42,6 +42,25 @@ final class ExactMimiDecoder {
         return steps
     }
 
+    /// The state after the codes of one voice sample.
+    private struct Voice {
+        let codes: [[UInt32]]
+        let cache, history: [UInt8]
+        var byteCount: Int { cache.count + history.count }
+    }
+
+    /// How much is kept of recent voices: 528 KiB for each, and 64 KiB for each frame of
+    /// its sample.
+    struct VoiceLimits {
+        var voices, bytes: Int
+        /// The limits of 3.2.1.
+        #if os(iOS)
+        static let shipped = VoiceLimits(voices: 1, bytes: 48 << 20)
+        #else
+        static let shipped = VoiceLimits(voices: 4, bytes: 96 << 20)
+        #endif
+    }
+
     private let library: ExactKernelLibrary
     private let runtime: Metal4Runtime
     private let network: Network
@@ -50,12 +69,18 @@ final class ExactMimiDecoder {
     private let residency: any MTLResidencySet
     private var workspace: Workspace?
     private(set) var offset = 0
+    /// The most recent last.
+    private var voices: [Voice] = []
+    private let voiceLimits: VoiceLimits
     /// The mapped weights and what is computed from them. Metal 4 commands do not
     /// keep their buffers alive.
     private let fixed: [any MTLBuffer]
 
-    init(weights: MappedSafetensors, library: ExactKernelLibrary, cacheStep: Int = 256) throws {
+    init(
+        weights: MappedSafetensors, library: ExactKernelLibrary, cacheStep: Int = 256, voiceLimits: VoiceLimits = .shipped
+    ) throws {
         self.library = library
+        self.voiceLimits = voiceLimits
         self.runtime = library.runtime
         let network = try Network(weights, library.runtime)
         self.network = network
@@ -75,11 +100,59 @@ final class ExactMimiDecoder {
 
     deinit { runtime.detachResidencySet(residency) }
 
-    /// Forgets everything decoded so far.
+    /// Forgets everything decoded so far, but not the recent voices.
     func reset() {
         cache.reset()
         offset = 0
         _ = unsafe memset(network.history.contents(), 0, network.history.length)
+    }
+
+    /// Starts a Clone with the codes of its voice sample. Like 3.2.1 it keeps the state
+    /// they leave, so the next take of a recent voice does not decode them again. After an
+    /// error the decoder has decoded nothing.
+    func start(voice codes: [[UInt32]]) throws {
+        reset()
+        guard !codes.isEmpty else { return }
+        do {
+            if let known = voices.firstIndex(where: { $0.codes == codes }) {
+                try Task.checkCancellation()
+                try runtime.requireIdle()
+                voices.append(voices.remove(at: known))
+                return try autoreleasepool { try restore(voices[voices.count - 1]) }
+            }
+            for count in Self.referenceSteps(codes.count) {
+                try Task.checkCancellation()
+                _ = try decode(Array(codes[offset ..< offset + count]))
+            }
+        } catch {
+            reset()
+            throw error
+        }
+        // Older voices make room first. The new one stays even when it is larger than the limit.
+        let size = cache.byteCount(rows: offset) + network.history.length
+        while !voices.isEmpty,
+              voices.count >= voiceLimits.voices || voices.reduce(size, { $0 + $1.byteCount }) > voiceLimits.bytes {
+            voices.removeFirst()
+        }
+        voices.append(autoreleasepool { currentState(codes) })
+    }
+
+    /// Gives the memory of recent voices back.
+    func forgetVoices() { voices = [] }
+
+    private func currentState(_ codes: [[UInt32]]) -> Voice {
+        let history = unsafe UnsafeRawBufferPointer(start: network.history.contents(), count: network.history.length)
+        return unsafe Voice(codes: codes, cache: cache.copy(rows: offset), history: [UInt8](history))
+    }
+
+    private func restore(_ voice: Voice) throws {
+        try cache.restore(voice.cache, rows: voice.codes.count)
+        voice.history.withUnsafeBytes { source in
+            if let address = source.baseAddress {
+                _ = unsafe memcpy(network.history.contents(), address, source.count)
+            }
+        }
+        offset = voice.codes.count
     }
 
     /// Decodes the next step, given as the 16 codes of each frame. An error before the

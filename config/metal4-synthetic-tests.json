@@ -42,6 +42,7 @@
     "ExactKernelTests/testConvolutionsReadTheirPast",
     "ExactKernelTests/testConvolutionsSkipRows",
     "ExactKernelTests/testDecoderContinuesPastTheAttentionLimitOfUltraGPUs",
+    "ExactKernelTests/testDecoderKeepsRecentVoices",
     "ExactKernelTests/testDecoderProductsComputeTheProduct",
     "ExactKernelTests/testDecoderStepsCarryTheirState",
     "ExactKernelTests/testEveryPartReleasesItsTemporaryBuffers",

@@ -531,7 +531,7 @@ public final class Metal4Runtime {
         device: (any MTLDevice)? = nil,
         precompiledLibraryURL: URL? = nil,
         shaderSourceDirectoryURL: URL? = nil,
-        maxArgumentBuffers: Int = 16
+        maxArgumentBuffers: Int = 18
     ) throws {
         guard let resolvedDevice = device ?? MTLCreateSystemDefaultDevice() else {
             throw Metal4Error.noMetalDevice

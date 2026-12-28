@@ -27,6 +27,7 @@ final class ExactTalker {
     private(set) var offset = 0
 
     init(engine: Metal4TalkerEngine, library: ExactKernelLibrary, cacheStep: Int = ExactTalker.cacheStep) throws {
+        try library.requireRuntime(of: engine)
         let shape = engine.configuration
         guard shape.headDim == 128, shape.numQHeads * shape.headDim == shape.hiddenSize else {
             throw Metal4Error.invalidInput("Exact Talker supports the Qwen3-TTS 1.7B head layout only.")
@@ -246,8 +247,6 @@ extension ExactTalker {
             let mask = rows > 1 ? try ExactLayerBuilder.causalMask(talker.runtime, rows: rows) : nil
             self.mask = mask
             let choice = library.rules.attention(rows: rows, keys: keys, queryHeads: heads, keyHeads: keyHeads)
-            let scale = 1 / Float(dim).squareRoot()
-            let headStride = UInt64(capacity * dim), rowStride = UInt64(dim)
             switch choice {
             case .vector:
                 let attention = try layers.vectorAttention(
@@ -256,27 +255,13 @@ extension ExactTalker {
                 self.attention = .direct(attention.product, join: attention.join)
                 passBlocks = 0
             case .twoPass(let blocks):
-                // MLX has another first pass for eight query heads per key head.
-                guard rows == 1, heads != 8 * keyHeads else {
+                guard rows == 1 else {
                     throw Metal4Error.invalidInput("Exact Talker does not support this long prompt.")
                 }
-                let first = try ExactDispatch(
-                    library.pipeline(
-                        "sdpa_vector_2pass_1_bfloat16_t_128_128",
-                        ExactLayerBuilder.vectorConstants(masked: false) + [.integer(26, Int32(blocks))]
-                    ),
-                    [
-                        (7, try fixed.add(Int32(keys))), (8, try fixed.add(headStride)),
-                        (9, try fixed.add(rowStride)), (10, try fixed.add(headStride)),
-                        (11, try fixed.add(rowStride)), (12, try fixed.add(scale)),
-                    ],
-                    groups: (keyHeads, 1, blocks), per: (32, heads / keyHeads, 1)
+                let attention = try layers.twoPassAttention(
+                    heads: heads, keyHeads: keyHeads, dim: dim, rows: rows, keys: keys, capacity: capacity, blocks: blocks, mask: nil
                 )
-                let second = try ExactDispatch(
-                    library.pipeline("sdpa_vector_2pass_2_bfloat16_t_128"),
-                    [(4, try fixed.add(Int32(blocks)))], groups: (heads, 1, 1), per: (1_024, 1, 1)
-                )
-                self.attention = .twoPass(first, second)
+                self.attention = .twoPass(attention.first, attention.second)
                 passBlocks = blocks
             case .accelerated, .steel:
                 guard let mask else {

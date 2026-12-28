@@ -61,14 +61,17 @@ The engine does not call this path yet, and no app or packaged CLI contains its 
 - The number of frames in a decoding step selects the kernels too, so `ExactMimiDecoder` must run the
   steps of 3.2.1 (`referenceSteps`, `takeSteps`). The voice codes took 25 frames at a time. A take started with
   4 on a Mac with more than 10 GB of memory and 7 on an iPhone, iPad or smaller Mac, then took twice as
-  many, or the same number for a Built-in Voice. On Max and Ultra GPUs it refuses
-  1,024 frames or more, voice codes included.
+  many, or the same number for a Built-in Voice.
+- Max and Ultra GPUs take MLX's attention in two passes from 1,024 rows on, in the Talker and in the decoder. Its
+  mask binds arguments 14 to 17. Metal does not check a binding past the end of the argument table, and it
+  overwrites other memory, so `ExactKernelLibrary` refuses a runtime with fewer than 18 places.
 - `ExactAudioSeal` takes samples that were already rounded to 16 bits, because 3.2.1
   read them back from its file, and uses the windows of 3.2.1: 64 frames with 8 more on each side.
   The recurrent layers run over the whole reading.
 - `ExactPrompt` has three layouts. A Clone with a transcript puts the text before the voice codes. Built-in
   Voice and Voice Design read the whole script before they speak. A Clone without a transcript gets one
-  token of the script for each frame, and its sample is not trimmed.
+  token of the script for each frame, and its sample is not trimmed. A segment of a long text does the same in Built-in
+  Voice and Voice Design, and a Voice Design segment without a delivery gets the Neutral preset's instruction.
 - Both encoders take a 24 kHz sample of 0.7 to 60 seconds. The whole length selects the kernels. With the
   accelerators the mel product splits below 2.8 seconds, the transformer's last product stops splitting at 41 and
   the softmax changes at 43.7. `ExactMimiEncoder`

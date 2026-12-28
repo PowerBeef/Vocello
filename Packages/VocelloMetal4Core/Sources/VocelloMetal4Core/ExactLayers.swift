@@ -302,11 +302,50 @@ struct ExactLayerBuilder {
             ),
             bound, groups: (heads, rows, 1), per: (1_024, 1, 1)
         )
-        // One row is already in the layout that the next product reads.
-        return (product, rows == 1 ? nil : try ExactDispatch(
+        return (product, try joinHeads(heads: heads, dim: dim, rows: rows))
+    }
+
+    /// The same attention in two passes, for many keys. The first pass leaves a partial
+    /// result of `dim` values, a sum and a maximum for each block of every head and row.
+    func twoPassAttention(
+        heads: Int, keyHeads: Int, dim: Int, rows: Int, keys: Int, capacity: Int, blocks: Int, mask: (any MTLBuffer)?
+    ) throws -> (first: ExactDispatch, second: ExactDispatch, join: ExactDispatch?) {
+        // MLX has another first pass for eight query heads per key head.
+        guard heads != 8 * keyHeads else {
+            throw Metal4Error.invalidInput("Exact attention does not support this many keys.")
+        }
+        let headStride = UInt64(capacity * dim), rowStride = UInt64(dim)
+        var bound = [
+            (7, try parameters.add(Int32(keys))), (8, try parameters.add(headStride)), (9, try parameters.add(rowStride)),
+            (10, try parameters.add(headStride)), (11, try parameters.add(rowStride)),
+            (12, try parameters.add(1 / Float(dim).squareRoot())),
+        ]
+        if let mask {
+            bound += [
+                (14, mask.gpuAddress), (15, try parameters.add(Int32(1))),
+                (16, try parameters.add(Int32(keys))), (17, try parameters.add(Int32(0))),
+            ]
+        }
+        let first = try ExactDispatch(
+            library.pipeline(
+                "sdpa_vector_2pass_1_\(scalar.vectorName)_\(dim)_\(dim)",
+                Self.vectorConstants(masked: mask != nil) + [.integer(26, Int32(blocks))]
+            ),
+            bound, groups: (keyHeads, 1, blocks), per: (32, heads / keyHeads, rows)
+        )
+        let second = try ExactDispatch(
+            library.pipeline("sdpa_vector_2pass_2_\(scalar.vectorName)_\(dim)"),
+            [(4, try parameters.add(Int32(blocks)))], groups: (heads, rows, 1), per: (1_024, 1, 1)
+        )
+        return (first, second, try joinHeads(heads: heads, dim: dim, rows: rows))
+    }
+
+    /// One row is already in the layout that the next product reads.
+    private func joinHeads(heads: Int, dim: Int, rows: Int) throws -> ExactDispatch? {
+        rows == 1 ? nil : try ExactDispatch(
             library.pipeline("vocello_exact_join_heads\(scalar.suffix)"), [(2, try layout(heads, dim, stride: rows, first: 0))],
             threads: (dim, rows, heads), per: (dim, 1, 1)
-        ))
+        )
     }
 
     /// Attention for more rows, which it writes as `[rows, heads, dim]`. Without a mask

@@ -63,6 +63,7 @@ struct ExactPrompt {
     private let text: (weight: UInt64, scales: UInt64, biases: UInt64)
 
     init(engine: Metal4TalkerEngine, library: ExactKernelLibrary, config: Metal4Qwen3Config) throws {
+        try library.requireRuntime(of: engine)
         let width = engine.configuration.hiddenSize
         guard case .q8(let weight, let scales, let biases, ExactKernelRules.groupSize) = engine.textEmbedding.encoding else {
             throw Metal4Error.invalidInput("Exact prompt requires an 8-bit text embedding in groups of 64.")

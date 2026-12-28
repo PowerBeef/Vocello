@@ -17,7 +17,7 @@ then `0a63f634` (November 16 to 25), `3eeed981` (October 26 to November 15), `20
 
 ## Resume now
 
-### December 27, 2026 · The exact path also covers older Macs and iPhones, imitated on one Mac
+### December 27, 2026 · The exact path matches 3.2.1 in ten languages and in long texts, on one Mac
 
 [R400-10](ROADMAP.md) is the sole objective: reproduce shipped 3.2.1 MLX speech sample for sample
 on native Metal 4 and keep the Metal 4 speed, memory and energy advantages. The reference includes
@@ -25,18 +25,23 @@ readings where 3.2.1 makes mistakes, because the maintainer treats 3.2.1 as the 
 method is to port MLX's kernels whole. The product still uses the old path, which matched 0 of 22
 delivered recordings.
 
-- **On this Mac.** 78 of 78 finished recordings are the same as those of the signed 3.2.1 CLI, 10,465,440 samples:
-  49 Clones with a transcript, 13 Built-in Voices, 10 Voice Designs and 6 Clones without a transcript.
-- **Older chips.** The decoder, the watermark and both encoders now also run the kernels that 3.2.1 used without
-  neural accelerators. MLX obeys `MLX_METAL_GPU_ARCH`, so the unmodified signed CLI made references on this Mac
-  with the kernel choices of other chips. All 75 readings matched on the first run: 15 each for M1/M2, M3/M4 and
-  iPhone 16, and 5 each for their Max and Ultra versions, an M5 Max and an iPhone 17.
-- **Phones and 8 GB Macs.** They decoded 7 frames first instead of 4. A private build of 3.2.1 made 20 readings
-  with those steps, 5 each for iPhone 15 Pro, 16 and 17 and an 8 GB M1 or M2. All matched. That build first
-  repeated two signed readings.
-- **Voice Design.** All ten requests now also match without accelerators, imitated as an iPhone 16, M3/M4 and M1/M2.
-- **All imitated devices.** 116 of 116 finished recordings, 19,874,400 samples, and 51 of 51 analyses of new voices, from 1.2 to
-  59.9 seconds, are the same. The requests and seeds are those used before.
+- **On this Mac.** 121 of 121 finished recordings are the same as those of the signed 3.2.1 CLI, 31,792,800 samples:
+  61 Clones with a transcript, 28 Built-in Voices, 24 Voice Designs and 8 Clones without a transcript.
+- **Ten languages.** One reading in each language as a Built-in Voice, a Voice Design and a Clone with a transcript: 30 of
+  30 the same. Another 30, one mode for each imitated chip, also matched.
+- **Long texts.** 3.2.1 splits a long script into segments. Six scripts of 76 to 121 seconds, in English, Chinese, French,
+  Japanese, German and Spanish, gave 13 segments, all the same. So were the 52 segments on four imitated devices. The
+  current join code gave the same samples as 3.2.1 for all 30 joined recordings, from the segments of 3.2.1.
+- **A rule of long texts.** 3.2.1 streams the text of a Built-in Voice or Voice Design segment, and a Voice Design segment
+  without a delivery gets the Neutral preset's instruction. A single take gets neither. Four segments differed until the
+  prepared input followed this. The engine did not change.
+- **Other chips, imitated.** MLX obeys `MLX_METAL_GPU_ARCH`, so the unmodified signed CLI made references on this Mac
+  with the kernel choices of other chips. 222 of 222 recordings matched, 124,363,680 samples: M1 to M4 with their Max and
+  Ultra versions, an M5 Max, iPhone 15 Pro, 16 and 17, and 8 GB Macs. For the longer decoding steps of phones and 8 GB Macs
+  the reference is a private build of 3.2.1, which first repeated two signed readings.
+- **Takes over 81 seconds on Max and Ultra GPUs.** From 1,024 frames on, these GPUs take another attention kernel. The
+  decoder refused such takes and now runs that kernel. 13 takes of 1,046 to 1,443 frames matched on five chips.
+- **New voices.** 51 of 51 analyses, from samples of 1.2 to 59.9 seconds, are the same on all imitated devices.
 - **3.2.1 differs between chips.** The same request and seed gave 278,400 samples as an M1, 349,440 as an M4 and
   368,640 on this M6. In Voice Design none of the ten requests gave the same reading with and without accelerators,
   in 3.2.1 or here. All differ from the first frame. An exact match therefore means 3.2.1 on the same chip.
@@ -44,7 +49,8 @@ delivered recordings.
   has to choose between the accelerators and an exact match. The
   [parity plan](reference/claude-takeover-plan.md#chips-with-and-without-neural-accelerators) lists the chips.
 - **Refused by 3.2.1.** The CLI refused two readings on this Mac: one Clone that never ended, which also ran to the
-  limit here, and one Built-in Voice with a long silent gap. Neither has a recording to compare.
+  limit here, and one Built-in Voice with a long silent gap. As a Max or Ultra chip it refused four long scripts. It
+  also refuses a single take over 900 characters. None of these has a recording to compare.
 - **What was compared.** Every 16-bit sample and the length. The exact path does not write a file yet. A
   file also carries its creation date, so whole files always differ. Preparing the sample, trimming the reading
   and the limiter are the product's own code, unchanged since 3.2.1.
@@ -54,10 +60,9 @@ delivered recordings.
 - **Where it runs.** Nothing calls this path yet. Its shader bundles are built beside the
   development CLI only. The apps and the packaged CLI are unchanged.
 - **Limits.** An imitated chip has the arithmetic of this M6, so no older Mac and no iPhone has confirmed anything
-  yet. Token lists were prepared outside the engine. Most readings are French, with a few in English and Japanese. Not
-  compared: other languages, long-form segments, takes without streaming, the rotating cache, attention for 4,096 rows
-  or more, and takes over 81 seconds on Max and Ultra GPUs. Speed, memory and energy are not measured.
-- **Next.** Run the exact path on the iPhone 17 Pro, then compare the ten languages and long texts. The maintainer
+  yet. Token lists and the split into segments were prepared outside the engine. Each language has few readings. Not
+  compared: takes without streaming (`--no-stream`, `vocello batch`). Speed, memory and energy are not measured.
+- **Next.** Run the exact path on the iPhone 17 Pro, then measure speed, memory and energy. The maintainer
   wants the neural accelerators used wherever a device has them, and older devices supported.
 - **Decisions the maintainer still holds.** Whether an exact match can replace an RF-57 screen, and
   when the product switches to the exact path.
@@ -71,7 +76,7 @@ delivered recordings.
 - **Saved evidence.** All 8,122 entries in 45 parity studies verified on December 26. Keep
   `r400-10-recorder-dec26-02`, `-03` and `-04` (every recorded 3.2.1 operation),
   `r400-10-aot-dec26-04` (kernel replays), `r400-10-port-dec26-01` to `-09` (each ported part, free
-  runs, and in `-07` the 3.2.1 codes), `r400-10-port-dec27-01` to `-16` (decoder steps, text to finished audio, new voices, the other modes, other chips, then this Mac again),
+  runs, and in `-07` the 3.2.1 codes), `r400-10-port-dec27-01` to `-19` (decoder steps, text to finished audio, new voices, the other modes, other chips, languages, long texts, then takes over 81 seconds),
   `r400-10-f0-text-body-dec24-01` (saved arrays and the latest `metal.patch` and `mlx.patch`),
   `r400-10-f0-three-dec24-01` (predictor control), `r400-10-f0-text-wide-dec24-01/wide.patch` and
   [both archive sets](reference/privacy-storage.md#safe-cleanup-and-recovery).

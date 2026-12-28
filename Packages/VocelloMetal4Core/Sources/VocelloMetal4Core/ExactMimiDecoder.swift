@@ -22,7 +22,7 @@ final class ExactMimiDecoder {
     enum FirstStep: Int {
         /// Macs with more than 10 GB of memory.
         case usual = 4
-        /// iPhones, iPads and smaller Macs. No recording covers these steps yet.
+        /// iPhones, iPads and smaller Macs.
         case constrained = 7
     }
 
@@ -131,7 +131,7 @@ final class ExactMimiDecoder {
     }
 
     /// 3.2.1 multiplied "is later" by -1e9, so allowed positions hold negative zero.
-    private static func causalMask(_ runtime: Metal4Runtime, rows: Int, keys: Int) throws -> any MTLBuffer {
+    static func causalMask(_ runtime: Metal4Runtime, rows: Int, keys: Int) throws -> any MTLBuffer {
         var values = [Float](repeating: -0.0, count: rows * keys)
         for row in 0 ..< rows - 1 {
             for key in keys - rows + row + 1 ..< keys { values[row * keys + key] = -1e9 }
@@ -518,6 +518,8 @@ extension ExactMimiDecoder {
                 threads: (dim, rows, heads), per: (dim, 1, 1)
             )
             let attention: (product: ExactDispatch, join: ExactDispatch?)
+            // What the first of two passes leaves for the second.
+            var second: ExactDispatch?, partial: [UInt64] = []
             let choice = library.rules.attention(rows: rows, keys: keys, queryHeads: heads, keyHeads: heads)
             switch choice {
             case .vector:
@@ -530,8 +532,17 @@ extension ExactMimiDecoder {
                     heads: heads, keyHeads: heads, dim: dim, rows: rows, keys: keys, capacity: cache.capacity,
                     mask: mask, accelerated: choice == .accelerated
                 ), nil)
-            case .twoPass:
+            case .twoPass(let blocks):
                 // Max and Ultra GPUs change kernels from 1,024 frames on.
+                let passes = try layers.twoPassAttention(
+                    heads: heads, keyHeads: heads, dim: dim, rows: rows, keys: keys, capacity: cache.capacity,
+                    blocks: blocks, mask: mask
+                )
+                attention = (passes.first, passes.join)
+                second = passes.second
+                partial = [array(heads * blocks * dim), array(heads * blocks), array(heads * blocks)]
+            }
+            guard next <= scratch + UInt64(work.b.length) else {
                 throw Metal4Error.invalidInput("The exact speech decoder does not support a take this long on this GPU.")
             }
 
@@ -552,12 +563,14 @@ extension ExactMimiDecoder {
                 pass.run(rotateQuery, [query, cosine, sine, turned])
                 pass.run(rotateKey, [key, cosine, sine, keyCache])
                 step(storeValue, [value, valueCache])
-                if let join = attention.join {
-                    step(attention.product, [turned, keyCache, valueCache, query])
-                    step(join, [query, attended])
+                let perHead = attention.join == nil ? attended : query
+                if let second {
+                    step(attention.product, [turned, keyCache, valueCache] + partial)
+                    step(second, partial + [perHead])
                 } else {
-                    step(attention.product, [turned, keyCache, valueCache, attended])
+                    step(attention.product, [turned, keyCache, valueCache, perHead])
                 }
+                if let join = attention.join { step(join, [query, attended]) }
                 try multiply(layer.output, attended, norm, rows)
                 try add(norm, scaledBy: layer.attentionScale, to: state, rows, hidden)
                 normalise(layer.postNorm)

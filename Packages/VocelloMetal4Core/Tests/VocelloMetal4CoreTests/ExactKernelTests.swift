@@ -1245,6 +1245,122 @@ final class ExactKernelTests: XCTestCase {
         return Self.digest(0xCBF2_9CE4_8422_2325, audio.map(\.bitPattern))
     }
 
+    /// Max and Ultra GPUs attend to 1,024 keys or more in two passes. Another partition of
+    /// the same sums may only round differently.
+    @MainActor
+    func testAttentionInTwoPassesFollowsOnePass() throws {
+        let library = try library(accelerator: false), runtime = library.runtime
+        // Its mask uses the last places of the argument table, which the default runtime must have.
+        let folder = TestMetal4Runtime.shaderSourceDirectoryURL
+        XCTAssertGreaterThanOrEqual(
+            try Metal4Runtime(shaderSourceDirectoryURL: folder).maxArgumentBuffers, ExactKernelLibrary.argumentBuffers
+        )
+        let narrow = try TestMetal4Runtime.make(maxArgumentBuffers: ExactKernelLibrary.argumentBuffers - 1)
+        XCTAssertThrowsError(
+            try ExactKernelLibrary(runtime: narrow, rules: library.rules, base: [], accelerator: [])
+        ) { error in
+            guard case Metal4Error.invalidInput = error else { return XCTFail("\(error)") }
+        }
+        XCTAssertThrowsError(try ExactTalker(engine: try talkerEngine(narrow), library: library)) { error in
+            guard case Metal4Error.invalidInput(let reason) = error else { return XCTFail("\(error)") }
+            XCTAssertTrue(reason.contains("runtime"), reason)
+        }
+        let (keys, capacity) = (1_100, 1_280)
+        var noise = Noise(21), digests: [UInt64] = []
+        for (scalar, dim, heads, keyHeads, counts) in [
+            (ExactScalar.float32, 64, 16, 16, [1, 4, 7, 8]), (.bfloat16, 128, 16, 8, [1]),
+        ] {
+            let bytes = scalar == .float32 ? 4 : 2
+            func random(_ count: Int) throws -> any MTLBuffer {
+                let values = (0 ..< count).map { _ in Float(noise.next() % 2_001) / 1_000 - 1 }
+                return scalar == .float32
+                    ? try runtime.makeSharedBuffer(copying: values)
+                    : try runtime.makeSharedBuffer(copying: values.map(ExactLayerBuilder.bfloat16))
+            }
+            let cached = try [random(keyHeads * capacity * dim), random(keyHeads * capacity * dim)]
+            for rows in counts {
+                let query = try random(heads * rows * dim), count = heads * rows * dim
+                let mask = rows == 1 ? nil : try ExactMimiDecoder.causalMask(runtime, rows: rows, keys: keys)
+                let parameters = try ExactParameters(runtime)
+                let layers = ExactLayerBuilder(library: library, parameters: parameters, epsilon: 0, scalar: scalar)
+                let one = try layers.vectorAttention(
+                    heads: heads, keyHeads: keyHeads, dim: dim, rows: rows, keys: keys, capacity: capacity, mask: mask
+                )
+                let two = try [64, 128].map {
+                    try layers.twoPassAttention(
+                        heads: heads, keyHeads: keyHeads, dim: dim, rows: rows, keys: keys, capacity: capacity,
+                        blocks: $0, mask: mask
+                    )
+                }
+                XCTAssertEqual(two.allSatisfy { ($0.join == nil) == (rows == 1) }, true)
+                let outputs = try (0 ..< 3).map { _ in try runtime.makeSharedBuffer(byteCount: count * bytes) }
+                let partial = try [128 * count * bytes, 128 * heads * rows * 4, 128 * heads * rows * 4]
+                    .map { try runtime.makeSharedBuffer(byteCount: $0) }
+                let inputs = [query] + cached
+                try runtime.submitAndWait(
+                    temporaryBuffers: inputs + outputs + partial + [parameters.buffer] + (mask.map { [$0] } ?? [])
+                ) { encoder, table in
+                    let pass = ExactPass(encoder: encoder, table: table)
+                    pass.run(one.product, (inputs + [outputs[0]]).map(\.gpuAddress))
+                    for (passes, output) in zip(two, outputs.dropFirst()) {
+                        pass.run(passes.first, (inputs + partial).map(\.gpuAddress))
+                        pass.barrier()
+                        pass.run(passes.second, (partial + [output]).map(\.gpuAddress))
+                        pass.barrier()
+                    }
+                }
+                let results = outputs.map { buffer in
+                    (0 ..< count).map { index in
+                        scalar == .float32
+                            ? unsafe buffer.contents().load(fromByteOffset: index * 4, as: Float.self)
+                            : Float(bitPattern: UInt32(unsafe buffer.contents().load(fromByteOffset: index * 2, as: UInt16.self)) << 16)
+                    }
+                }
+                let peak = results[0].map(abs).max() ?? 0
+                XCTAssertGreaterThan(peak, 0.01)
+                for result in results.dropFirst() {
+                    let error = zip(results[0], result).map { abs($0 - $1) }.max() ?? .infinity
+                    XCTAssertLessThan(error, peak * (scalar == .float32 ? 1e-4 : 0.02), "\(scalar), \(rows) rows")
+                    digests.append(Self.digest(0xCBF2_9CE4_8422_2325, result.map(\.bitPattern)))
+                }
+            }
+        }
+        checkDigests(digests, [
+            18_198_583_632_244_809_251, 12_990_019_705_169_416_154, 14_437_013_453_426_439_165, 16_730_352_711_093_657_317,
+            14_230_500_808_867_031_163, 17_995_749_840_552_541_376, 14_314_804_249_139_381_763, 18_128_768_699_927_528_512,
+            10_313_079_364_188_160_805, 2_926_117_286_377_603_877,
+        ])
+    }
+
+    /// From 1,024 frames on, an Ultra GPU takes the other attention kernels.
+    @MainActor
+    func testDecoderContinuesPastTheAttentionLimitOfUltraGPUs() throws {
+        let url = try Self.writeSyntheticDecoder()
+        defer { try? FileManager.default.removeItem(at: url) }
+        var noise = Noise(10)
+        let frames = (0 ..< 1_048).map { _ in (0 ..< 16).map { _ in noise.next() % 2_048 } }
+        let steps = [Int](repeating: 25, count: 40) + [8, 8, 8, 8, 1, 7, 8]
+        let ends = try ["applegpu_g14g", "applegpu_g14d"].map { name in
+            let library = try library(accelerator: false, as: name)
+            XCTAssertEqual(
+                library.rules.attention(rows: 8, keys: 1_024, queryHeads: 16, keyHeads: 16),
+                name.hasSuffix("d") ? .twoPass(blocks: 128) : .vector
+            )
+            let weights = try MappedSafetensors(
+                file: SafetensorsFile(url: url), device: library.runtime.device, tensorPrefix: "decoder."
+            )
+            let decoder = try ExactMimiDecoder(weights: weights, library: library)
+            return try steps.flatMap { try decoder.decode(Array(frames[decoder.offset ..< decoder.offset + $0])) }
+                .suffix(32 * ExactMimiDecoder.samplesPerFrame)
+        }
+        let peak = ends[0].map(abs).max() ?? 0
+        XCTAssertGreaterThan(peak, 0.01)
+        let error = zip(ends[0], ends[1]).map { abs($0 - $1) }.max() ?? .infinity
+        XCTAssertLessThan(error, peak * 0.01)
+        // The first GPU also takes other products, so only the digest shows which attention ran.
+        checkDigests([Self.digest(0xCBF2_9CE4_8422_2325, ends[1].map(\.bitPattern))], [1_798_301_080_551_608_008])
+    }
+
     // MARK: - Talker
 
     @MainActor
@@ -1320,6 +1436,36 @@ final class ExactKernelTests: XCTestCase {
             XCTAssertEqual(try growing.run(embeddings: rows(0 ..< prompt), rows: prompt).logits.count, 64)
         }
         return digest
+    }
+
+    /// A Max GPU takes the same kernels as the base one, except for attention from 1,024 rows on.
+    @MainActor
+    func testTalkerContinuesPastTheAttentionLimitOfMaxGPUs() throws {
+        let prompt = 1_021, count = prompt + 6
+        let engine = try talkerEngine(library(accelerator: false).runtime), hidden = engine.configuration.hiddenSize
+        var noise = Noise(12)
+        let embeddings = noise.floats(count * hidden, 1).map(ExactLayerBuilder.bfloat16)
+        func float(_ value: UInt16) -> Float { Float(bitPattern: UInt32(value) << 16) }
+        let runs = try ["applegpu_g14g", "applegpu_g14s"].map { name in
+            let talker = try ExactTalker(engine: engine, library: try library(accelerator: false, as: name))
+            return try ([0 ..< prompt] + (prompt ..< count).map { $0 ..< $0 + 1 }).map { range in
+                let output = try talker.run(
+                    embeddings: Array(embeddings[range.lowerBound * hidden ..< range.upperBound * hidden]), rows: range.count
+                )
+                return output.hidden + output.logits
+            }
+        }
+        for (index, (base, max)) in zip(runs[0], runs[1]).enumerated() {
+            guard prompt + index >= 1_024 else {
+                XCTAssertEqual(base, max, "\(prompt + index) rows")
+                continue
+            }
+            XCTAssertNotEqual(base, max, "\(prompt + index) rows")
+            let peak = base.map { abs(float($0)) }.max() ?? 0
+            XCTAssertGreaterThan(peak, 0)
+            XCTAssertLessThan(zip(base, max).map { abs(float($0) - float($1)) }.max() ?? .infinity, peak * 0.05)
+        }
+        checkDigests([Self.digest(0xCBF2_9CE4_8422_2325, runs[1].flatMap { $0 })], [4_771_938_754_263_119_513])
     }
 
     @MainActor

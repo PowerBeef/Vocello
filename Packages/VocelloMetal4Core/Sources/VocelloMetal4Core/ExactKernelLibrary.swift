@@ -21,6 +21,9 @@ final class ExactKernelLibrary {
 
     static let baseBundle = "VocelloExactShaders"
     static let acceleratorBundle = "VocelloExactAcceleratorShaders"
+    /// MLX's two-pass attention binds the most arguments. Metal does not check a binding
+    /// past the end of the argument table, and it overwrites other memory.
+    static let argumentBuffers = 18
 
     let runtime: Metal4Runtime
     let rules: ExactKernelRules
@@ -33,6 +36,9 @@ final class ExactKernelLibrary {
     ) throws {
         guard !rules.usesAccelerator || !accelerator.isEmpty else {
             throw Metal4Error.shaderLibraryUnavailable("The accelerator kernels are missing.")
+        }
+        guard runtime.maxArgumentBuffers >= Self.argumentBuffers else {
+            throw Metal4Error.invalidInput("Exact kernels require maxArgumentBuffers >= \(Self.argumentBuffers).")
         }
         self.runtime = runtime
         self.rules = rules
@@ -56,6 +62,13 @@ final class ExactKernelLibrary {
             runtime: runtime, rules: rules, base: [open(Self.baseBundle)],
             accelerator: rules.usesAccelerator ? [open(Self.acceleratorBundle)] : []
         )
+    }
+
+    /// Work goes through the engine's runtime, and only this one's argument table was checked.
+    func requireRuntime(of engine: Metal4TalkerEngine) throws {
+        guard engine.runtime === runtime else {
+            throw Metal4Error.invalidInput("Exact kernels must share the engine's runtime.")
+        }
     }
 
     func pipeline(_ name: String, _ constants: [Constant] = []) throws -> any MTLComputePipelineState {
@@ -111,7 +124,7 @@ struct ExactDispatch {
         _ state: any MTLComputePipelineState, _ parameters: [(index: Int, address: UInt64)] = [],
         groups: (Int, Int, Int), per group: (Int, Int, Int)
     ) throws {
-        try Self.check(state, group)
+        try Self.check(state, parameters, group)
         self.state = state
         self.parameters = parameters
         self.grid = MTLSize(width: groups.0, height: groups.1, depth: groups.2)
@@ -123,7 +136,7 @@ struct ExactDispatch {
         _ state: any MTLComputePipelineState, _ parameters: [(index: Int, address: UInt64)] = [],
         threads: (Int, Int, Int), per group: (Int, Int, Int)
     ) throws {
-        try Self.check(state, group)
+        try Self.check(state, parameters, group)
         self.state = state
         self.parameters = parameters
         self.grid = MTLSize(width: threads.0, height: threads.1, depth: threads.2)
@@ -131,7 +144,12 @@ struct ExactDispatch {
         self.countsThreads = true
     }
 
-    private static func check(_ state: any MTLComputePipelineState, _ group: (Int, Int, Int)) throws {
+    private static func check(
+        _ state: any MTLComputePipelineState, _ parameters: [(index: Int, address: UInt64)], _ group: (Int, Int, Int)
+    ) throws {
+        guard parameters.allSatisfy({ $0.index < ExactKernelLibrary.argumentBuffers }) else {
+            throw Metal4Error.invalidInput("An exact kernel has too many arguments.")
+        }
         guard group.0 * group.1 * group.2 <= state.maxTotalThreadsPerThreadgroup else {
             throw Metal4Error.pipelineCreationFailed(name: "exact kernel", detail: "threadgroup is too large")
         }

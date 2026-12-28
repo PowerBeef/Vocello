@@ -25,7 +25,7 @@ improve on its readings is out of scope. `config/roadmap.json` assigns the work,
 | 0. Claude Code harness | Done. See the [setup](development-workflow.md#claude-code-setup-and-tool-routing) |
 | 1. Record every operation | Done for one Clone request. The other modes needed no recording |
 | 2. Port kernels by family | Done for every mode, on GPUs with and without neural accelerators |
-| 3. Run freely | Started. 78 readings on this Mac and 95 on imitated devices give the same finished audio as 3.2.1. The iPhone, languages and long texts are **next** |
+| 3. Run freely | Started. 121 readings on this Mac and 222 on imitated devices give the same finished audio as 3.2.1, in ten languages and in long texts. The iPhone is **next** |
 | 4. Measure and decide | Not started. Needs a maintainer decision |
 
 | Part of the exact path | State |
@@ -34,15 +34,17 @@ improve on its readings is out of scope. `config/roadmap.json` assigns the work,
 | Code Predictor (`ExactPredictor`) | Matches |
 | Threefry keys and top-50 draws (`ExactSampler`) | Matches. Top-p is not ported |
 | Prompts of every mode and the generation loop (`ExactPrompt`, `ExactGenerator`) | Match for prompts of 10 rows or more |
-| Mimi decoder in FP32 (`ExactMimiDecoder`) | Matches. Refuses a take over 81 seconds on Max and Ultra GPUs |
+| Mimi decoder in FP32 (`ExactMimiDecoder`) | Matches, up to 1,443 frames (115 seconds) |
 | Silence trimming and limiter | Match. The product code is unchanged since 3.2.1 |
 | AudioSeal watermark in FP32 (`ExactAudioSeal`) | Matches |
 | Speaker encoder and Mimi encoder for new Clone voices (`ExactSpeakerEncoder`, `ExactMimiEncoder`) | Match for samples of 1.2 to 59.9 seconds. Refuse samples under 0.7 seconds |
 | Longer decoding steps of iPhones and 8 GB Macs | Match, imitated on this Mac |
 | Pieces of 25 frames without streaming (`--no-stream`, `vocello batch`) | Not compared |
-| Long-form segments, which stream their text in every mode | Not compared |
-| Rotating cache, attention for 4,096 rows or more | Not compared |
-| 3.2.1 text planning in front of the engine | Not connected. It changes curly apostrophes to straight ones |
+| Long-form segments | Match. Built-in Voice and Voice Design segments stream their text, and Voice Design adds the Neutral instruction |
+| Joining the segments | Matches. Product code, checked on the segments of 3.2.1 |
+| Rotating cache | Not needed. In 3.2.1 it was a debug setting that no shipped app used |
+| Attention for 4,096 rows or more on other GPUs | Ported, not compared. A take has at most 2,048 frames |
+| 3.2.1 text planning in front of the engine | Not connected. It changes curly apostrophes to straight ones and splits long scripts |
 
 "Matches" means bit for bit against recordings made on one Mac (`applegpu_g18g`), also while it imitated
 [other chips](#chips-with-and-without-neural-accelerators). No other device has run it. The exact path is not

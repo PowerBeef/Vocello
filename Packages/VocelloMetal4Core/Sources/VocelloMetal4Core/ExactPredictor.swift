@@ -30,6 +30,7 @@ final class ExactPredictor {
     private let residency: any MTLResidencySet
 
     init(engine: Metal4TalkerEngine, library: ExactKernelLibrary, settings: ExactSampler.Settings) throws {
+        try library.requireRuntime(of: engine)
         let shape = engine.configuration
         guard shape.cpHeadDim == 128, shape.cpNumQHeads.isMultiple(of: 4), shape.cpNumKVHeads.isMultiple(of: 4) else {
             throw Metal4Error.invalidInput("Exact predictor supports the Qwen3-TTS 1.7B head layout only.")

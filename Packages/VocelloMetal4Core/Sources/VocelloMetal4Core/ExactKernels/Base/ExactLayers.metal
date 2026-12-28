@@ -286,22 +286,6 @@ kernel void vocello_exact_snake_table(
     share[i] = Divide()(1.0f, padded);
 }
 
-/// x + share * sin(x * rate)^2.
-kernel void vocello_exact_snake(
-    device const float* x [[buffer(0)]],
-    device const float* rate [[buffer(1)]],
-    device const float* share [[buffer(2)]],
-    device float* out [[buffer(3)]],
-    constant uint& width [[buffer(4)]],
-    uint i [[thread_position_in_grid]]) {
-    uint channel = i % width;
-    float phase = x[i] * rate[channel];
-    float wave = Sin()(phase);
-    float once = share[channel] * wave;
-    float twice = once * wave;
-    out[i] = x[i] + twice;
-}
-
 kernel void vocello_exact_clip(
     device const float* x [[buffer(0)]], device float* out [[buffer(1)]], uint i [[thread_position_in_grid]]) {
     out[i] = Minimum()(Maximum()(x[i], -1.0f), 1.0f);
@@ -310,27 +294,6 @@ kernel void vocello_exact_clip(
 kernel void vocello_exact_copy(
     device const float* x [[buffer(0)]], device float* out [[buffer(1)]], uint i [[thread_position_in_grid]]) {
     out[i] = x[i];
-}
-
-struct ExactUnfoldParams {
-    uint channels;
-    uint stride;
-    uint inputRows;
-    uint firstRow;
-};
-
-/// The input of each output row of a transposed convolution, side by side in the
-/// order of the filter. MLX fills the gaps between upsampled rows with zeros.
-kernel void vocello_exact_unfold(
-    device const float* x [[buffer(0)]],
-    device float* out [[buffer(1)]],
-    constant ExactUnfoldParams& p [[buffer(2)]],
-    uint3 pos [[thread_position_in_grid]],
-    uint3 size [[threads_per_grid]]) {
-    int row = int(p.firstRow + pos.z) - int(pos.y);
-    bool present = row >= 0 && uint(row) % p.stride == 0 && uint(row) / p.stride < p.inputRows;
-    out[(pos.z * size.y + pos.y) * p.channels + pos.x] =
-        present ? x[uint(row) / p.stride * p.channels + pos.x] : 0.0f;
 }
 
 struct ExactOrderParams {

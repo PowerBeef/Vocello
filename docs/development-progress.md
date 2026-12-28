@@ -17,7 +17,7 @@ then `0a63f634` (November 16 to 25), `3eeed981` (October 26 to November 15), `20
 
 ## Resume now
 
-### December 28, 2026 · The exact path matches 3.2.1 on one Mac, is faster and uses a fifth of its memory
+### December 28, 2026 · The exact path matches 3.2.1 on one Mac, is faster and uses a tenth of its memory
 
 [R400-10](ROADMAP.md) is the sole objective: reproduce shipped 3.2.1 MLX speech sample for sample
 on native Metal 4 and keep the Metal 4 speed, memory and energy advantages. The reference includes
@@ -27,9 +27,9 @@ delivered recordings.
 
 - **On this Mac.** 174 of 174 finished recordings are the same as those of the signed 3.2.1 CLI, 47,097,120 samples:
   82 Clones with a transcript, 43 Built-in Voices, 39 Voice Designs and 10 Clones without a transcript.
-- **After the new scheduling.** Each frame is now one GPU submission, two are on the GPU at a time, and `ExactSpeech` decodes
-  beside them. 92 of 92 readings matched again: the shortest of every mode, chip and way of decoding, and two controls. The
-  full set runs once more with the final kernels.
+- **After each speed change.** Each frame is now one GPU submission, two are on the GPU at a time, and `ExactSpeech` decodes
+  beside them. Then the decoder's steps were joined in fewer kernels. After each of the two changes 92 of 92 readings matched
+  again: the shortest of every mode, chip and way of decoding, and two controls. The full set runs once more with the final kernels.
 - **Without streaming.** 142 of all recordings were made with `--no-stream` or `vocello batch`, 53 on this Mac and 89 as other chips.
   3.2.1 then decodes the voice codes and the take as one list, 25 frames at a time. `ExactMimiDecoder.decodeWhole` does
   the same. Only the CLI works this way. For 30 requests 3.2.1 itself never gave the same samples with and without streaming.
@@ -62,15 +62,16 @@ delivered recordings.
   and the limiter are the product's own code, unchanged since 3.2.1.
 - **Kernels.** They are MLX's own source, compiled ahead of time and dispatched through Metal 4. The
   [package guide](../Packages/VocelloMetal4Core/README.md#exact-321-kernels) lists the build settings
-  and choices that decide the result. The decoder keeps about 223 MB of reordered filters in memory.
+  and choices that decide the result. The decoder reads its filters from the mapped model file and copies four of them, 14.6 MB.
 - **Speed on this Mac.** For the same reading the exact path needs 12 to 14 percent less time than signed 3.2.1. It does not
   run Fast QC or write a file yet. With all the time that 3.2.1 spends after its last chunk added, 6 to 8 percent remain.
   Per second of audio it needs 6 to 11 percent more than the current engine, or 13 to 19 with the same addition. The GPU
   worked 94 percent of the time. See the [table](reference/claude-takeover-plan.md#cost-of-the-exact-path-on-the-mac).
-  The new scheduling came after it. In exploratory runs the same takes needed 5 to 7 percent less time.
-- **Memory on this Mac.** The peak footprint in warm takes is 451 to 504 MB, against 2.3 to 3.1 GB for 3.2.1 and 291 to 307 MB
-  for the current engine. The exact path first kept its temporary buffers until its caller returned, 944 MB after five takes.
-  Each part now releases them, and a test covers every part.
+  The new scheduling and the faster decoder came after it. In exploratory runs the same takes needed 8 to 11 percent less
+  time, which is about what the current engine needs.
+- **Memory on this Mac.** The peak footprint in warm takes was 205 to 246 MB in exploratory runs, against 2.3 to 3.1 GB for
+  3.2.1 and 291 to 307 MB for the current engine. It was 451 to 504 MB while the decoder kept copies of its filters. Each part
+  releases its temporary buffers, and a test covers every part.
 - **Start of a Clone.** The first sound comes after 124 ms with a voice that was used before, against 160 in 3.2.1. It was
   193 until the decoder kept the state of recent voices, as 3.2.1 does. 29 of 29 recordings of eleven voices still match.
 - **macOS 27.3.1.** The update was installed after the comparisons above. 3.2.1 repeats its readings on it, and the exact path
@@ -82,9 +83,9 @@ delivered recordings.
   Energy is not measured, and speed and memory only on this Mac.
 - **Goal for 4.0.** On December 28 the maintainer chose the exact path for 4.0, as fast, light and stable as it can be without
   changing a sample. The neural accelerators are used wherever a device has them, and older devices stay supported.
-- **Next.** Join the decoder's steps and read its filters from the model file, which should save about 240 MB. Then speed up the
-  watermark, the Talker and the predictor. Compare all recordings again, measure speed, memory and stability, and then
-  run the exact path on the iPhone 17 Pro.
+- **Next.** Read the watermark's weights from its file and join its recurrent steps, grow the caches one layer at a time and
+  make each random draw one kernel. Compare all recordings again, measure speed, memory and stability, and then run the
+  exact path on the iPhone 17 Pro.
 - **Decisions the maintainer still holds.** Whether an exact match can replace an RF-57 screen, and
   when the exact path is connected to the product.
 
@@ -98,7 +99,7 @@ delivered recordings.
   `r400-10-recorder-dec26-02`, `-03` and `-04` (every recorded 3.2.1 operation),
   `r400-10-aot-dec26-04` (kernel replays), `r400-10-port-dec26-01` to `-09` (each ported part, free
   runs, and in `-07` the 3.2.1 codes), `r400-10-port-dec27-01` to `-21` (decoder steps, text to finished audio, new voices, the other modes, other chips, languages, long texts, takes over 81 seconds, the languages again on macOS 27.3.1, then kept voices), `r400-10-port-dec28-01` (takes without streaming), `-02` (every recording above in one list, compared after each change), `r400-10-speed-dec27-01` and `-02` (speed and memory, then the start of a Clone),
-  `r400-10-speed-dec28-01` and `-02` (scheduling), `r400-10-upsample-dec28-01` (drafts of the decoder's joined steps),
+  `r400-10-speed-dec28-01` and `-02` (scheduling), `r400-10-upsample-dec28-01` (drafts of the decoder's joined steps), `r400-10-chips-dec28-01` (joined kernels compiled for older GPUs),
   `r400-10-f0-text-body-dec24-01` (saved arrays and the latest `metal.patch` and `mlx.patch`),
   `r400-10-f0-three-dec24-01` (predictor control), `r400-10-f0-text-wide-dec24-01/wide.patch` and
   [both archive sets](reference/privacy-storage.md#safe-cleanup-and-recovery).

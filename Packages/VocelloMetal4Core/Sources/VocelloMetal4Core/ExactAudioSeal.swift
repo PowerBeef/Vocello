@@ -139,10 +139,15 @@ final class ExactAudioSeal {
             var signal = sequence.gpuAddress.floats(window.read.lowerBound * Self.hidden)
             var rows = window.read.count
             for (lengthen, residual) in network.decoder {
-                try step.pad(signal, a, 0, rows * lengthen.inputs, 0)
-                try step.upsample(lengthen, a, x, rows)
+                // The filter reaches past both ends, where it reads zeros. MLX's product had those rows too.
+                try step.pad(signal, a, lengthen.inputs, rows * lengthen.inputs, lengthen.inputs)
+                let finish = ExactFinish(signal: x)
+                step.step(
+                    try step.layers.joinedUpsampling(lengthen, rows: rows + 1, counted: rows, finish: finish),
+                    finish.arrays(a.floats(lengthen.inputs), lengthen.filter, lengthen.bias)
+                )
                 rows *= lengthen.stride
-                // The filter reaches past both ends. MLX's product kept those rows until here.
+                // Only now 3.2.1 dropped them.
                 let extra = lengthen.taps - lengthen.stride
                 signal = x.floats((extra - extra / 2) * lengthen.outputs)
                 try step.add(residual, to: signal, a, b, rows)
@@ -209,8 +214,7 @@ final class ExactAudioSeal {
         ) { encoder, table in
             try body(Step(
                 pass: ExactPass(encoder: encoder, table: table),
-                layers: ExactLayerBuilder(library: library, parameters: parameters, epsilon: 0, scalar: .float32),
-                scratch: work.scratch, parts: work.parts
+                layers: ExactLayerBuilder(library: library, parameters: parameters, epsilon: 0, scalar: .float32)
             ))
         }
     }
@@ -237,7 +241,8 @@ extension ExactAudioSeal {
     private struct Step: ExactFloatSteps {
         let pass: ExactPass
         let layers: ExactLayerBuilder
-        let scratch, parts: any MTLBuffer
+        /// MLX never split a product of these shapes.
+        var parts: (any MTLBuffer)? { nil }
 
         /// ELU of `count` values, or a copy, between zeros.
         func pad(
@@ -277,8 +282,8 @@ extension ExactAudioSeal {
     /// Buffers for the largest window. `x`, `a` and `b` hold its samples in 32
     /// channels, with room for the ends of a filter.
     private final class Workspace {
-        let x, a, b, scratch, parts: any MTLBuffer
-        var buffers: [any MTLBuffer] { [x, a, b, scratch, parts] }
+        let x, a, b: any MTLBuffer
+        var buffers: [any MTLBuffer] { [x, a, b] }
 
         init(_ runtime: Metal4Runtime, frames: Int) throws {
             func make(_ bytes: Int, _ label: String) throws -> any MTLBuffer {
@@ -288,8 +293,6 @@ extension ExactAudioSeal {
             x = try make(shared, "X")
             a = try make(shared, "A")
             b = try make(shared, "B")
-            scratch = try make(8 << 20, "Scratch")
-            parts = try make(4 << 20, "Parts")
         }
     }
 
@@ -356,7 +359,7 @@ extension ExactAudioSeal {
                         filter: try filter(
                             read("\(name).weight", [inputs, outputs, 2 * stride]), outputs, 2 * stride, inputs, transposed: true
                         ),
-                        bias: try place(outputs) { bias[$0] }, context: nil
+                        bias: try place(outputs) { bias[$0] }, isOrdered: true
                     )
                 }
                 func residual(_ name: String, _ width: Int) throws -> Residual {

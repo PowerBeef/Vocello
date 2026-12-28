@@ -262,21 +262,12 @@ extension ExactPass {
     }
 }
 
-/// A transposed convolution that turns each row into `stride` rows.
-struct ExactUpsampling {
-    let inputs, outputs, taps, stride: Int
-    let filter, bias: UInt64
-    /// The last row of the step before, when a streamed filter spans two rows.
-    let context: UInt64?
-}
-
 /// Encodes FP32 layers over `[rows, channels]`. Each dispatch ends with a barrier.
 protocol ExactFloatSteps {
     var pass: ExactPass { get }
     var layers: ExactLayerBuilder { get }
-    /// Space for the laid out input of an upsampling, and for the parts of a split product.
-    var scratch: any MTLBuffer { get }
-    var parts: any MTLBuffer { get }
+    /// Space for the parts of a split product, if there can be one.
+    var parts: (any MTLBuffer)? { get }
 }
 
 extension ExactFloatSteps {
@@ -290,39 +281,10 @@ extension ExactFloatSteps {
         let product = try ExactDenseProduct(
             library, parameters, choice, rows: rows, inputs: inputs, outputs: outputs, biased: bias != nil
         )
-        guard product.partBytes <= parts.length else {
+        guard product.partBytes <= parts?.length ?? 0 else {
             throw Metal4Error.invalidInput("A split product exceeds its buffer.")
         }
-        product.encode(pass, x: source, weight: weight, bias: bias, out: out, parts: parts.gpuAddress)
-    }
-
-    /// MLX lays out the input of every output row, then multiplies. This does the
-    /// same in tiles of whole kernel blocks, which bounds the memory it takes.
-    func upsample(_ layer: ExactUpsampling, _ source: UInt64, _ out: UInt64, _ rows: Int) throws {
-        let count = (rows - 1) * layer.stride + layer.taps
-        let width = layer.taps * layer.inputs
-        let choice = try library.rules.denseProduct(rows: count, inputs: width, outputs: layer.outputs, transposed: true)
-        var fit = scratch.length / (width * 4)
-        if case .steelSplit(_, _, let partitions) = choice {
-            fit = min(fit, parts.length / (partitions * layer.outputs * 4))
-        }
-        let tile = fit >= count ? count : fit / 128 * 128
-        guard tile > 0 else { throw Metal4Error.invalidInput("An upsampling exceeds its buffers.") }
-        for first in stride(from: 0, to: count, by: tile) {
-            let part = min(tile, count - first)
-            try dispatch(
-                "vocello_exact_unfold", [source, scratch.gpuAddress],
-                [(2, try parameters.add([
-                    UInt32(layer.inputs), UInt32(layer.stride), UInt32(rows), UInt32(first),
-                ]))],
-                threads: (layer.inputs, layer.taps, part), per: (64, 2, 2)
-            )
-            try multiply(
-                choice, scratch.gpuAddress, layer.filter, nil, out.floats(first * layer.outputs), part,
-                inputs: width, outputs: layer.outputs
-            )
-        }
-        try addBias(layer.bias, to: out, count, layer.outputs)
+        product.encode(pass, x: source, weight: weight, bias: bias, out: out, parts: parts?.gpuAddress ?? 0)
     }
 
     /// The mean of each column of `[rows, width]`. `parts` takes the sums of a long column.
@@ -346,7 +308,7 @@ extension ExactFloatSteps {
             )
         }
         if rows > 256 {
-            guard 32 * width * 4 <= parts.length else {
+            guard let parts, 32 * width * 4 <= parts.length else {
                 throw Metal4Error.invalidInput("The sums of a column exceed their buffer.")
             }
             step(try ExactDispatch(

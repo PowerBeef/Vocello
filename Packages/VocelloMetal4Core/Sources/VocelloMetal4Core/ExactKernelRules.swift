@@ -97,6 +97,15 @@ struct ExactKernelRules: Sendable, Equatable {
         /// The same two without the accelerators.
         case steelSplit(rowBlock: Int, outputBlock: Int, partitions: Int)
         case steelWhole(rowBlock: Int, outputBlock: Int, inputBlock: Int)
+
+        /// The parts into which MLX cut an input of this width. The last one can have another size.
+        func parts(of inputs: Int) -> (size: Int, count: Int) {
+            switch self {
+            case .split(_, _, let part): (part, (inputs + part - 1) / part)
+            case .steelSplit(_, _, let partitions): (inputs / 16 / partitions * 16, partitions)
+            case .vector, .whole, .steelWhole: (inputs, 1)
+            }
+        }
     }
 
     /// The FP32 products of the speech decoder, the watermark and the voice analysis.

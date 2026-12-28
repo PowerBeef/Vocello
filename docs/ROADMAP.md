@@ -30,11 +30,11 @@ Narrative authority: [`docs/development-progress.md`](development-progress.md)
 
 **Every mode gives the same finished audio on one Mac.** All 174 signed recordings matched 3.2.1 on an M6, 47,097,120 samples: Clone, Built-in Voice and Voice Design, in ten languages, in long texts and without streaming. With that Mac imitating other chips, 311 more matched. No real older device or iPhone has confirmed it, and no product uses this exact path yet.
 
-**Faster than 3.2.1 with a fifth of its memory, on that Mac.** The same reading takes 6 to 14 percent less time, and 6 to 19 percent more than in the current engine. See the [costs](reference/claude-takeover-plan.md#cost-of-the-exact-path-on-the-mac).
+**Faster than 3.2.1 with a tenth of its memory, on that Mac.** A reading took 6 to 14 percent less time. Two later changes saved another 8 to 11, about the current engine's speed. See the [costs](reference/claude-takeover-plan.md#cost-of-the-exact-path-on-the-mac).
 
 **Goal for 4.0.** Ship the exact path, as fast, light and stable as possible without changing a sample, with neural accelerators wherever a device has them.
 
-**Remaining.** Faster decoder, watermark, Talker and predictor, then the iPhone 17 Pro.
+**Remaining.** A lighter watermark, draw and cache, then the iPhone 17 Pro.
 
 **Maintainer decisions.** Whether an exact match can replace an RF-57 screen, and when to connect the exact path.
 

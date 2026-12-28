@@ -268,7 +268,7 @@ extension ExactMimiEncoder {
         let layers: ExactLayerBuilder
 
         var scratch: any MTLBuffer { work.scratch }
-        var parts: any MTLBuffer { work.parts }
+        var parts: (any MTLBuffer)? { work.parts }
 
         /// The convolutions over `count` samples in `work.b`, into their rows of `work.state`.
         func shorten(_ network: Network, first: Int, _ count: Int) throws {

@@ -47,8 +47,13 @@ The engine does not call this path yet, and no app or packaged CLI contains its 
 - `ExactKernels/Base/` instantiates the kernels the model uses, plus Vocello's own joined steps, for
   26.0 (`VocelloExactShaders`). `ExactKernels/Accelerator/` holds the neural accelerator kernels
   (`VocelloExactAcceleratorShaders`), built for 26.2 because an older target changes their rounding.
-- Both bundles need safe math with fast FP32 functions. A joined kernel must keep every BF16
-  rounding that MLX's separate operations had.
+- Both bundles need safe math with fast FP32 functions. A joined kernel must keep every rounding of
+  MLX's separate operations, in BF16 and in FP32, and the order of their additions. MLX compiled its norms, rotary
+  step and vector attention with fast math, where the compiler picks that order, so they are never joined.
+- `ExactJoined.swift` runs the decoder's convolutions and upsamplings and the watermark's upsamplings in such kernels
+  (`ExactDecoder.metal`, `ExactDecoderAccelerator.metal`). They also add the bias and the signal and compute the
+  activation that the next layer reads. They take the filters in the order of the model file, so the decoder copies
+  only the four filters that are too slow to read there, 14.6 MB.
 - Without the accelerators the FP32 products take MLX's SIMD kernels, whose blocks also depend on the size
   letter of the GPU. `ExactKernelRules(architecture:systemHasAccelerator:)` gives the choices of any chip, so
   this GPU can run them. Its arithmetic stays its own.

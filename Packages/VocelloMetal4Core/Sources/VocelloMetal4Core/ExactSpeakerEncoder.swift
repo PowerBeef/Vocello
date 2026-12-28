@@ -242,7 +242,7 @@ extension ExactSpeakerEncoder {
         let layers: ExactLayerBuilder
 
         var scratch: any MTLBuffer { work.scratch }
-        var parts: any MTLBuffer { work.parts }
+        var parts: (any MTLBuffer)? { work.parts }
         private var rows: Int { work.rows }
 
         /// Samples to the logarithm of 128 mel bands, in `work.x`.
@@ -279,10 +279,10 @@ extension ExactSpeakerEncoder {
                 library, parameters, choice, rows: rows, inputs: frequencies, outputs: bins, biased: false,
                 transposed: false
             )
-            guard product.partBytes <= parts.length else {
+            guard product.partBytes <= work.parts.length else {
                 throw Metal4Error.invalidInput("A split product exceeds its buffer.")
             }
-            product.encode(pass, x: b, weight: filters.gpuAddress, bias: nil, out: x, parts: parts.gpuAddress)
+            product.encode(pass, x: b, weight: filters.gpuAddress, bias: nil, out: x, parts: work.parts.gpuAddress)
             try each("vocello_exact_log_mel", [x], rows * bins)
         }
 
@@ -351,7 +351,7 @@ extension ExactSpeakerEncoder {
                 )
                 let layer = network.score
                 try convolve(
-                    layer, scratch.gpuAddress, parts.gpuAddress, into: b.floats(first * layer.outputs), count,
+                    layer, scratch.gpuAddress, work.parts.gpuAddress, into: b.floats(first * layer.outputs), count,
                     .reluTanh, whole: rows
                 )
             }

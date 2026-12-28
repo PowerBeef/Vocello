@@ -301,13 +301,45 @@ final class ExactKernelTests: XCTestCase {
     /// from source, so expand them and compile as MLX compiled its own.
     private static func source(_ url: URL, _ seen: inout Set<URL>) throws -> String {
         guard seen.insert(url.standardizedFileURL).inserted else { return "" }
-        return try String(contentsOf: url, encoding: .utf8).components(separatedBy: "\n").map { line in
+        return try expand(String(contentsOf: url, encoding: .utf8), in: url.deletingLastPathComponent(), &seen)
+    }
+
+    private static func expand(_ text: String, in folder: URL, _ seen: inout Set<URL>) throws -> String {
+        try text.components(separatedBy: "\n").map { line in
             let text = line.trimmingCharacters(in: .whitespaces)
             guard text.hasPrefix("#include \"") else { return text == "#pragma once" ? "" : line }
             let name = text.dropFirst(10).prefix { $0 != "\"" }
-            return try source(url.deletingLastPathComponent().appendingPathComponent(String(name)), &seen)
+            return try source(folder.appendingPathComponent(String(name)), &seen)
         }.joined(separator: "\n")
     }
+
+    /// Steps that MLX ran on their own and Vocello runs only inside its joined kernels. The tests
+    /// compare the two.
+    private static let separateSteps = """
+        #include <metal_stdlib>
+        #include "../Upstream/utils.h"
+        #include "../Upstream/unary_ops.h"
+
+        using namespace metal;
+
+        #pragma METAL fp contract(off)
+
+        /// x + share * sin(x * rate)^2.
+        kernel void separate_snake(
+            device const float* x [[buffer(0)]],
+            device const float* rate [[buffer(1)]],
+            device const float* share [[buffer(2)]],
+            device float* out [[buffer(3)]],
+            constant uint& width [[buffer(4)]],
+            uint i [[thread_position_in_grid]]) {
+            uint channel = i % width;
+            float phase = x[i] * rate[channel];
+            float wave = Sin()(phase);
+            float once = share[channel] * wave;
+            float twice = once * wave;
+            out[i] = x[i] + twice;
+        }
+        """
 
     private static func libraries(_ device: any MTLDevice, _ folder: String) throws -> [any MTLLibrary] {
         let root = TestMetal4Runtime.shaderSourceDirectoryURL.deletingLastPathComponent()
@@ -316,13 +348,16 @@ final class ExactKernelTests: XCTestCase {
         options.languageVersion = .version4_0
         options.mathMode = .safe
         options.mathFloatingPointFunctions = .fast
-        return try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+        let libraries = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "metal" }
             .sorted { $0.path < $1.path }
             .map { url in
                 var seen: Set<URL> = []
                 return try device.makeLibrary(source: source(url, &seen), options: options)
             }
+        guard folder == "Base" else { return libraries }
+        var seen: Set<URL> = []
+        return libraries + [try device.makeLibrary(source: expand(separateSteps, in: root, &seen), options: options)]
     }
 
     @MainActor private static var shared: (Metal4Runtime, [any MTLLibrary], [any MTLLibrary], ExactKernelRules)?
@@ -609,12 +644,12 @@ final class ExactKernelTests: XCTestCase {
         XCTAssertEqual(seen.count, 17, "\(seen.sorted())")
     }
 
-    /// Upsampling multiplies its rows in tiles with the kernel of the whole product.
-    /// These values round, so another kernel or row block would show.
+    /// The watermark multiplies the rows of a reading in blocks of 256 with the kernel of the whole
+    /// product. These values round, so another kernel or row block would show.
     @MainActor
     func testTiledProductsMatchTheWholeProduct() throws {
         for library in try bothPaths() {
-            for (rows, inputs, outputs, tile) in [(800, 1_152, 96, 256), (1_300, 1_152, 96, 128), (272, 24_576, 768, 128)] {
+            for (rows, inputs, outputs, tile) in [(600, 512, 2_048, 256), (800, 1_152, 96, 256), (1_300, 1_152, 96, 128)] {
                 let choice = try library.rules.denseProduct(rows: rows, inputs: inputs, outputs: outputs, transposed: true)
                 var noise = Noise(3)
                 let x = noise.floats(rows * inputs, 1), weight = noise.floats(outputs * inputs, 0.05)
@@ -827,12 +862,6 @@ final class ExactKernelTests: XCTestCase {
         }
     }
 
-    private struct Sums: ExactFloatSteps {
-        let pass: ExactPass
-        let layers: ExactLayerBuilder
-        let scratch, parts: any MTLBuffer
-    }
-
     @MainActor
     func testVoiceAnalysisSumsFollowTheirFormulas() throws {
         for library in try bothPaths() { try checkVoiceAnalysisSums(library) }
@@ -845,7 +874,7 @@ final class ExactKernelTests: XCTestCase {
         for (rows, width) in [(65, 512), (256, 1_536), (257, 512), (1_300, 1_536)] {
             let x = (0 ..< rows * width).map(Self.whole)
             let actual = try run(library, [x], outputs: width, spare: [spare]) { pass, layers, arrays, out in
-                try Sums(pass: pass, layers: layers, scratch: spare, parts: spare).means(of: arrays[0], to: out, rows, width)
+                try Steps(pass: pass, layers: layers, parts: spare).means(of: arrays[0], to: out, rows, width)
             }
             let expected = (0 ..< width).map { column in
                 stride(from: column, to: x.count, by: width).reduce(Float(0)) { $0 + x[$1] } * Float(1 / Double(rows))
@@ -1035,32 +1064,199 @@ final class ExactKernelTests: XCTestCase {
         return digest
     }
 
-    /// Tiles start at a row of the whole layout, so each one must match that part of it.
+    /// A filter `[output, tap, input]` in the order of a model file: `[output, input, tap]`, or
+    /// `[input, output, tap]` for an upsampling.
+    private static func filed(
+        _ filter: [Float], _ outputs: Int, _ taps: Int, _ inputs: Int, transposed: Bool
+    ) -> [Float] {
+        (0 ..< filter.count).map { index in
+            let (pair, tap) = (index / taps, index % taps)
+            let (output, input) = transposed ? (pair % outputs, pair / outputs) : (pair / inputs, pair % inputs)
+            return filter[(output * taps + tap) * inputs + input]
+        }
+    }
+
+    /// The steps after a convolution or an upsampling as 3.2.1 ran them, a kernel for each. `result` is their
+    /// input and ends as the activation. The new signal goes to `kept`.
+    private struct Steps: ExactFloatSteps {
+        let pass: ExactPass
+        let layers: ExactLayerBuilder
+        var parts: (any MTLBuffer)?
+
+        func finish(
+            _ result: UInt64, bias: UInt64, adding signal: UInt64?, kept: UInt64, rate: UInt64, share: UInt64,
+            _ rows: Int, _ width: Int
+        ) throws {
+            try addBias(bias, to: result, rows, width)
+            if let signal { try each("vocello_exact_add_float", [signal, result, result], rows * width) }
+            try copy(result, kept, rows * width)
+            try each(
+                "separate_snake", [result, rate, share, result], rows * width,
+                [(4, try parameters.add(UInt32(width)))]
+            )
+        }
+    }
+
+    /// A joined kernel must round after every step of 3.2.1. Noise shows it when it does not.
     @MainActor
-    func testUnfoldLaysOutTransposedInputs() throws {
+    func testJoinedConvolutionsMatchTheirSeparateSteps() throws {
         let library = try library(accelerator: false)
-        let (channels, taps, step, rows) = (64, 6, 3, 5)
-        let x = (0 ..< rows * channels).map { Float($0 + 1) }
-        let count = (rows - 1) * step + taps
-        for first in [0, 8] {
-            let actual = try run(library, [x], outputs: (count - first) * taps * channels) { pass, layers, arrays, out in
-                pass.run(try ExactDispatch(
-                    library.pipeline("vocello_exact_unfold"),
-                    [(2, try layers.parameters.add([UInt32(channels), UInt32(step), UInt32(rows), UInt32(first)]))],
-                    threads: (channels, taps, count - first), per: (64, 2, 2)
-                ), arrays + [out])
-            }
-            var expected: [Float] = []
-            for row in first ..< count {
-                for tap in 0 ..< taps {
-                    // An input row adds to `taps` output rows, one for each tap.
-                    let place = row - tap
-                    let inside = place >= 0 && place.isMultiple(of: step) && place / step < rows
-                    expected += (0 ..< channels).map { inside ? x[place / step * channels + $0] : 0 }
+        var noise = Noise(41)
+        // One SIMD group for up to 32 rows, then four with a part of them idle, several such groups, MLX's
+        // kernel for many rows, and one tap.
+        for (rows, inputs, outputs, taps, dilation) in [
+            (3, 64, 128, 3, 1), (32, 96, 96, 7, 9), (40, 96, 96, 7, 9), (130, 32, 64, 7, 3), (8_200, 64, 48, 7, 1),
+            (300, 64, 64, 1, 1),
+        ] {
+            let count = rows * outputs
+            let filter = noise.floats(outputs * taps * inputs, 0.2)
+            let arrays = [
+                noise.floats((rows + (taps - 1) * dilation) * inputs, 2), filter,
+                Self.filed(filter, outputs, taps, inputs, transposed: false), noise.floats(outputs, 0.1),
+                noise.floats(count, 2), noise.floats(outputs, 2, around: 3), noise.floats(outputs, 0.4, around: 0.5),
+            ]
+            for adds in [false, true] {
+                let expected = try run(library, arrays, outputs: 2 * count) { pass, layers, arrays, out in
+                    let steps = Steps(pass: pass, layers: layers)
+                    steps.step(
+                        try layers.convolution(rows: rows, inputs: inputs, outputs: outputs, taps: taps, dilation: dilation),
+                        [arrays[0], arrays[1], out.floats(count)]
+                    )
+                    try steps.finish(
+                        out.floats(count), bias: arrays[3], adding: adds ? arrays[4] : nil, kept: out,
+                        rate: arrays[5], share: arrays[6], rows, outputs
+                    )
+                }
+                let (signal, activated) = (Array(expected[..<count]), Array(expected[count...]))
+                XCTAssertTrue(expected.allSatisfy(\.isFinite) && signal != activated)
+                for (keeps, activates) in [(true, false), (true, true), (false, true)] {
+                    let actual = try run(library, arrays, outputs: 2 * count) { pass, layers, arrays, out in
+                        try Steps(pass: pass, layers: layers).copy(arrays[4], out, count)
+                        let finish = ExactFinish(
+                            signal: out, adds: adds, keeps: keeps,
+                            activation: activates ? .init(rate: arrays[5], share: arrays[6], out: out.floats(count)) : nil
+                        )
+                        pass.run(
+                            try layers.joinedConvolution(
+                                rows: rows, inputs: inputs, outputs: outputs, taps: taps, dilation: dilation, finish: finish
+                            ),
+                            finish.arrays(arrays[0], arrays[2], arrays[3])
+                        )
+                    }
+                    let name = "\(rows) rows, \(inputs) to \(outputs), \(taps) taps, adds \(adds), keeps \(keeps)"
+                    XCTAssertTrue(Array(actual[..<count]) == (keeps ? signal : arrays[4]), name)
+                    XCTAssertTrue(Array(actual[count...]) == (activates ? activated : [Float](repeating: 0, count: count)), name)
                 }
             }
-            XCTAssertEqual(actual, expected)
         }
+    }
+
+    /// MLX laid out the input of every output row, with zeros in most places, and multiplied that. The joined
+    /// kernels skip the zeros. They must still add in its order and in its parts.
+    @MainActor
+    func testJoinedUpsamplingsMatchTheirSeparateSteps() throws {
+        var noise = Noise(43), passes: Set<Bool> = []
+        for library in try bothPaths() + [library(accelerator: false, as: "applegpu_g14d")] {
+            let spare = try library.runtime.makeSharedBuffer(byteCount: 8 << 20)
+            for (inputs, outputs, taps, step) in [
+                (128, 64, 16, 8), (256, 128, 10, 5), (192, 96, 6, 3), (64, 32, 4, 2), (128, 64, 2, 2), (128, 128, 2, 2),
+            ] {
+                let filter = noise.floats(outputs * taps * inputs, 0.2), width = taps * inputs
+                let filed = Self.filed(filter, outputs, taps, inputs, transposed: true)
+                let bias = noise.floats(outputs, 0.1)
+                let rate = noise.floats(outputs, 2, around: 3), share = noise.floats(outputs, 0.4, around: 0.5)
+                // The kernel computes one row more than MLX counted. With 11 and 62 rows that would change the parts.
+                for rows in [1, 5, 11, 40, 62] {
+                    // Rows of zeros on both sides stand for those that are not there.
+                    let none = [Float](repeating: 0, count: inputs), x = none + noise.floats(rows * inputs, 2) + none
+                    let made = (rows - 1) * step + taps, count = made * outputs
+                    let choice = try library.rules.denseProduct(rows: made, inputs: width, outputs: outputs, transposed: true)
+                    let laid = (0 ..< made * taps).flatMap { index -> ArraySlice<Float> in
+                        // An input row adds to `taps` output rows, one for each tap.
+                        let place = index / taps - index % taps
+                        guard place >= 0, place.isMultiple(of: step), place / step < rows else { return none[...] }
+                        return x[(place / step + 1) * inputs ..< (place / step + 2) * inputs]
+                    }
+                    let arrays = [laid, filter, filed, bias, rate, share, x]
+                    let expected = try run(library, arrays, outputs: 2 * count, spare: [spare]) { pass, layers, arrays, out in
+                        let steps = Steps(pass: pass, layers: layers, parts: spare)
+                        try steps.multiply(
+                            choice, arrays[0], arrays[1], nil, out.floats(count), made, inputs: width, outputs: outputs
+                        )
+                        try steps.finish(
+                            out.floats(count), bias: arrays[3], adding: nil, kept: out, rate: arrays[4], share: arrays[5],
+                            made, outputs
+                        )
+                    }
+                    XCTAssertTrue(expected.allSatisfy(\.isFinite) && expected[..<count] != expected[count...])
+                    for isOrdered in [true, false] {
+                        // All rows, then those after the first input row, which a later step already knows.
+                        for known in [0, 1] where rows > known {
+                            let fresh = made / step - known
+                            let actual = try run(library, arrays, outputs: 2 * count) { pass, layers, arrays, out in
+                                let layer = ExactUpsampling(
+                                    inputs: inputs, outputs: outputs, taps: taps, stride: step,
+                                    filter: arrays[isOrdered ? 1 : 2], bias: arrays[3], isOrdered: isOrdered
+                                )
+                                if !isOrdered, taps > step { passes.insert(layer.takesBothRows(choice.parts(of: width))) }
+                                let finish = ExactFinish(
+                                    signal: out, activation: .init(rate: arrays[4], share: arrays[5], out: out.floats(count))
+                                )
+                                pass.run(
+                                    try layers.joinedUpsampling(layer, rows: fresh, counted: rows, finish: finish),
+                                    finish.arrays(arrays[6].floats((1 + known) * inputs), layer.filter, layer.bias)
+                                )
+                            }
+                            let skipped = known * step * outputs, name = "\(choice) \(rows) rows, \(inputs) to \(outputs)"
+                            for start in [0, count] {
+                                XCTAssertTrue(
+                                    actual[start ..< start + count - skipped] == expected[start + skipped ..< start + count],
+                                    "\(name), \(taps) taps, ordered \(isOrdered), known \(known)"
+                                )
+                                // Nothing is written after them.
+                                XCTAssertTrue(actual[start + count - skipped ..< start + count].allSatisfy { $0 == 0 }, name)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(passes, [true, false])
+    }
+
+    /// The joined kernels cover the layers of the two networks. Other shapes would give wrong values or trap.
+    @MainActor
+    func testJoinedKernelsRefuseOtherShapes() throws {
+        let library = try library(accelerator: false), parameters = try ExactParameters(library.runtime)
+        let layers = ExactLayerBuilder(library: library, parameters: parameters, epsilon: 0, scalar: .float32)
+        let finish = ExactFinish(signal: 0)
+        func convolution(inputs: Int = 64, outputs: Int = 64, taps: Int = 7, dilation: Int = 1) throws {
+            _ = try layers.joinedConvolution(
+                rows: 8, inputs: inputs, outputs: outputs, taps: taps, dilation: dilation, finish: finish
+            )
+        }
+        func upsampling(
+            inputs: Int = 128, outputs: Int = 64, taps: Int = 16, stride: Int = 8, rows: Int = 5, isOrdered: Bool = false
+        ) throws {
+            let layer = ExactUpsampling(
+                inputs: inputs, outputs: outputs, taps: taps, stride: stride, filter: 0, bias: 0, isOrdered: isOrdered
+            )
+            _ = try layers.joinedUpsampling(layer, rows: rows, counted: rows, finish: finish)
+        }
+        XCTAssertNoThrow(try convolution())
+        XCTAssertNoThrow(try upsampling())
+        XCTAssertThrowsError(try convolution(inputs: 24))
+        XCTAssertThrowsError(try convolution(outputs: 24))
+        XCTAssertThrowsError(try convolution(taps: 8))
+        XCTAssertThrowsError(try convolution(dilation: 0))
+        XCTAssertThrowsError(try upsampling(outputs: 48))
+        XCTAssertThrowsError(try upsampling(taps: 12))
+        XCTAssertThrowsError(try upsampling(taps: 1, stride: 1))
+        XCTAssertThrowsError(try upsampling(taps: 18, stride: 9))
+        XCTAssertNoThrow(try upsampling(taps: 18, stride: 9, isOrdered: true))
+        XCTAssertThrowsError(try upsampling(rows: 0))
+        // The rules would cut these 192 inputs into 16 parts.
+        XCTAssertThrowsError(try upsampling(inputs: 96, outputs: 32, taps: 2, stride: 2))
     }
 
     private struct Noise {

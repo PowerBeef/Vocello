@@ -42,8 +42,10 @@ the slot. Keep MLX out of the product and use signed 3.2.1 for independent compa
   proves it. Add an entry point to `Base` or `Accelerator` instead.
 - Keep the build settings: safe math with fast FP32 functions, Metal 4.0, 26.0 for `Base` and 26.2 for
   `Accelerator`. They decide the bits.
-- A joined kernel keeps every BF16 rounding that the separate MLX operations had. Pass a row count
-  through `ExactKernelRules` instead of choosing a kernel in the caller.
+- A joined kernel keeps every rounding of the separate MLX operations, in BF16 and in FP32, and the order
+  of their additions. Never join MLX's norms, rotary step or vector attention: they are compiled with fast math,
+  where the compiler picks that order. Pass a row count through `ExactKernelRules` instead of choosing a
+  kernel in the caller.
 - Refuse an input that 3.2.1 handled in a way the port does not reproduce. Never approximate it.
 - Synthetic tests check the arithmetic against independent CPU values and pin digests on the recorded
   GPU. The evidence against 3.2.1 comes from private replays, so repeat the replay after a change.

@@ -307,19 +307,23 @@ final class ExactMimiDecoder {
 // MARK: - Network
 
 extension ExactMimiDecoder {
-    typealias Upsampling = ExactUpsampling
-
     struct Dense {
         let inputs, outputs: Int
         let weight: UInt64
         let bias: UInt64?
     }
 
-    /// A convolution that sees only the past. `history` keeps the rows before its input.
+    /// Values that a layer reads in front of its new rows. They stay from the step before.
+    struct History {
+        let address: UInt64
+        let count: Int
+    }
+
+    /// A convolution that sees only the past.
     struct Convolution {
         let inputs, outputs, taps, dilation: Int
-        let filter, bias, history: UInt64
-        var padding: Int { (taps - 1) * dilation }
+        let filter, bias: UInt64
+        let history: History
     }
 
     struct Snake {
@@ -334,25 +338,30 @@ extension ExactMimiDecoder {
 
     /// Two short filters around a wide product, for each upsampled row.
     struct ConvNeXt {
-        let upsampling: Upsampling
+        let upsampling: ExactUpsampling
         let depthwise: Convolution
         let normWeight, normBias, gamma: UInt64
         let expand, contract: Dense
     }
 
-    struct Residual {
-        let first, second: Snake
-        let wide, narrow: Convolution
+    /// A layer whose kernel also computes the activation that the next one reads.
+    enum Stage {
+        /// Inside a residual unit the second convolution adds the signal to its result.
+        case convolution(Convolution, adds: Bool, keeps: Bool)
+        /// Its result is the new signal. The filter spans two rows.
+        case upsampling(ExactUpsampling, History)
+
+        var history: History {
+            switch self {
+            case .convolution(let layer, _, _): layer.history
+            case .upsampling(_, let history): history
+            }
+        }
     }
 
-    struct Block {
-        let snake: Snake
-        let upsampling: Upsampling
-        let residuals: [Residual]
-    }
-
-    /// Every layer with its weight addresses. Products read the mapped file. Filters
-    /// longer than one tap are copied, because MLX reads them in another order.
+    /// Every layer with its weight addresses in the mapped file. Four filters are copied in MLX's
+    /// order: those of the last three upsamplings, which take three times as long to read as
+    /// they are in the file, and that of the last convolution, which runs in MLX's own kernel.
     final class Network {
         static let entries = 2_048, heads = 16, headDim = 64, hidden = 512, expanded = 1_024, latent = 1_024
         static let epsilon: Float = 1e-5, rotaryBase: Float = 10_000
@@ -361,26 +370,22 @@ extension ExactMimiDecoder {
         let prepared, history: any MTLBuffer
         /// The sum and the usage of each codebook.
         let codebooks: [UInt64]
-        let firstProjection, restProjection, entry, initial, last: Convolution
+        let firstProjection, restProjection, entry, last: Convolution
         let input, output: Dense
         let layers: [TransformerLayer]
         let norm: UInt64
         let upsamplings: [ConvNeXt]
-        let blocks: [Block]
-        let lastSnake: Snake
-        let filters: [ExactFilter]
+        /// From the refined rows to the last convolution, and the activation after each layer.
+        let stages: [Stage]
         let snakes: [Snake]
+        let filters: [ExactFilter]
 
         init(_ weights: MappedSafetensors, _ runtime: Metal4Runtime) throws {
-            func shape(_ name: String) throws -> [Int] { try weights.tensor("decoder.\(name)").shape }
-            // Room for every reordered filter and both values of every snake.
-            let copied = weights.tensors.values.filter { view in
-                view.name.hasPrefix("decoder.") && (
-                    view.name.hasSuffix(".alpha") || view.name.hasSuffix(".beta")
-                        || (view.name.hasSuffix(".conv.weight") && (view.shape.last ?? 1) > 1))
-            }
+            // Room for the copied filters and both values of every snake.
+            let copied = (1 ..< 4).reduce(7 * 96) { $0 + Self.widths[$1] * Self.widths[$1 + 1] * 2 * Self.rates[$1] }
+            let activated = Self.widths.reduce(0, +) + 6 * Self.widths.dropFirst().reduce(0, +)
             let copies = try runtime.makeSharedBuffer(
-                byteCount: copied.reduce(0) { $0 + $1.byteLength }, label: "Exact.DecoderFilters"
+                byteCount: (copied + 2 * activated) * 4, label: "Exact.DecoderFilters"
             )
             let lookback = Self.widths.dropFirst().reduce(0) { $0 + 6 * (1 + 3 + 9) * $1 }
                 + Self.widths.dropLast().reduce(0, +)
@@ -413,10 +418,11 @@ extension ExactMimiDecoder {
                     bias: biased ? try tensor("\(name).bias", [outputs]) : nil
                 )
             }
-            func filter(_ name: String, outputs: Int, inputs: Int, taps: Int, transposed: Bool) throws -> UInt64 {
+            func filter(
+                _ name: String, outputs: Int, inputs: Int, taps: Int, transposed: Bool, isOrdered: Bool
+            ) throws -> UInt64 {
                 let source = try tensor(name, transposed ? [inputs, outputs, taps] : [outputs, inputs, taps])
-                // One tap is already in order.
-                guard taps > 1 else { return source }
+                guard isOrdered else { return source }
                 let target = try take(copies, &copiesUsed, outputs * inputs * taps)
                 filters.append(ExactFilter(
                     source: source, target: target, outputs: outputs, taps: taps, inputs: inputs,
@@ -424,31 +430,37 @@ extension ExactMimiDecoder {
                 ))
                 return target
             }
+            func room(_ count: Int) throws -> History {
+                History(address: count == 0 ? 0 : try take(kept, &keptUsed, count), count: count)
+            }
             func convolution(
-                _ name: String, _ inputs: Int, _ outputs: Int, taps: Int, dilation: Int = 1, biased: Bool = true
+                _ name: String, _ inputs: Int, _ outputs: Int, taps: Int, dilation: Int = 1, biased: Bool = true,
+                isOrdered: Bool = false
             ) throws -> Convolution {
-                let padding = (taps - 1) * dilation
-                return Convolution(
+                Convolution(
                     inputs: inputs, outputs: outputs, taps: taps, dilation: dilation,
-                    filter: try filter("\(name).weight", outputs: outputs, inputs: inputs, taps: taps, transposed: false),
+                    filter: try filter(
+                        "\(name).weight", outputs: outputs, inputs: inputs, taps: taps, transposed: false, isOrdered: isOrdered
+                    ),
                     bias: biased ? try tensor("\(name).bias", [outputs]) : 0,
-                    history: padding == 0 ? 0 : try take(kept, &keptUsed, padding * inputs)
+                    history: try room((taps - 1) * dilation * inputs)
                 )
             }
-            func snake(_ name: String, _ width: Int) throws -> Snake {
-                let made = Snake(
+            func snake(_ name: String, _ width: Int) throws {
+                snakes.append(Snake(
                     width: width, alpha: try tensor("\(name).alpha", [width]), beta: try tensor("\(name).beta", [width]),
                     rate: try take(copies, &copiesUsed, width), share: try take(copies, &copiesUsed, width)
-                )
-                snakes.append(made)
-                return made
+                ))
             }
-            func upsampling(_ name: String, _ inputs: Int, _ outputs: Int, taps: Int, stride: Int) throws -> Upsampling {
-                Upsampling(
+            func upsampling(
+                _ name: String, _ inputs: Int, _ outputs: Int, taps: Int, stride: Int, isOrdered: Bool
+            ) throws -> ExactUpsampling {
+                ExactUpsampling(
                     inputs: inputs, outputs: outputs, taps: taps, stride: stride,
-                    filter: try filter("\(name).weight", outputs: outputs, inputs: inputs, taps: taps, transposed: true),
-                    bias: try tensor("\(name).bias", [outputs]),
-                    context: taps == stride ? nil : try take(kept, &keptUsed, inputs)
+                    filter: try filter(
+                        "\(name).weight", outputs: outputs, inputs: inputs, taps: taps, transposed: true, isOrdered: isOrdered
+                    ),
+                    bias: try tensor("\(name).bias", [outputs]), isOrdered: isOrdered
                 )
             }
 
@@ -491,12 +503,12 @@ extension ExactMimiDecoder {
                 let width = Self.latent
                 let name = "upsample.\(index)"
                 return ConvNeXt(
-                    upsampling: try upsampling("\(name).0.conv", width, width, taps: 2, stride: 2),
+                    upsampling: try upsampling("\(name).0.conv", width, width, taps: 2, stride: 2, isOrdered: false),
                     depthwise: Convolution(
                         inputs: width, outputs: width, taps: 7, dilation: 1,
                         filter: try tensor("\(name).1.dwconv.conv.weight", [width, 1, 7]),
                         bias: try tensor("\(name).1.dwconv.conv.bias", [width]),
-                        history: try take(kept, &keptUsed, 6 * width)
+                        history: try room(6 * width)
                     ),
                     normWeight: try tensor("\(name).1.norm.weight", [width]),
                     normBias: try tensor("\(name).1.norm.bias", [width]),
@@ -506,25 +518,37 @@ extension ExactMimiDecoder {
                 )
             }
 
-            initial = try convolution("decoder.0.conv", Self.latent, Self.widths[0], taps: 7)
-            blocks = try Self.rates.enumerated().map { index, rate in
+            var stages = [
+                Stage.convolution(
+                    try convolution("decoder.0.conv", Self.latent, Self.widths[0], taps: 7), adds: false, keeps: false
+                ),
+            ]
+            for (index, rate) in Self.rates.enumerated() {
                 let name = "decoder.\(index + 1).block"
                 let (wide, narrow) = (Self.widths[index], Self.widths[index + 1])
-                return Block(
-                    snake: try snake("\(name).0", wide),
-                    upsampling: try upsampling("\(name).1.conv", wide, narrow, taps: 2 * rate, stride: rate),
-                    residuals: try Self.dilations.enumerated().map { unit, dilation in
-                        let name = "\(name).\(unit + 2)"
-                        return Residual(
-                            first: try snake("\(name).act1", narrow), second: try snake("\(name).act2", narrow),
-                            wide: try convolution("\(name).conv1.conv", narrow, narrow, taps: 7, dilation: dilation),
-                            narrow: try convolution("\(name).conv2.conv", narrow, narrow, taps: 1)
-                        )
-                    }
-                )
+                try snake("\(name).0", wide)
+                stages.append(.upsampling(
+                    try upsampling("\(name).1.conv", wide, narrow, taps: 2 * rate, stride: rate, isOrdered: index > 0),
+                    try room(wide)
+                ))
+                for (unit, dilation) in Self.dilations.enumerated() {
+                    let name = "\(name).\(unit + 2)"
+                    try snake("\(name).act1", narrow)
+                    stages.append(.convolution(
+                        try convolution("\(name).conv1.conv", narrow, narrow, taps: 7, dilation: dilation),
+                        adds: false, keeps: false
+                    ))
+                    try snake("\(name).act2", narrow)
+                    // After the last unit only the activation goes on.
+                    stages.append(.convolution(
+                        try convolution("\(name).conv2.conv", narrow, narrow, taps: 1),
+                        adds: true, keeps: unit + 1 < Self.dilations.count
+                    ))
+                }
             }
-            lastSnake = try snake("decoder.5", 96)
-            last = try convolution("decoder.6.conv", 96, 1, taps: 7)
+            try snake("decoder.5", Self.widths[4])
+            last = try convolution("decoder.6.conv", Self.widths[4], 1, taps: 7, isOrdered: true)
+            self.stages = stages
             self.filters = filters
             self.snakes = snakes
         }
@@ -533,11 +557,9 @@ extension ExactMimiDecoder {
     /// Buffers for steps of one length. Every stage shares the first three, which
     /// fit the longest look-back and all rows of the last block.
     final class Workspace {
-        static let scratchLimit = 32 << 20
-
         let frames: Int
-        let x, a, b, scratch, parts: any MTLBuffer
-        var buffers: [any MTLBuffer] { [x, a, b, scratch, parts] }
+        let x, a, b, parts: any MTLBuffer
+        var buffers: [any MTLBuffer] { [x, a, b, parts] }
 
         init(_ runtime: Metal4Runtime, frames: Int) throws {
             func make(_ bytes: Int, _ label: String) throws -> any MTLBuffer {
@@ -548,10 +570,8 @@ extension ExactMimiDecoder {
             x = try make(shared, "X")
             a = try make(shared, "A")
             b = try make(shared, "B")
-            // The unfolded input of the first and the last block, whichever is larger.
-            let needed = max((4 * frames + 2) * 8 * 16 * 1_536, (640 * frames + 2) * 3 * 6 * 192) * 4
-            scratch = try make(min(needed, Self.scratchLimit), "Scratch")
-            parts = try make(8 << 20, "Parts")
+            // Without the accelerators MLX cut the product at the end of a refining layer into eight.
+            parts = try make(frames * 4 * 8 * Network.latent * 4, "Parts")
         }
     }
 }
@@ -566,14 +586,13 @@ extension ExactMimiDecoder {
         let pass: ExactPass
         let layers: ExactLayerBuilder
 
-        var scratch: any MTLBuffer { work.scratch }
-        var parts: any MTLBuffer { work.parts }
+        var parts: (any MTLBuffer)? { work.parts }
         private var network: Network { decoder.network }
 
         /// Leaves the samples in `work.b`.
         func run(codes: any MTLBuffer, mask: (any MTLBuffer)?, keys: Int) throws {
             let (x, a, b) = (work.x.gpuAddress, work.a.gpuAddress, work.b.gpuAddress)
-            var rows = work.frames
+            let rows = work.frames
 
             // Codes to the transformer's input.
             let half = rows * Network.hidden / 2, whole = rows * Network.hidden
@@ -581,26 +600,20 @@ extension ExactMimiDecoder {
             try look(up: codes.gpuAddress, books: 1 ..< codebooks, to: b.floats(half))
             try convolve(network.firstProjection, b, a, rows)
             try convolve(network.restProjection, b.floats(half), a.floats(whole), rows)
-            try each("vocello_exact_add_float", [a, a.floats(whole), x.floats(2 * Network.hidden)], whole)
-            try convolve(network.entry, x, a, rows)
+            try fetch(network.entry.history, to: x)
+            try each("vocello_exact_add_float", [a, a.floats(whole), x.floats(network.entry.history.count)], whole)
+            try convolve(network.entry, x, rows, ExactFinish(signal: a))
+            pass.barrier()
             try transform(a, to: x, scratch: b, mask: mask, keys: keys)
 
             // Two rows from each, twice. Each target keeps room for six rows of history.
             let room = 6 * Network.latent
             try refine(network.upsamplings[0], x, into: a, spare: x, rows)
             try refine(network.upsamplings[1], a.floats(room), into: x, spare: a, 2 * rows)
-            rows *= 4
-
-            try convolve(network.initial, x, b, rows)
-            var signal = b
-            for block in network.blocks {
-                signal = try grow(block, signal, rows)
-                rows *= block.upsampling.stride
-                for residual in block.residuals { try add(residual, to: signal, rows) }
-            }
-            try activate(network.lastSnake, signal, a.floats(network.last.padding * network.last.inputs), rows)
-            try convolve(network.last, a, x, rows)
-            try each("vocello_exact_clip", [x, b], rows)
+            let (source, count) = try lengthen(4 * rows)
+            try convolve(network.last, source, x, count)
+            try addBias(network.last.bias, to: x, count, 1)
+            try each("vocello_exact_clip", [x, b], count)
         }
 
         // MARK: Stages
@@ -726,16 +739,17 @@ extension ExactMimiDecoder {
         private func refine(
             _ layer: ConvNeXt, _ source: UInt64, into target: UInt64, spare: UInt64, _ rows: Int
         ) throws {
-            let width = Network.latent, count = 2 * rows, history = layer.depthwise.padding * width
-            let fresh = target.floats(history), work = work.b.gpuAddress
-            try upsample(layer.upsampling, source, fresh, rows)
-            try copy(layer.depthwise.history, target, history)
+            let width = Network.latent, count = 2 * rows
+            let fresh = target.floats(layer.depthwise.history.count), work = work.b.gpuAddress
+            try upsample(layer.upsampling, source, rows, ExactFinish(signal: fresh))
+            try fetch(layer.depthwise.history, to: target)
+            pass.barrier()
+            try save(layer.depthwise.history, from: target.floats(count * width))
             try dispatch(
                 "vocello_exact_depthwise", [target, layer.depthwise.filter, layer.depthwise.bias, work],
                 [(4, try parameters.add([UInt32(width), UInt32(layer.depthwise.taps)]))],
                 threads: (width, count, 1), per: (256, 1, 1)
             )
-            try copy(target.floats(count * width), layer.depthwise.history, history)
             step(
                 try layers.layerNorm(rows: count, width: width, epsilon: 1e-6),
                 [work, layer.normWeight, layer.normBias, work]
@@ -746,32 +760,36 @@ extension ExactMimiDecoder {
             try add(work, scaledBy: layer.gamma, to: fresh, count, width)
         }
 
-        /// Upsamples into `work.x` and returns where the new rows start.
-        private func grow(_ block: Block, _ source: UInt64, _ rows: Int) throws -> UInt64 {
-            let layer = block.upsampling
-            let (x, a) = (work.x.gpuAddress, work.a.gpuAddress)
-            let fresh = a.floats(layer.inputs)
-            try activate(block.snake, source, fresh, rows)
-            guard let context = layer.context else {
-                throw Metal4Error.invalidInput("A decoder block needs the row before its input.")
+        /// Runs the stages over the `rows` that follow the history of the first one in `work.x`, where the
+        /// signal then stays. Returns the activated rows with the history of the last convolution
+        /// in front, and their number.
+        private func lengthen(_ rows: Int) throws -> (UInt64, Int) {
+            let (x, a, b) = (work.x.gpuAddress, work.a.gpuAddress, work.b.gpuAddress)
+            let histories = network.stages.map(\.history) + [network.last.history]
+            var (source, out, rows) = (x, a, rows)
+            try fetch(histories[0], to: source)
+            pass.barrier()
+            for (index, stage) in network.stages.enumerated() {
+                let snake = network.snakes[index], next = histories[index + 1]
+                let activation = ExactFinish.Activation(
+                    rate: snake.rate, share: snake.share, out: out.floats(next.count)
+                )
+                switch stage {
+                case .convolution(let layer, let adds, let keeps):
+                    try convolve(
+                        layer, source, rows, ExactFinish(signal: x, adds: adds, keeps: keeps, activation: activation)
+                    )
+                case .upsampling(let layer, let history):
+                    let fresh = source.floats(history.count)
+                    try upsample(layer, fresh, rows, ExactFinish(signal: x, activation: activation))
+                    try save(history, from: source.floats(rows * layer.inputs))
+                    rows *= layer.stride
+                }
+                try fetch(next, to: out)
+                pass.barrier()
+                (source, out) = (out, out == a ? b : a)
             }
-            // Only the first step has nothing before it. 3.2.1 recomputed the rows of
-            // the context in every other step and dropped them.
-            let continues = decoder.offset > 0
-            if continues { try copy(context, a, layer.inputs) }
-            try upsample(layer, continues ? a : fresh, x, rows + (continues ? 1 : 0))
-            try copy(fresh.floats((rows - 1) * layer.inputs), context, layer.inputs)
-            return continues ? x.floats(layer.stride * layer.outputs) : x
-        }
-
-        private func add(_ residual: Residual, to signal: UInt64, _ rows: Int) throws {
-            let (a, b) = (work.a.gpuAddress, work.b.gpuAddress)
-            let width = residual.wide.inputs
-            try activate(residual.first, signal, a.floats(residual.wide.padding * width), rows)
-            try convolve(residual.wide, a, b, rows)
-            try activate(residual.second, b, a, rows)
-            try convolve(residual.narrow, a, b, rows)
-            try each("vocello_exact_add_float", [signal, b, signal], rows * width)
+            return (source, rows)
         }
 
         // MARK: Layers
@@ -785,24 +803,15 @@ extension ExactMimiDecoder {
             )
         }
 
-        /// `source` keeps room for the layer's history in front of its `rows` new rows.
+        /// MLX's own kernel for a filter in its order, without the bias. The layer's history lies in
+        /// front of the `rows` new rows.
         private func convolve(_ layer: Convolution, _ source: UInt64, _ out: UInt64, _ rows: Int) throws {
-            let history = layer.padding * layer.inputs
-            if history > 0 { try copy(layer.history, source, history) }
+            try save(layer.history, from: source.floats(rows * layer.inputs))
             step(
                 try layers.convolution(
                     rows: rows, inputs: layer.inputs, outputs: layer.outputs, taps: layer.taps, dilation: layer.dilation
                 ),
                 [source, layer.filter, out]
-            )
-            if history > 0 { try copy(source.floats(rows * layer.inputs), layer.history, history) }
-            if layer.bias != 0 { try addBias(layer.bias, to: out, rows, layer.outputs) }
-        }
-
-        private func activate(_ snake: Snake, _ source: UInt64, _ out: UInt64, _ rows: Int) throws {
-            try each(
-                "vocello_exact_snake", [source, snake.rate, snake.share, out],
-                rows * snake.width, [(4, try parameters.add(UInt32(snake.width)))]
             )
         }
 
@@ -811,6 +820,47 @@ extension ExactMimiDecoder {
         ) throws {
             try each(
                 "vocello_exact_add_scaled", [out, source, scale], rows * width, [(3, try parameters.add(UInt32(width)))]
+            )
+        }
+
+        // These run beside each other until the caller sets a barrier.
+
+        private func convolve(_ layer: Convolution, _ source: UInt64, _ rows: Int, _ finish: ExactFinish) throws {
+            pass.run(
+                try layers.joinedConvolution(
+                    rows: rows, inputs: layer.inputs, outputs: layer.outputs, taps: layer.taps, dilation: layer.dilation,
+                    finish: finish
+                ),
+                finish.arrays(source, layer.filter, layer.bias)
+            )
+            try save(layer.history, from: source.floats(rows * layer.inputs))
+        }
+
+        private func upsample(_ layer: ExactUpsampling, _ source: UInt64, _ rows: Int, _ finish: ExactFinish) throws {
+            // After the first step 3.2.1 upsampled the last row of the step before again, when the filter
+            // reaches it, and dropped what that row alone gave.
+            let again = layer.taps > layer.stride && decoder.offset > 0 ? 1 : 0
+            pass.run(
+                try layers.joinedUpsampling(layer, rows: rows, counted: rows + again, finish: finish),
+                finish.arrays(source, layer.filter, layer.bias)
+            )
+        }
+
+        /// Puts what stayed from the step before in front of the new rows.
+        private func fetch(_ history: History, to front: UInt64) throws {
+            try move(history.address, front, history.count)
+        }
+
+        /// Keeps the last rows for the next step.
+        private func save(_ history: History, from tail: UInt64) throws {
+            try move(tail, history.address, history.count)
+        }
+
+        private func move(_ source: UInt64, _ out: UInt64, _ count: Int) throws {
+            guard count > 0 else { return }
+            pass.run(
+                try ExactDispatch(library.pipeline("vocello_exact_copy"), threads: (count, 1, 1), per: (256, 1, 1)),
+                [source, out]
             )
         }
     }

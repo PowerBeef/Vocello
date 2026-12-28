@@ -66,13 +66,15 @@ warm takes for each engine and mode, in two rounds of opposite order. Built-in /
 - The exact path does not run Fast QC, write a file or tokenize. 3.2.1 needs 183 to 689 ms after its last chunk. With
   all of it added, the exact path is still 6 to 8 percent faster than 3.2.1.
 - The footprint leaves out the mapped weights of both Metal engines. 3.2.1 holds its weights in memory.
-- About 223 MB of the exact path's footprint are reordered decoder filters.
+- 223 MB of the exact path's footprint were reordered decoder filters. Since December 28 the decoder reads them from the
+  mapped model file, except for 14.6 MB.
 - The Clone numbers of 3.2.1 and of the exact path were measured again after the decoder learned to keep the state of a
   voice, as 3.2.1 does. Before that a Clone started after 193 ms. The first take with a voice still decodes its sample,
   which takes 69 ms for 2.5 seconds of voice and 1.5 seconds for 60. Later takes need less than 3 ms.
-- The Talker takes 42 percent of the time, the predictor 38, the decoder 14 and the watermark 4.
-- On December 28 each frame became one GPU submission, with two on the GPU at a time and the decoder beside them. In
-  exploratory runs the same takes then needed 5 to 7 percent less time. The table will be measured again with the final kernels.
+- The Talker took 42 percent of the time, the predictor 38, the decoder 14 and the watermark 4.
+- On December 28 each frame became one GPU submission, with two on the GPU at a time and the decoder beside them. Then the
+  decoder's steps were joined in fewer kernels. In exploratory runs the same takes needed 8 to 11 percent less time, and
+  peaked at 205 to 246 MB. The table will be measured again with the final kernels.
 - Energy needs an administrator tool and was not measured. The iPhone was not measured.
 
 ### Chips with and without neural accelerators
@@ -98,6 +100,9 @@ path repeated each of the 40 readings.
 such as `applegpu_g16g`. MLX then chooses the kernels of that chip. The arithmetic is still that of the M6, so
 a run on the real device must confirm each row. Phones and 8 GB Macs also decode in longer steps. A private build of
 3.2.1 with `QWENVOICE_FORCE_MEMORY_CLASS` takes them.
+
+Vocello's own joined kernels need large thread groups. Apple's offline compiler accepts all of them for every GPU from
+the M1 and the A14 on, so they load there. Only an M6 has run them.
 
 Apple's device list names the GPU of the A19 `applegpu_g18p`, which passes MLX's test. So 3.2.1 used its
 accelerators, and no device has to choose between them and an exact match.

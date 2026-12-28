@@ -30,7 +30,15 @@ final class ExactMimiDecoder {
     /// The steps in which 3.2.1 streamed a take. Later ones were twice as long as the
     /// first, except for a Built-in Voice.
     static func takeSteps(_ frames: Int, first: FirstStep, builtInVoice: Bool) -> [Int] {
-        steps(frames, first: first.rawValue, later: first.rawValue * (builtInVoice ? 1 : 2))
+        steps(
+            frames, first: takeStep(after: 0, first: first, builtInVoice: builtInVoice),
+            later: takeStep(after: first.rawValue, first: first, builtInVoice: builtInVoice)
+        )
+    }
+
+    /// The length of the step that follows this many frames of a streamed take. Only the last can be shorter.
+    static func takeStep(after frames: Int, first: FirstStep, builtInVoice: Bool) -> Int {
+        first.rawValue * (frames == 0 || builtInVoice ? 1 : 2)
     }
 
     private static func steps(_ frames: Int, first: Int, later: Int) -> [Int] {
@@ -69,6 +77,8 @@ final class ExactMimiDecoder {
     private let inverseFrequencies: any MTLBuffer
     private let residency: any MTLResidencySet
     private var workspace: Workspace?
+    /// The step that the GPU decodes now.
+    private var running: (ticket: Metal4Runtime.SubmissionTicket, work: Workspace)?
     private(set) var offset = 0
     /// The most recent last.
     private var voices: [Voice] = []
@@ -99,10 +109,21 @@ final class ExactMimiDecoder {
         reset()
     }
 
-    deinit { runtime.detachResidencySet(residency) }
+    deinit {
+        settle()
+        runtime.detachResidencySet(residency)
+    }
+
+    /// Waits for a step that nobody will read.
+    private func settle() {
+        if let running { runtime.settle(running.ticket) }
+        running = nil
+    }
 
     /// Forgets everything decoded so far, but not the recent voices.
     func reset() {
+        // The GPU may still be writing the history.
+        settle()
         cache.reset()
         offset = 0
         _ = unsafe memset(network.history.contents(), 0, network.history.length)
@@ -117,7 +138,7 @@ final class ExactMimiDecoder {
         do {
             if let known = voices.firstIndex(where: { $0.codes == codes }) {
                 try Task.checkCancellation()
-                try runtime.requireIdle()
+                try runtime.requireNotPoisoned()
                 voices.append(voices.remove(at: known))
                 return try autoreleasepool { try restore(voices[voices.count - 1]) }
             }
@@ -183,12 +204,33 @@ final class ExactMimiDecoder {
     /// GPU starts leaves the state as it was. After a later one the runtime refuses all
     /// work, so the decoder cannot continue from a state that is half written.
     func decode(_ frames: [[UInt32]]) throws -> [Float] {
-        // A temporary buffer that is read or filled stays in the surrounding pool.
-        try autoreleasepool { try decodeInPool(frames) }
+        try begin(frames)
+        return try finish()
     }
 
-    private func decodeInPool(_ frames: [[UInt32]]) throws -> [Float] {
+    /// Gives the next step to the GPU, which can run other work beside it. The step before
+    /// must have been finished.
+    func begin(_ frames: [[UInt32]]) throws {
+        // A temporary buffer that is read or filled stays in the surrounding pool.
+        try autoreleasepool { try beginInPool(frames) }
+    }
+
+    /// Whether `finish` has nothing to wait for.
+    var hasFinished: Bool { running.map { runtime.hasCompleted($0.ticket) } ?? true }
+
+    /// Waits for the step that was begun last and returns its samples. Without one there are none.
+    func finish() throws -> [Float] {
+        guard let (ticket, work) = running else { return [] }
+        running = nil
+        try runtime.waitForSubmission(ticket)
+        return autoreleasepool { work.b.read(work.frames * Self.samplesPerFrame) }
+    }
+
+    private func beginInPool(_ frames: [[UInt32]]) throws {
         let count = frames.count
+        guard running == nil else {
+            throw Metal4Error.invalidInput("The exact speech decoder takes one step at a time.")
+        }
         guard (1 ... Self.largestStep).contains(count) else {
             throw Metal4Error.invalidInput("The exact speech decoder takes 1 to \(Self.largestStep) frames.")
         }
@@ -210,7 +252,7 @@ final class ExactMimiDecoder {
         try cache.reserve(keys, keeping: offset)
         let mask = count == 1 ? nil : try Self.causalMask(runtime, rows: count, keys: keys)
         let parameters = try ExactParameters(runtime, capacity: 65_536)
-        try runtime.submitAndWait(
+        let ticket = try runtime.submitAsync(
             temporaryBuffers: work.buffers + [codes, parameters.buffer] + (mask.map { [$0] } ?? []),
             retainedBuffers: fixed + cache.keys + cache.values
         ) { encoder, table in
@@ -223,13 +265,7 @@ final class ExactMimiDecoder {
             try step.run(codes: codes, mask: mask, keys: keys)
         }
         offset = keys
-        let samples = count * Self.samplesPerFrame
-        return unsafe [Float](unsafeUninitializedCapacity: samples) { target, filled in
-            if let address = target.baseAddress {
-                _ = unsafe memcpy(address, work.b.contents(), samples * 4)
-            }
-            filled = samples
-        }
+        running = (ticket, work)
     }
 
     /// 3.2.1 multiplied "is later" by -1e9, so allowed positions hold negative zero.

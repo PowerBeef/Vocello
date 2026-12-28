@@ -8,6 +8,9 @@ import Metal
 /// this path adds no weight memory. The steps between MLX's kernels are joined
 /// into fewer dispatches that keep each BF16 rounding.
 ///
+/// A pass over one row can be submitted before the pass that writes this row has
+/// finished, so the GPU goes from one to the next without the CPU.
+///
 /// Not a product path yet. The engine does not call it.
 final class ExactTalker {
     struct Output {
@@ -24,6 +27,12 @@ final class ExactTalker {
     private let runtime: Metal4Runtime
     private let inverseFrequencies: any MTLBuffer
     private let cache: ExactKeyValueCache
+    /// Orders the passes, which share the cache and the buffers for one row.
+    private let chain: Metal4Runtime.Chain
+    /// What every pass over one row shares.
+    private let row: (step: StepPlan, work: Workspace)
+    private let fixed: [any MTLBuffer]
+    private let residency: any MTLResidencySet
     private(set) var offset = 0
 
     init(engine: Metal4TalkerEngine, library: ExactKernelLibrary, cacheStep: Int = ExactTalker.cacheStep) throws {
@@ -68,56 +77,115 @@ final class ExactTalker {
             dispatch.encode(encoder, table, [frequencies.gpuAddress])
         }
         self.inverseFrequencies = frequencies
+        let step = try StepPlan(engine, library, parameters, rows: 1)
+        let work = try Workspace(runtime, shape, rows: 1, step: step)
+        row = (step, work)
+        fixed = work.buffers + [parameters.buffer, frequencies]
+        chain = try runtime.makeChain("Exact.Talker")
+        residency = try runtime.makeResidencySet(buffers: fixed, label: "Exact.Talker")
+        runtime.attachResidencySet(residency)
     }
 
+    deinit { runtime.detachResidencySet(residency) }
+
+    /// Forgets every row. Passes that are still on the GPU keep the memory they use.
     func reset() {
         cache.reset()
         offset = 0
     }
 
-    /// Runs `rows` BF16 embeddings after everything already in the cache.
-    func run(embeddings: [UInt16], rows: Int) throws -> Output {
-        // A temporary buffer that is read or filled stays in the surrounding pool.
-        try autoreleasepool { try runInPool(embeddings: embeddings, rows: rows) }
+    /// Waits for every submitted pass.
+    func finish() throws {
+        if let last = chain.last { try runtime.waitForSubmission(last) }
     }
 
-    private func runInPool(embeddings: [UInt16], rows: Int) throws -> Output {
-        let shape = engine.configuration
-        guard rows > 0, embeddings.count == rows * shape.hiddenSize else {
+    /// The same for cleanup, whatever their result.
+    func settle() {
+        if let last = chain.last { runtime.settle(last) }
+    }
+
+    /// Runs `rows` BF16 embeddings after everything already in the cache.
+    func run(embeddings: [UInt16], rows: Int) throws -> Output {
+        // A buffer that is read or filled stays in the surrounding pool.
+        try autoreleasepool {
+            let parameters = try ExactParameters(runtime), shape = engine.configuration
+            let work = try submit(
+                embeddings, rows: rows, parameters, temporaryBuffers: [parameters.buffer], retainedBuffers: []
+            ) { _, _, _ in }.work
+            try finish()
+            return Output(
+                hidden: work.norm.read(shape.hiddenSize, atByte: (rows - 1) * shape.hiddenSize * 2),
+                logits: work.logits.read(shape.vocabSize, atByte: (rows - 1) * shape.vocabSize * 2)
+            )
+        }
+    }
+
+    /// Where a pass without embeddings reads its row, in BF16. The submission before it has
+    /// to write the row there, after its own pass.
+    var nextRow: UInt64 { row.work.state.gpuAddress }
+
+    /// Submits a pass and does not wait for it.
+    ///
+    /// - Parameters:
+    ///   - embeddings: BF16 rows, or nil for the one that the submission before this wrote.
+    ///   - parameters: used by this pass alone until it has finished.
+    ///   - then: encodes what follows the pass in the same submission, from the addresses of
+    ///     the last row's final state and codec scores.
+    func submit(
+        _ embeddings: [UInt16]?, rows: Int, _ parameters: ExactParameters,
+        retainedBuffers: [any MTLBuffer], then: (ExactPass, _ hidden: UInt64, _ logits: UInt64) -> Void
+    ) throws -> Metal4Runtime.SubmissionTicket {
+        try submit(
+            embeddings, rows: rows, parameters, temporaryBuffers: [], retainedBuffers: retainedBuffers, then: then
+        ).ticket
+    }
+
+    private func submit(
+        _ embeddings: [UInt16]?, rows: Int, _ parameters: ExactParameters,
+        temporaryBuffers: [any MTLBuffer], retainedBuffers: [any MTLBuffer],
+        then: (ExactPass, _ hidden: UInt64, _ logits: UInt64) -> Void
+    ) throws -> (ticket: Metal4Runtime.SubmissionTicket, work: Workspace) {
+        let shape = engine.configuration, keys = offset + rows
+        guard rows > 0, embeddings.map({ $0.count == rows * shape.hiddenSize }) ?? (rows == 1 && offset > 0) else {
             throw Metal4Error.shapeMismatch("Exact Talker embeddings do not match their row count.")
         }
         // 3.2.1 sends several rows only for the prompt, on an empty cache.
         guard rows == 1 || offset == 0 else {
             throw Metal4Error.invalidInput("Exact Talker runs one row at a time after the prompt.")
         }
-        guard offset + rows <= shape.maxPositionEmbeddings else {
+        guard keys <= shape.maxPositionEmbeddings else {
             throw Metal4Error.invalidInput("Exact Talker sequence is longer than the model allows.")
         }
         engine.wake()
-        try cache.reserve(offset + rows, keeping: offset)
-        let plan = try Plan(self, rows: rows, keys: offset + rows, capacity: cache.capacity)
-        let work = try Workspace(runtime, shape, rows: rows, plan: plan, embeddings: embeddings)
+        // The CPU is about to use memory of the passes before this one.
+        if embeddings != nil || keys > cache.capacity { try finish() }
+        try cache.reserve(keys, keeping: offset)
+        let step = try rows == 1 ? row.step : StepPlan(engine, library, parameters, rows: rows)
+        let plan = try Plan(self, step, parameters, rows: rows, keys: keys)
+        let work = try rows == 1 ? row.work : Workspace(runtime, shape, rows: rows, step: step)
+        if let embeddings { work.state.write(embeddings) }
 
-        try runtime.submitAndWait(
-            temporaryBuffers: work.buffers + [plan.parameters.buffer, inverseFrequencies],
-            retainedBuffers: [engine.mapped.buffer] + cache.keys + cache.values
+        let ticket = try runtime.submitAsync(
+            temporaryBuffers: temporaryBuffers + plan.buffers + (rows == 1 ? [] : work.buffers),
+            retainedBuffers: retainedBuffers + fixed + [engine.mapped.buffer] + cache.keys + cache.values,
+            chain: chain
         ) { encoder, table in
-            encode(encoder, table, plan: plan, work: work)
+            let pass = ExactPass(encoder: encoder, table: table)
+            encode(pass, plan: plan, work: work)
+            then(
+                pass, work.norm.gpuAddress + UInt64((rows - 1) * shape.hiddenSize * 2),
+                work.logits.gpuAddress + UInt64((rows - 1) * shape.vocabSize * 2)
+            )
         }
-        offset += rows
-        return Output(
-            hidden: Self.lastRow(of: work.norm, rows: rows, width: shape.hiddenSize),
-            logits: Self.lastRow(of: work.logits, rows: rows, width: shape.vocabSize)
-        )
+        offset = keys
+        return (ticket, work)
     }
 
     // MARK: - Encoding
 
-    private func encode(
-        _ encoder: any MTL4ComputeCommandEncoder, _ table: any MTL4ArgumentTable,
-        plan: Plan, work: Workspace
-    ) {
-        let pass = ExactPass(encoder: encoder, table: table)
+    /// Ends with a barrier.
+    private func encode(_ pass: ExactPass, plan: Plan, work: Workspace) {
+        let step = plan.step
         func barrier() { pass.barrier() }
         func run(_ dispatch: ExactDispatch, _ buffers: [any MTLBuffer]) { pass.run(dispatch, buffers.map(\.gpuAddress)) }
         func norm(
@@ -134,18 +202,18 @@ final class ExactTalker {
         run(plan.rotaryTable, [inverseFrequencies, work.cosine, work.sine])
         for (index, layer) in engine.talkerLayers.enumerated() {
             let keys = cache.keys[index], values = cache.values[index]
-            norm(plan.stateNorm, layer.inputNorm, work.state, work.norm)
+            norm(step.stateNorm, layer.inputNorm, work.state, work.norm)
             barrier()
             products([
-                (plan.query, layer.qProj, work.norm, work.query, work.partsA),
-                (plan.keyValue, layer.kProj, work.norm, work.key, work.partsB),
-                (plan.keyValue, layer.vProj, work.norm, work.value, work.partsC),
+                (step.query, layer.qProj, work.norm, work.query, work.partsA),
+                (step.keyValue, layer.kProj, work.norm, work.key, work.partsB),
+                (step.keyValue, layer.vProj, work.norm, work.value, work.partsC),
             ])
-            norm(plan.queryNorm, layer.qNorm, work.query, work.query)
-            norm(plan.keyNorm, layer.kNorm, work.key, work.key)
+            norm(step.queryNorm, layer.qNorm, work.query, work.query)
+            norm(step.keyNorm, layer.kNorm, work.key, work.key)
             run(plan.storeValues, [work.value, values])
             barrier()
-            run(plan.rotateQuery, [work.query, work.cosine, work.sine, work.turnedQuery])
+            run(step.rotateQuery, [work.query, work.cosine, work.sine, work.turnedQuery])
             run(plan.rotateKey, [work.key, work.cosine, work.sine, keys])
             barrier()
             switch plan.attention {
@@ -157,100 +225,105 @@ final class ExactTalker {
                     run(join, [work.query, work.attended])
                     barrier()
                 }
-            case .twoPass(let first, let second):
-                run(first, [work.turnedQuery, keys, values] + work.passes)
+            case .twoPass(let first, let second, let partial):
+                run(first, [work.turnedQuery, keys, values] + partial)
                 barrier()
-                run(second, work.passes + [work.attended])
+                run(second, partial + [work.attended])
                 barrier()
             }
-            products([(plan.output, layer.oProj, work.attended, work.projected, work.partsA)])
-            run(plan.add, [work.state, work.projected, work.state])
+            products([(step.output, layer.oProj, work.attended, work.projected, work.partsA)])
+            run(step.add, [work.state, work.projected, work.state])
             barrier()
-            norm(plan.stateNorm, layer.postNorm, work.state, work.norm)
+            norm(step.stateNorm, layer.postNorm, work.state, work.norm)
             barrier()
             products([
-                (plan.expand, layer.gateProj, work.norm, work.gate, work.partsA),
-                (plan.expand, layer.upProj, work.norm, work.up, work.partsB),
+                (step.expand, layer.gateProj, work.norm, work.gate, work.partsA),
+                (step.expand, layer.upProj, work.norm, work.up, work.partsB),
             ])
-            run(plan.activate, [work.gate, work.up, work.gate])
+            run(step.activate, [work.gate, work.up, work.gate])
             barrier()
-            products([(plan.contract, layer.downProj, work.gate, work.projected, work.partsA)])
-            run(plan.add, [work.state, work.projected, work.state])
+            products([(step.contract, layer.downProj, work.gate, work.projected, work.partsA)])
+            run(step.add, [work.state, work.projected, work.state])
             barrier()
         }
-        norm(plan.stateNorm, engine.talkerNorm, work.state, work.norm)
+        norm(step.stateNorm, engine.talkerNorm, work.state, work.norm)
         barrier()
-        products([(plan.head, engine.codecHead, work.norm, work.logits, work.partsA)])
-    }
-
-    private static func lastRow(of buffer: any MTLBuffer, rows: Int, width: Int) -> [UInt16] {
-        unsafe [UInt16](unsafeUninitializedCapacity: width) { target, count in
-            if let address = target.baseAddress {
-                _ = unsafe memcpy(address, buffer.contents().advanced(by: (rows - 1) * width * 2), width * 2)
-            }
-            count = width
-        }
+        products([(step.head, engine.codecHead, work.norm, work.logits, work.partsA)])
     }
 }
 
 // MARK: - Plan
 
 extension ExactTalker {
-    enum AttentionPlan {
+    fileprivate enum AttentionPlan {
         case direct(ExactDispatch, join: ExactDispatch?)
-        case twoPass(ExactDispatch, ExactDispatch)
+        case twoPass(ExactDispatch, ExactDispatch, partial: [any MTLBuffer])
     }
 
-    /// Every dispatch of one pass. The layers differ only in their addresses.
-    fileprivate struct Plan {
-        let parameters: ExactParameters
-        let rotaryTable, stateNorm, queryNorm, keyNorm: ExactDispatch
-        let rotateQuery, rotateKey, storeValues, add, activate: ExactDispatch
+    /// The dispatches that depend only on the number of rows. The layers differ only in
+    /// their addresses.
+    fileprivate struct StepPlan {
+        let stateNorm, queryNorm, keyNorm, rotateQuery, add, activate: ExactDispatch
         let query, keyValue, output, expand, contract, head: ExactLinear
-        let attention: AttentionPlan
-        let mask: (any MTLBuffer)?
-        let passBlocks: Int
 
-        init(_ talker: ExactTalker, rows: Int, keys: Int, capacity: Int) throws {
-            let shape = talker.engine.configuration
-            let library = talker.library
-            guard let layer = talker.engine.talkerLayers.first else {
+        init(
+            _ engine: Metal4TalkerEngine, _ library: ExactKernelLibrary, _ parameters: ExactParameters, rows: Int
+        ) throws {
+            let shape = engine.configuration, (heads, dim) = (shape.numQHeads, shape.headDim)
+            guard let layer = engine.talkerLayers.first else {
                 throw Metal4Error.invalidInput("Exact Talker has no layers.")
             }
-            let fixed = try ExactParameters(talker.runtime)
-            parameters = fixed
-            let (heads, keyHeads, dim) = (shape.numQHeads, shape.numKVHeads, shape.headDim)
-            let layers = ExactLayerBuilder(library: library, parameters: fixed, epsilon: shape.rmsNormEps)
-
-            rotaryTable = try ExactDispatch(
-                library.pipeline("vocello_exact_rotary_table"),
-                [(3, try fixed.add([UInt32(keys - rows), UInt32(dim / 2), library.rules.phaseFactorMask(rows: rows)]))],
-                threads: (dim, rows, 1), per: (dim, 1, 1)
-            )
+            let layers = ExactLayerBuilder(library: library, parameters: parameters, epsilon: shape.rmsNormEps)
+            func linear(_ weights: Metal4TalkerEngine.LinearWeights) throws -> ExactLinear {
+                try ExactLinear(library, parameters, weights, rows: rows)
+            }
             stateNorm = try layers.norm(rows: rows, width: shape.hiddenSize)
             queryNorm = try layers.norm(rows: rows * heads, width: dim)
-            keyNorm = try layers.norm(rows: rows * keyHeads, width: dim)
-            let rotate = try library.pipeline("vocello_exact_rotate")
+            keyNorm = try layers.norm(rows: rows * shape.numKVHeads, width: dim)
             rotateQuery = try ExactDispatch(
-                rotate, [(4, try layers.layout(heads, dim, stride: rows, first: 0))], threads: (dim, rows, heads), per: (dim, 1, 1)
+                library.pipeline("vocello_exact_rotate"), [(4, try layers.layout(heads, dim, stride: rows, first: 0))],
+                threads: (dim, rows, heads), per: (dim, 1, 1)
+            )
+            add = try layers.elementwise("vocello_exact_add", rows * shape.hiddenSize)
+            activate = try layers.elementwise("vocello_exact_swiglu", rows * shape.intermediateSize)
+            query = try linear(layer.qProj)
+            keyValue = try linear(layer.kProj)
+            output = try linear(layer.oProj)
+            expand = try linear(layer.gateProj)
+            contract = try linear(layer.downProj)
+            head = try linear(engine.codecHead)
+        }
+    }
+
+    /// One pass: the shared dispatches and those that depend on its place in the cache.
+    fileprivate struct Plan {
+        let step: StepPlan
+        let rotaryTable, rotateKey, storeValues: ExactDispatch
+        let attention: AttentionPlan
+        /// Buffers that no other pass uses.
+        let buffers: [any MTLBuffer]
+
+        init(_ talker: ExactTalker, _ step: StepPlan, _ parameters: ExactParameters, rows: Int, keys: Int) throws {
+            let shape = talker.engine.configuration, library = talker.library, capacity = talker.cache.capacity
+            let (heads, keyHeads, dim) = (shape.numQHeads, shape.numKVHeads, shape.headDim)
+            let layers = ExactLayerBuilder(library: library, parameters: parameters, epsilon: shape.rmsNormEps)
+            self.step = step
+            rotaryTable = try ExactDispatch(
+                library.pipeline("vocello_exact_rotary_table"),
+                [(3, try parameters.add([UInt32(keys - rows), UInt32(dim / 2), library.rules.phaseFactorMask(rows: rows)]))],
+                threads: (dim, rows, 1), per: (dim, 1, 1)
             )
             let cached = try layers.layout(keyHeads, dim, stride: capacity, first: keys - rows)
-            rotateKey = try ExactDispatch(rotate, [(4, cached)], threads: (dim, rows, keyHeads), per: (dim, 1, 1))
+            rotateKey = try ExactDispatch(
+                library.pipeline("vocello_exact_rotate"), [(4, cached)], threads: (dim, rows, keyHeads), per: (dim, 1, 1)
+            )
             storeValues = try ExactDispatch(
                 library.pipeline("vocello_exact_split_heads"), [(2, cached)],
                 threads: (dim, rows, keyHeads), per: (dim, 1, 1)
             )
-            add = try layers.elementwise("vocello_exact_add", rows * shape.hiddenSize)
-            activate = try layers.elementwise("vocello_exact_swiglu", rows * shape.intermediateSize)
-            query = try ExactLinear(library, fixed, layer.qProj, rows: rows)
-            keyValue = try ExactLinear(library, fixed, layer.kProj, rows: rows)
-            output = try ExactLinear(library, fixed, layer.oProj, rows: rows)
-            expand = try ExactLinear(library, fixed, layer.gateProj, rows: rows)
-            contract = try ExactLinear(library, fixed, layer.downProj, rows: rows)
-            head = try ExactLinear(library, fixed, talker.engine.codecHead, rows: rows)
 
             let mask = rows > 1 ? try ExactLayerBuilder.causalMask(talker.runtime, rows: rows) : nil
-            self.mask = mask
+            var partial: [any MTLBuffer] = []
             let choice = library.rules.attention(rows: rows, keys: keys, queryHeads: heads, keyHeads: keyHeads)
             switch choice {
             case .vector:
@@ -258,7 +331,6 @@ extension ExactTalker {
                     heads: heads, keyHeads: keyHeads, dim: dim, rows: rows, keys: keys, capacity: capacity, mask: mask
                 )
                 self.attention = .direct(attention.product, join: attention.join)
-                passBlocks = 0
             case .twoPass(let blocks):
                 guard rows == 1 else {
                     throw Metal4Error.invalidInput("Exact Talker does not support this long prompt.")
@@ -266,8 +338,10 @@ extension ExactTalker {
                 let attention = try layers.twoPassAttention(
                     heads: heads, keyHeads: keyHeads, dim: dim, rows: rows, keys: keys, capacity: capacity, blocks: blocks, mask: nil
                 )
-                self.attention = .twoPass(attention.first, attention.second)
-                passBlocks = blocks
+                partial = try [("Values", dim * 2), ("Sums", 4), ("Maxima", 4)].map { label, bytes in
+                    try talker.runtime.makeSharedBuffer(byteCount: heads * blocks * bytes, label: "Exact.Pass\(label)")
+                }
+                self.attention = .twoPass(attention.first, attention.second, partial: partial)
             case .accelerated, .steel:
                 guard let mask else {
                     throw Metal4Error.invalidInput("Exact Talker prompt attention requires its mask.")
@@ -277,37 +351,34 @@ extension ExactTalker {
                     mask: mask, accelerated: choice == .accelerated
                 )
                 self.attention = .direct(attention, join: nil)
-                passBlocks = 0
             }
+            buffers = partial + (mask.map { [$0] } ?? [])
         }
     }
 
-    /// Working buffers of one pass, all BF16.
+    /// Working buffers for one number of rows, all BF16.
     fileprivate struct Workspace {
         let state, norm, cosine, sine, query, key, value, turnedQuery: any MTLBuffer
         let attended, projected, gate, up, logits: any MTLBuffer
         let partsA, partsB, partsC: (any MTLBuffer)?
-        let passes: [any MTLBuffer]
         let buffers: [any MTLBuffer]
 
         init(
-            _ runtime: Metal4Runtime, _ shape: Metal4TalkerEngine.Configuration,
-            rows: Int, plan: Plan, embeddings: [UInt16]
+            _ runtime: Metal4Runtime, _ shape: Metal4TalkerEngine.Configuration, rows: Int, step: StepPlan
         ) throws {
             var all: [any MTLBuffer] = []
-            func make(_ values: Int, _ label: String, width: Int = 2) throws -> any MTLBuffer {
-                let buffer = try runtime.makeSharedBuffer(byteCount: values * width, label: "Exact.\(label)")
+            func make(_ values: Int, _ label: String) throws -> any MTLBuffer {
+                let buffer = try runtime.makeSharedBuffer(byteCount: values * 2, label: "Exact.\(label)")
                 all.append(buffer)
                 return buffer
             }
-            func parts(_ bytes: Int, _ label: String) throws -> (any MTLBuffer)? {
-                bytes == 0 ? nil : try make(bytes / 2, label)
+            func parts(_ linears: [ExactLinear], _ label: String) throws -> (any MTLBuffer)? {
+                let bytes = linears.map(\.partBytes).max() ?? 0
+                return bytes == 0 ? nil : try make(bytes / 2, label)
             }
-            let state = try runtime.makeSharedBuffer(copying: embeddings, label: "Exact.State")
-            all.append(state)
-            self.state = state
             let hidden = rows * shape.hiddenSize
             let keyed = rows * shape.numKVHeads * shape.headDim
+            state = try make(hidden, "State")
             norm = try make(hidden, "Norm")
             cosine = try make(rows * shape.headDim, "Cosine")
             sine = try make(rows * shape.headDim, "Sine")
@@ -320,21 +391,9 @@ extension ExactTalker {
             gate = try make(rows * shape.intermediateSize, "Gate")
             up = try make(rows * shape.intermediateSize, "Up")
             logits = try make(rows * shape.vocabSize, "Logits")
-            partsA = try parts(
-                [plan.query, plan.output, plan.expand, plan.contract, plan.head].map(\.partBytes).max() ?? 0, "PartsA"
-            )
-            partsB = try parts(max(plan.keyValue.partBytes, plan.expand.partBytes), "PartsB")
-            partsC = try parts(plan.keyValue.partBytes, "PartsC")
-            if plan.passBlocks > 0 {
-                let entries = shape.numQHeads * plan.passBlocks
-                passes = [
-                    try make(entries * shape.headDim, "PassValues"),
-                    try make(entries, "PassSums", width: 4), try make(entries, "PassMaxima", width: 4),
-                ]
-            } else {
-                passes = []
-            }
-            if let mask = plan.mask { all.append(mask) }
+            partsA = try parts([step.query, step.output, step.expand, step.contract, step.head], "PartsA")
+            partsB = try parts([step.keyValue, step.expand], "PartsB")
+            partsC = try parts([step.keyValue], "PartsC")
             buffers = all
         }
     }

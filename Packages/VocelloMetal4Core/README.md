@@ -34,10 +34,10 @@ All five neural runtime stages execute directly on Metal 4 with IEEE-safe floati
 MLX picks a kernel from the row count, matrix shape, GPU generation and system version, and each
 kernel rounds differently. `ExactKernelRules` makes the same choices, `ExactKernelLibrary` loads the
 kernels and `ExactTalker` runs the 28 layers with BF16 activations and cache. `ExactPredictor` runs
-all passes of a frame in one submission and `ExactSampler` draws the codes. `ExactPrompt` builds the
-prompt of any mode from tokens and the voice, and `ExactGenerator` runs the whole loop from a seed
-until the end token. `ExactMimiDecoder` turns the codes into 24 kHz samples in FP32, and
-`ExactAudioSeal` adds the watermark to the finished reading. For a new Clone voice,
+all passes of a frame and `ExactSampler` draws the codes. `ExactPrompt` builds the prompt of any mode
+from tokens and the voice, and `ExactGenerator` runs the whole loop from a seed until the end token.
+`ExactMimiDecoder` turns the codes into 24 kHz samples in FP32, `ExactSpeech` runs both together for a
+streamed take, and `ExactAudioSeal` adds the watermark to the finished reading. For a new Clone voice,
 `ExactSpeakerEncoder` and `ExactMimiEncoder` turn its sample into the speaker values and voice codes.
 The engine does not call this path yet, and no app or packaged CLI contains its shader bundles.
 
@@ -86,6 +86,15 @@ The engine does not call this path yet, and no app or packaged CLI contains its 
   frames at a time from the start of the voice. Use `ExactMimiDecoder.decodeWhole`, without voice codes for a Clone that has
   no transcript. The same codes then give slightly other samples than a streamed take, as in 3.2.1. Only the CLI did this,
   for `--no-stream` and for `vocello batch` without `--long-form`. The apps always stream.
+- `ExactGenerator` gives the GPU a frame as one submission and keeps two there, so the GPU does not wait for the CPU
+  between frames. The CPU supplies the random bits and the text beforehand, and the GPU itself hands the drawn code
+  and the next input on. When the speech ends, the frame after it was made for nothing and is dropped.
+- The Talker's submissions form a chain (`Metal4Runtime.makeChain`), and a fence keeps their order. The decoder has no
+  chain: it refuses a step until the one before it has finished. A decoding step can overlap the frames on the GPU, so
+  neither may touch memory that the other writes.
+- `ExactSpeech` gives the first decoding step the GPU alone, because the first sound is due. Every later step runs beside
+  the next frames. After an error or a cancellation it waits until the GPU is idle. After a GPU timeout it does not wait
+  again, because the runtime then refuses all work.
 - An error in a step before the GPU starts leaves the decoder's state unchanged. An error in `start(voice:)` or
   `decodeWhole` empties it. After a GPU failure the runtime refuses all work, so a new runtime and decoder are needed.
 

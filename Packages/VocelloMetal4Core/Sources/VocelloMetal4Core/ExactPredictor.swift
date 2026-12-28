@@ -4,7 +4,7 @@ import Metal
 /// The code predictor as shipped 3.2.1 computed it. For each frame it draws the
 /// codes after the first and adds up the frame's code embeddings.
 ///
-/// Every pass of a frame is encoded in one submission, and the GPU picks each code.
+/// Every pass of a frame goes into one submission, and the GPU picks each code.
 /// Weights stay in the mapped model file, as for `ExactTalker`.
 ///
 /// Not a product path yet. The engine does not call it.
@@ -106,27 +106,41 @@ final class ExactPredictor {
         }
         engine.wake()
         try runtime.requireIdle()
-        Self.copy(hidden, to: work.input, at: 0)
-        Self.copy(firstCode, to: work.input, at: width)
-        Self.copy(firstCode, to: work.total, at: 0)
-        Self.copy(bits, to: work.bits, at: 0)
-        try runtime.submitAndWait(retainedBuffers: work.buffers + fixed + [engine.mapped.buffer]) { encoder, table in
-            let pass = ExactPass(encoder: encoder, table: table)
-            for index in 0 ..< passes { encode(pass, index) }
+        work.input.write(hidden + firstCode)
+        work.total.write(firstCode)
+        work.bits.write(bits)
+        try runtime.submitAndWait(retainedBuffers: buffers + [engine.mapped.buffer]) { encoder, table in
+            encode(
+                ExactPass(encoder: encoder, table: table), bits: work.bits.gpuAddress, codes: work.codes.gpuAddress
+            )
         }
-        return Output(codes: Self.read(work.codes, passes), embedding: Self.read(work.total, width))
+        return Output(codes: work.codes.read(passes), embedding: work.total.read(width))
     }
 
     /// The scores and the drawn point of a pass in the last frame.
     func trace(pass: Int) -> (logits: [UInt16], point: Float) {
         let count = engine.configuration.cpVocabSize
-        let logits: [UInt16] = Self.read(work.logits, count, at: (pass + 1) * count)
-        return (logits, Self.read(work.points, 1, at: pass)[0])
+        let point: [Float] = work.points.read(1, atByte: pass * 4)
+        return (work.logits.read(count, atByte: (pass + 1) * count * 2), point[0])
     }
 
     // MARK: - Encoding
 
-    private func encode(_ pass: ExactPass, _ index: Int) {
+    /// Two rows that a frame starts from: the Talker's state and the embedding of the first code.
+    var input: UInt64 { work.input.gpuAddress }
+    /// The embedding of the first code, to which each pass adds that of its own.
+    var total: UInt64 { work.total.gpuAddress }
+    /// What the passes use, besides the mapped model.
+    var buffers: [any MTLBuffer] { work.buffers + fixed }
+
+    /// Encodes every pass of a frame, with one draw and one code for each. Ends with a barrier.
+    func encode(_ pass: ExactPass, bits: UInt64, codes: UInt64) {
+        for index in 0 ..< passes {
+            encode(pass, index, bits: bits + UInt64(index * 4), code: codes + UInt64(index * 4))
+        }
+    }
+
+    private func encode(_ pass: ExactPass, _ index: Int, bits: UInt64, code: UInt64) {
         let plan = plans[index], step = plan.step, shape = engine.configuration
         func run(_ dispatch: ExactDispatch, _ buffers: [any MTLBuffer]) { pass.run(dispatch, buffers.map(\.gpuAddress)) }
         func norm(
@@ -189,34 +203,12 @@ final class ExactPredictor {
             step.head, engine.cpLMHeads[index], x: work.norm.gpuAddress,
             out: index == 0 ? work.logits.gpuAddress : scores, parts: work.parts?[0].gpuAddress
         )])
-        let word = UInt64(index * 4), code = work.codes.gpuAddress + word
         sampler.encode(
             pass, work.sampling, logits: scores, flags: work.flags.gpuAddress,
-            bits: work.bits.gpuAddress + word, token: code, point: work.points.gpuAddress + word
+            bits: bits, token: code, point: work.points.gpuAddress + UInt64(index * 4)
         )
         pass.run(takeCode, [code, embeddings[index], work.input.gpuAddress, work.total.gpuAddress])
         pass.barrier()
-    }
-
-    // MARK: - Memory
-
-    private static func copy<T: BitwiseCopyable>(_ values: [T], to buffer: any MTLBuffer, at index: Int) {
-        let stride = MemoryLayout<T>.stride
-        values.withUnsafeBytes { source in
-            if let address = source.baseAddress {
-                _ = unsafe memcpy(buffer.contents().advanced(by: index * stride), address, source.count)
-            }
-        }
-    }
-
-    private static func read<T: BitwiseCopyable>(_ buffer: any MTLBuffer, _ count: Int, at index: Int = 0) -> [T] {
-        let stride = MemoryLayout<T>.stride
-        return unsafe [T](unsafeUninitializedCapacity: count) { target, used in
-            if let address = target.baseAddress {
-                _ = unsafe memcpy(address, buffer.contents().advanced(by: index * stride), count * stride)
-            }
-            used = count
-        }
     }
 }
 

@@ -83,7 +83,7 @@ final class ExactKernelLibrary {
     }
 }
 
-/// Small dispatch parameters for one submission, in one shared buffer.
+/// Small dispatch parameters in one shared buffer, for one submission or for many.
 final class ExactParameters {
     let buffer: any MTLBuffer
     private var used = 0
@@ -98,16 +98,33 @@ final class ExactParameters {
         guard count > 0, start + count <= buffer.length else {
             throw Metal4Error.invalidInput("Exact dispatch parameters exceed their buffer.")
         }
-        values.withUnsafeBytes { source in
-            if let address = source.baseAddress {
-                _ = unsafe memcpy(buffer.contents().advanced(by: start), address, count)
-            }
-        }
+        buffer.write(values, atByte: start)
         used = start + count
         return buffer.gpuAddress + UInt64(start)
     }
 
     func add<T: BitwiseCopyable>(_ value: T) throws -> UInt64 { try add([value]) }
+
+    /// Makes room for the next submission. The GPU must have finished the last one.
+    func clear() { used = 0 }
+}
+
+extension MTLBuffer {
+    func write<T: BitwiseCopyable>(_ values: [T], atByte start: Int = 0) {
+        values.withUnsafeBytes { source in
+            precondition(start >= 0 && start + source.count <= length)
+            if let address = source.baseAddress { _ = unsafe memcpy(contents().advanced(by: start), address, source.count) }
+        }
+    }
+
+    func read<T: BitwiseCopyable>(_ count: Int, atByte start: Int = 0) -> [T] {
+        let bytes = count * MemoryLayout<T>.stride
+        precondition(count >= 0 && start >= 0 && start + bytes <= length)
+        return unsafe [T](unsafeUninitializedCapacity: count) { target, filled in
+            if let address = target.baseAddress { _ = unsafe memcpy(address, contents().advanced(by: start), bytes) }
+            filled = count
+        }
+    }
 }
 
 /// One prepared dispatch. Tensor addresses are supplied when it is encoded.

@@ -498,7 +498,8 @@ weights, runtime and submission rules of the current engine.
 
 `ExactSpeakerEncoder` and `ExactMimiEncoder` analyse a new voice sample in FP32.
 `ExactMimiDecoder` decodes the codes in FP32, in the steps that 3.2.1 used, and `ExactAudioSeal` adds the
-watermark. Silence trimming and the limiter are the product's own code, which has not changed since 3.2.1.
+watermark. `ExactSpeech` streams a take: it runs the decoding steps beside the frames that follow them.
+Silence trimming and the limiter are the product's own code, which has not changed since 3.2.1.
 No host, app or CLI command calls this path, and its bundles are not in any shipped package. The [package guide](../Packages/VocelloMetal4Core/README.md#exact-321-kernels)
 explains the kernels and the [parity plan](reference/claude-takeover-plan.md) lists what remains.
 

@@ -4,6 +4,10 @@ import Metal
 /// Generates the codes of one request as shipped 3.2.1 did, from its prompt
 /// and seed. Nothing is replayed: each frame reads only what this path produced.
 ///
+/// A frame is one GPU submission, from the Talker's pass to the embedding that the next
+/// frame starts from. The CPU knows everything else about a frame beforehand, so the next
+/// one is already waiting on the GPU when a frame ends.
+///
 /// Not a product path yet. The engine does not call it.
 final class ExactGenerator {
     struct Settings {
@@ -24,95 +28,224 @@ final class ExactGenerator {
     static let minimumFrames = 2
     /// Tokens at the end of the Talker's vocabulary that are not speech.
     static let controlTokens = 1_024
+    /// Frames on the GPU at once: the one that runs and the one that follows it.
+    static let framesInFlight = 2
 
+    /// What the CPU writes for a frame before it runs, and reads after it.
+    private struct Slot {
+        let parameters: ExactParameters
+        /// Random bits for every draw.
+        let bits: any MTLBuffer
+        /// Every code, then the point of the first draw.
+        let codes: any MTLBuffer
+        var buffers: [any MTLBuffer] { [parameters.buffer, bits, codes] }
+    }
+
+    /// The request that is being spoken.
+    private struct Take {
+        var random: ExactRandomState
+        /// BF16 rows that are added to the code embeddings: one for each of the first
+        /// frames, then the pad for all the others.
+        let text: any MTLBuffer
+        let lastText: Int
+        let residency: any MTLResidencySet
+        /// Frames given to the GPU, and those of them that the CPU has not read.
+        var submitted = 0
+        var waiting: [Metal4Runtime.SubmissionTicket] = []
+    }
+
+    /// Whether the model ended the last speech, rather than the frame limit.
+    private(set) var ended = false
+    private var take: Take?
+
+    let runtime: Metal4Runtime
     private let engine: Metal4TalkerEngine
+    private let library: ExactKernelLibrary
     private let settings: Settings
     private let prompt: ExactPrompt
     private let talker: ExactTalker
     private let predictor: ExactPredictor
     private let sampler: ExactSampler
     private let scratch: ExactSampler.Scratch
-    private let parameters: ExactParameters
-    /// Scores, flags, the random bits, and the drawn token with its point.
-    private let logits, flags, bits, drawn: any MTLBuffer
+    /// Copies one row, and adds two.
+    private let copyRow, addRows: ExactDispatch
+    /// One byte for each token: 1 cannot be drawn, 2 was spoken and is penalised.
+    private let flags: any MTLBuffer
+    private let zero: UInt64
+    private let slots: [Slot]
+    private let fixed: [any MTLBuffer]
+    private let residency: any MTLResidencySet
 
     init(
         engine: Metal4TalkerEngine, library: ExactKernelLibrary, config: Metal4Qwen3Config, settings: Settings = Settings()
     ) throws {
-        let runtime = engine.runtime, vocabulary = engine.configuration.vocabSize
+        let runtime = engine.runtime, vocabulary = engine.configuration.vocabSize, width = engine.configuration.hiddenSize
         self.engine = engine
+        self.runtime = runtime
+        self.library = library
         self.settings = settings
         prompt = try ExactPrompt(engine: engine, library: library, config: config)
+        guard prompt.firstCodes.rows >= vocabulary, vocabulary > Self.controlTokens else {
+            throw Metal4Error.invalidInput("Exact generator needs an embedding for every code of the Talker.")
+        }
         talker = try ExactTalker(engine: engine, library: library)
-        predictor = try ExactPredictor(engine: engine, library: library, settings: settings.predictor)
-        parameters = try ExactParameters(runtime)
+        let predictor = try ExactPredictor(engine: engine, library: library, settings: settings.predictor)
+        self.predictor = predictor
+        let parameters = try ExactParameters(runtime)
         sampler = try ExactSampler(library, parameters, vocabulary: vocabulary, settings: settings.talker, constants: .arrays)
         scratch = try sampler.makeScratch(runtime)
-        logits = try runtime.makeSharedBuffer(byteCount: vocabulary * 2, label: "Exact.Generator.Logits")
+        copyRow = try ExactDispatch(
+            library.pipeline("vocello_exact_take_rows"), [(3, try parameters.add([UInt32(width), 0]))],
+            threads: (width, 1, 1), per: (256, 1, 1)
+        )
+        addRows = try ExactDispatch(library.pipeline("vocello_exact_add"), threads: (width, 1, 1), per: (256, 1, 1))
+        zero = try parameters.add(UInt32(0))
         flags = try runtime.makeSharedBuffer(byteCount: vocabulary, label: "Exact.Generator.Flags")
-        bits = try runtime.makeSharedBuffer(byteCount: 4, label: "Exact.Generator.Bits")
-        drawn = try runtime.makeSharedBuffer(byteCount: 8, label: "Exact.Generator.Drawn")
-    }
-
-    func run(_ request: ExactPrompt.Request, seed: UInt64) throws -> Output {
-        let start = try prompt.build(request)
-        let width = engine.configuration.hiddenSize
-        var random = ExactRandomState(seed: seed)
-        var spoken = Set<UInt32>(), frames: [[UInt32]] = []
-        talker.reset()
-        defer { talker.reset() }
-        var step = (embeddings: start.embeddings, rows: start.rows)
-        while frames.count < settings.maximumFrames {
-            try Task.checkCancellation()
-            // Reading a buffer keeps it, and the mapped model, in the surrounding pool.
-            let ended = try autoreleasepool {
-                let state = try talker.run(embeddings: step.embeddings, rows: step.rows)
-                let first = try draw(state.logits, random.next(), spoken: spoken, canEnd: frames.count >= Self.minimumFrames)
-                // 3.2.1 also drew the other codes of this last frame, then discarded them.
-                if Int(first) == engine.configuration.codecEosTokenId { return true }
-                let rest = try predictor.run(
-                    hidden: state.hidden, firstCode: prompt.firstCode(first), bits: (0 ..< predictor.passes).map { _ in random.next() }
-                )
-                let next = frames.count * width
-                let text = next < start.following.count ? start.following[next ..< next + width] : start.pad[...]
-                step = (zip(rest.embedding, text).map(ExactLayerBuilder.sum), 1)
-                frames.append([first] + rest.codes)
-                spoken.insert(first)
-                return false
-            }
-            if ended { return Output(frames: frames, ended: true) }
+        slots = try (0 ..< Self.framesInFlight).map { _ in
+            Slot(
+                parameters: try ExactParameters(runtime),
+                bits: try runtime.makeSharedBuffer(byteCount: (1 + predictor.passes) * 4, label: "Exact.Generator.Bits"),
+                codes: try runtime.makeSharedBuffer(byteCount: (2 + predictor.passes) * 4, label: "Exact.Generator.Codes")
+            )
         }
-        return Output(frames: frames, ended: false)
+        fixed = scratch.all + slots.flatMap(\.buffers) + [flags, parameters.buffer]
+        residency = try runtime.makeResidencySet(buffers: fixed, label: "Exact.Generator")
+        runtime.attachResidencySet(residency)
     }
 
-    /// One flag byte for each token: 1 cannot be drawn, 2 was spoken and is penalised.
-    static func marks(_ vocabulary: Int, end: Int, spoken: Set<UInt32>, canEnd: Bool) -> [UInt8] {
+    deinit {
+        stop()
+        runtime.detachResidencySet(residency)
+    }
+
+    /// Every frame of a request.
+    func run(_ request: ExactPrompt.Request, seed: UInt64) throws -> Output {
+        defer { stop() }
+        try start(request, seed: seed)
+        var frames: [[UInt32]] = []
+        while let frame = try next() { frames.append(frame) }
+        return Output(frames: frames, ended: ended)
+    }
+
+    /// Builds the prompt and gives the first frame to the GPU.
+    func start(_ request: ExactPrompt.Request, seed: UInt64) throws {
+        stop()
+        ended = false
+        let start = try prompt.build(request)
+        do {
+            // Reading or filling a buffer keeps it in the surrounding pool.
+            try autoreleasepool {
+                flags.write(Self.marks(sampler.vocabulary, end: engine.configuration.codecEosTokenId))
+                let text = try runtime.makeSharedBuffer(copying: start.following + start.pad, label: "Exact.Generator.Text")
+                let set = try runtime.makeResidencySet(buffers: [text], label: "Exact.Generator.Text")
+                runtime.attachResidencySet(set)
+                take = Take(
+                    random: ExactRandomState(seed: seed), text: text,
+                    lastText: start.following.count / engine.configuration.hiddenSize, residency: set
+                )
+                if settings.maximumFrames > 0 { try submit(start) }
+            }
+        } catch {
+            stop()
+            throw error
+        }
+    }
+
+    /// Every code group of the next frame, or nil when the speech is over. The GPU can then
+    /// still be busy with a frame that nobody needs. An error or a cancellation ends the speech.
+    ///
+    /// - Parameter ahead: how many frames after this one the GPU may already have.
+    func next(ahead: Int = framesInFlight - 1) throws -> [UInt32]? {
+        do {
+            try Task.checkCancellation()
+            return try autoreleasepool { try nextInPool(ahead) }
+        } catch {
+            stop()
+            throw error
+        }
+    }
+
+    /// Ends the speech and waits until the GPU has finished with it. After a fault or a timeout
+    /// the runtime refuses all further work.
+    func stop() {
+        drop()
+        talker.settle()
+    }
+
+    private func nextInPool(_ ahead: Int) throws -> [UInt32]? {
+        while let take, take.waiting.count <= ahead, take.waiting.count < slots.count,
+              take.submitted < settings.maximumFrames { try submit() }
+        guard var take, !take.waiting.isEmpty else {
+            drop()
+            return nil
+        }
+        let slot = slots[(take.submitted - take.waiting.count) % slots.count]
+        try runtime.waitForSubmission(take.waiting.removeFirst())
+        self.take = take
+        let codes: [UInt32] = slot.codes.read(1 + predictor.passes)
+        // 3.2.1 also drew the other codes of this last frame, then discarded them.
+        guard Int(codes[0]) != engine.configuration.codecEosTokenId else {
+            ended = true
+            drop()
+            return nil
+        }
+        guard Int(codes[0]) < sampler.vocabulary - Self.controlTokens else {
+            throw Metal4Error.gpuExecutionFailed("The Talker's scores are not numbers.")
+        }
+        return codes
+    }
+
+    /// Frames that are still on the GPU keep the memory they use.
+    private func drop() {
+        guard let take else { return }
+        self.take = nil
+        talker.reset()
+        runtime.detachResidencySet(take.residency)
+    }
+
+    /// The flags of the first frame.
+    static func marks(_ vocabulary: Int, end: Int) -> [UInt8] {
         var marks = [UInt8](repeating: 0, count: vocabulary)
         for token in vocabulary - controlTokens ..< vocabulary { marks[token] = 1 }
-        marks[end] = canEnd ? 0 : 1
-        for token in spoken { marks[Int(token)] |= 2 }
+        marks[end] = 1
         return marks
     }
 
-    /// Draws the first code of a frame from the Talker's scores.
-    private func draw(_ scores: [UInt16], _ random: UInt32, spoken: Set<UInt32>, canEnd: Bool) throws -> UInt32 {
-        try engine.runtime.requireIdle()
-        let marks = Self.marks(sampler.vocabulary, end: engine.configuration.codecEosTokenId, spoken: spoken, canEnd: canEnd)
-        scores.withUnsafeBytes { source in
-            if let address = source.baseAddress { _ = unsafe memcpy(logits.contents(), address, source.count) }
-        }
-        marks.withUnsafeBytes { source in
-            if let address = source.baseAddress { _ = unsafe memcpy(flags.contents(), address, source.count) }
-        }
-        unsafe bits.contents().storeBytes(of: random, as: UInt32.self)
-        try engine.runtime.submitAndWait(
-            temporaryBuffers: scratch.all + [logits, flags, bits, drawn, parameters.buffer]
-        ) { encoder, table in
+    // MARK: - One frame
+
+    /// Gives the next frame to the GPU. Only the first one has a prompt.
+    private func submit(_ start: ExactPrompt.Output? = nil) throws {
+        guard var take else { return }
+        let slot = slots[take.submitted % slots.count], rowBytes = engine.configuration.hiddenSize * 2
+        slot.bits.write((0 ... predictor.passes).map { _ in take.random.next() })
+        slot.parameters.clear()
+        let nextCanEnd = take.submitted + 1 >= Self.minimumFrames
+        let mark = try ExactDispatch(
+            library.pipeline("vocello_exact_mark"),
+            [(2, try slot.parameters.add([UInt32(engine.configuration.codecEosTokenId), nextCanEnd ? 1 : 0]))],
+            threads: (1, 1, 1), per: (1, 1, 1)
+        )
+        let text = take.text.gpuAddress + UInt64(min(take.submitted, take.lastText) * rowBytes)
+        let ticket = try talker.submit(
+            start?.embeddings, rows: start?.rows ?? 1, slot.parameters, retainedBuffers: fixed + predictor.buffers + [take.text]
+        ) { pass, hidden, logits in
+            let first = slot.codes.gpuAddress, table = prompt.firstCodes.address
+            pass.run(copyRow, [zero, hidden, predictor.input])
             sampler.encode(
-                ExactPass(encoder: encoder, table: table), scratch, logits: logits.gpuAddress, flags: flags.gpuAddress,
-                bits: bits.gpuAddress, token: drawn.gpuAddress, point: drawn.gpuAddress + 4
+                pass, scratch, logits: logits, flags: flags.gpuAddress, bits: slot.bits.gpuAddress,
+                token: first, point: first + UInt64(1 + predictor.passes) * 4
             )
+            pass.run(mark, [first, flags.gpuAddress])
+            pass.run(copyRow, [first, table, predictor.input + UInt64(rowBytes)])
+            pass.run(copyRow, [first, table, predictor.total])
+            pass.barrier()
+            predictor.encode(pass, bits: slot.bits.gpuAddress + 4, codes: first + 4)
+            pass.run(addRows, [predictor.total, text, talker.nextRow])
+            // The next submission reads this row.
+            pass.barrier()
         }
-        return unsafe drawn.contents().load(as: UInt32.self)
+        take.waiting.append(ticket)
+        take.submitted += 1
+        self.take = take
     }
 }

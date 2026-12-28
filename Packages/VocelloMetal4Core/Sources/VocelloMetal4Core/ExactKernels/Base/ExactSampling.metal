@@ -30,6 +30,12 @@ struct ExactDrawParams {
     float ceiling;
 };
 
+struct ExactMarkParams {
+    uint end;
+    /// The next draw may end the speech.
+    uint canEnd;
+};
+
 /// Suppression, repetition penalty and temperature, plus the negated scores that
 /// MLX sorts. Flag 1 marks a suppressed token and flag 2 one already spoken.
 kernel void vocello_exact_scores(
@@ -62,7 +68,8 @@ kernel void vocello_exact_probabilities(
     probabilities[token] = infinite ? float(x == best) : metal::precise::exp(x - best);
 }
 
-/// Turns 32 random bits into a point in the running sum, then finds its token.
+/// Turns 32 random bits into a point in the running sum, then finds its token. Scores that are not
+/// numbers give the last token, so what follows on the GPU never reads outside a table.
 kernel void vocello_exact_draw(
     device const float* running [[buffer(0)]],
     device const float* total [[buffer(1)]],
@@ -75,4 +82,14 @@ kernel void vocello_exact_draw(
     float value = uniform * total[0];
     point[i] = value;
     token[i] = searchsorted_impl<float, true>(running, value, p.count, 1) - 1;
+}
+
+/// Updates the flags after a draw: the token was spoken, and the end token may be allowed.
+kernel void vocello_exact_mark(
+    device const uint* token [[buffer(0)]],
+    device uchar* flags [[buffer(1)]],
+    constant ExactMarkParams& p [[buffer(2)]],
+    uint i [[thread_position_in_grid]]) {
+    flags[token[i]] |= 2;
+    if (p.canEnd) { flags[p.end] &= ~1; }
 }

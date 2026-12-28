@@ -55,7 +55,8 @@ explicit paths. Never stash or broadly stage.
 - **Method.** Port whole MLX kernels, compiled ahead of time, into the exact path (`Exact*` in
   `VocelloMetal4Core`). Compare every operation with recorded 3.2.1 values, then let the path generate
   freely. Do not chase single values, tune the current path or build new QC detectors or corpora.
-  The product keeps its current path until the maintainer decides to switch. MLX stays test-only.
+  4.0 is to ship the exact path, so make it faster, lighter and more stable without changing a sample.
+  The product keeps its current path until the maintainer asks to connect it. MLX stays test-only.
 - **Sources of truth, in order:** `Sources/` and `Packages/` → `project.yml` → `config/` contracts →
   `scripts/` → CI → this file and the reference rules → other prose. Fix conflicting active prose.
 - `config/public-product-facts.json` owns public claims, `project.yml` the build version, and

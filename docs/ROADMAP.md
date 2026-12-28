@@ -26,15 +26,17 @@ Narrative authority: [`docs/development-progress.md`](development-progress.md)
 
 ### Open items in detail
 
-**Progress on `R400-10` · 2026-12-27**
+**Progress on `R400-10` · 2026-12-28**
 
 **Every mode gives the same finished audio on one Mac.** All 174 signed recordings matched 3.2.1 on an M6, 47,097,120 samples: Clone, Built-in Voice and Voice Design, in ten languages, in long texts and without streaming. With that Mac imitating other chips, 311 more matched. No real older device or iPhone has confirmed it, and no product uses this exact path yet.
 
-**Faster than 3.2.1 with a fifth of its memory, on that Mac.** The same reading takes 6 to 14 percent less time, depending on how the quality check and the file are counted. It needs 6 to 19 percent more than the current engine. See the [costs](reference/claude-takeover-plan.md#cost-of-the-exact-path-on-the-mac).
+**Faster than 3.2.1 with a fifth of its memory, on that Mac.** The same reading takes 6 to 14 percent less time, and 6 to 19 percent more than in the current engine. See the [costs](reference/claude-takeover-plan.md#cost-of-the-exact-path-on-the-mac).
 
-**Remaining.** The iPhone 17 Pro, with speed and memory. Use neural accelerators wherever a device has them, and support older devices.
+**Goal for 4.0.** Ship the exact path, as fast, light and stable as possible without changing a sample, with neural accelerators wherever a device has them.
 
-**Maintainer decisions.** Whether an exact match can replace an RF-57 screen, and when the product switches to the exact path.
+**Remaining.** Faster decoder, watermark, Talker and predictor, then the iPhone 17 Pro.
+
+**Maintainer decisions.** Whether an exact match can replace an RF-57 screen, and when to connect the exact path.
 
 **Still open.** The current path matched 0 of 22 recordings in the [independent comparison](reference/metal4-mlx-audio-comparison.md#first-decision-on-the-bounded-mac-comparison). Keep 3.2.1 public and 4.0 on hold.
 

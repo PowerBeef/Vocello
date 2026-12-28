@@ -2662,7 +2662,8 @@ final class TalkerMetal4Tests: XCTestCase {
         oddVocab: Bool = false,
         force8ByteDataStart: Bool = false,
         exactLayout: Bool = false,
-        lastLayerAttentionBits: Int = 8
+        lastLayerAttentionBits: Int = 8,
+        predictorHeads: Int? = nil
     ) throws -> URL {
         var st = seed
         func nextU64() -> UInt64 {
@@ -2751,7 +2752,7 @@ final class TalkerMetal4Tests: XCTestCase {
         let cpQ = exactLayout ? 8 : (cpHeadDimOverride == 128) ? 2 : 4
         let cpKV = exactLayout ? 4 : (cpHeadDimOverride == 128) ? 1 : 2
         let cpHeadDim = cpHeadDimOverride ?? (exactLayout ? 128 : (headDim == 128) ? 16 : (withMTP ? 8 : 16))
-        let cpVocab = predictorVocabulary ?? (exactLayout ? 2_048 : oddVocab ? 33 : 32), cpHeads = uniformHeads ? 15 : 3, gs = exactLayout ? 64 : 32
+        let cpVocab = predictorVocabulary ?? (exactLayout ? 2_048 : oddVocab ? 33 : 32), cpHeads = predictorHeads ?? (uniformHeads ? 15 : 3), gs = exactLayout ? 64 : 32
         let headScale: Float = uniformHeads ? 0 : 0.25
 
         addQuant("talker.model.text_embedding", outF: textVocab, inF: hidden, bits: 8, gs: gs, scale: 0.4, forceQuant: true)

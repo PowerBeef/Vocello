@@ -388,6 +388,18 @@ public final class Metal4Runtime {
         let buffers: [any MTLBuffer]
         let residencySet: (any MTLResidencySet)?
         let timingHeap: (any MTL4CounterHeap)?
+        let fence: (any MTLFence)?
+    }
+
+    /// Submissions that share memory. The GPU runs those of one chain in order, without a
+    /// wait on the CPU between them. It may run them beside other work, which must not touch
+    /// memory that the chain writes, and the other way around.
+    public final class Chain {
+        fileprivate let fence: any MTLFence
+        fileprivate let queueID: UUID
+        public fileprivate(set) var last: SubmissionTicket?
+
+        fileprivate init(_ fence: any MTLFence, queueID: UUID) { (self.fence, self.queueID) = (fence, queueID) }
     }
 
     private struct SubmissionSlot {
@@ -469,8 +481,9 @@ public final class Metal4Runtime {
         bufferObserver?(.created, device.currentAllocatedSize)
     }
 
-    public static let commandSlotCount = 3
-    public static let maxInFlightSubmissions = 2
+    /// Submissions that can be on the GPU at once. A further slot is free to encode the next.
+    public private(set) var maxInFlightSubmissions = 2
+    public var commandSlotCount: Int { slots.count }
 
     public let device: any MTLDevice
     public let capabilities: Metal4Capabilities
@@ -576,26 +589,40 @@ public final class Metal4Runtime {
         }
         self.sharedEvent = event
 
-        let argDesc = MTL4ArgumentTableDescriptor()
-        argDesc.maxBufferBindCount = self.maxArgumentBuffers
-        var builtSlots: [SubmissionSlot] = []
-        builtSlots.reserveCapacity(Self.commandSlotCount)
-        for _ in 0 ..< Self.commandSlotCount {
-            guard let allocator = resolvedDevice.makeCommandAllocator() else {
-                throw Metal4Error.resourceCreationFailed("makeCommandAllocator returned nil")
-            }
-            guard let cmdBuf = resolvedDevice.makeCommandBuffer() else {
-                throw Metal4Error.resourceCreationFailed("makeCommandBuffer returned nil")
-            }
-            let argTable: any MTL4ArgumentTable
-            do {
-                argTable = try resolvedDevice.makeArgumentTable(descriptor: argDesc)
-            } catch {
-                throw Metal4Error.resourceCreationFailed("makeArgumentTable failed (\(Self.sanitizedErrorTag(error)))")
-            }
-            builtSlots.append(SubmissionSlot(allocator: allocator, commandBuffer: cmdBuf, argumentTable: argTable))
+        self.slots = try (0 ... 2).map { _ in
+            try Self.makeSlot(resolvedDevice, argumentBuffers: max(1, maxArgumentBuffers))
         }
-        self.slots = builtSlots
+    }
+
+    private static func makeSlot(_ device: any MTLDevice, argumentBuffers: Int) throws -> SubmissionSlot {
+        guard let allocator = device.makeCommandAllocator() else {
+            throw Metal4Error.resourceCreationFailed("makeCommandAllocator returned nil")
+        }
+        guard let commandBuffer = device.makeCommandBuffer() else {
+            throw Metal4Error.resourceCreationFailed("makeCommandBuffer returned nil")
+        }
+        let descriptor = MTL4ArgumentTableDescriptor()
+        descriptor.maxBufferBindCount = argumentBuffers
+        do {
+            let table = try device.makeArgumentTable(descriptor: descriptor)
+            return SubmissionSlot(allocator: allocator, commandBuffer: commandBuffer, argumentTable: table)
+        } catch {
+            throw Metal4Error.resourceCreationFailed("makeArgumentTable failed (\(sanitizedErrorTag(error)))")
+        }
+    }
+
+    /// Lets this many submissions run at once from now on. Every slot keeps memory for its commands.
+    func allowInFlightSubmissions(_ count: Int) throws {
+        while slots.count <= count { slots.append(try Self.makeSlot(device, argumentBuffers: maxArgumentBuffers)) }
+        maxInFlightSubmissions = max(maxInFlightSubmissions, count)
+    }
+
+    func makeChain(_ label: String) throws -> Chain {
+        guard let fence = device.makeFence() else {
+            throw Metal4Error.resourceCreationFailed("makeFence returned nil")
+        }
+        fence.label = label
+        return Chain(fence, queueID: queueID)
     }
 
     public func availableFunctionNames() -> [String] {
@@ -924,22 +951,27 @@ public final class Metal4Runtime {
     }
 
     /// Encodes and commits a Metal 4 command buffer onto the next available slot of the bounded
-    /// 3-slot `MTL4CommandAllocator` ring (`maxInFlightSubmissions == 2`) without waiting for GPU
+    /// `MTL4CommandAllocator` ring (`maxInFlightSubmissions`, and one slot more) without waiting for GPU
     /// completion, returning a `SubmissionTicket` that the caller MUST eventually wait on via
     /// `waitForSubmission(_:timeoutMS:)` (or drain via `drainAllInFlightSubmissions(timeoutMS:)`).
+    /// Without a `chain` the GPU can run it beside everything already committed.
     public func submitAsync(
         temporaryBuffers: [any MTLBuffer] = [],
         retainedBuffers: [any MTLBuffer] = [],
+        chain: Chain? = nil,
         timeoutMS: UInt64 = 30_000,
         phase: Metal4SubmissionProfile.Phase = .other,
         encode: (any MTL4ComputeCommandEncoder, any MTL4ArgumentTable) throws -> Void
     ) throws -> SubmissionTicket {
+        guard chain == nil || chain?.queueID == queueID else {
+            throw Metal4Error.invalidInput("Submission chain belongs to a different Metal runtime.")
+        }
         let completed = try verifiedCompletedEvent()
 
         let slotIdx = nextSlotIndex
         var waitTarget = slots[slotIdx].lastEventValue
-        if inFlightSubmissions.count >= Self.maxInFlightSubmissions {
-            let retireIndex = inFlightSubmissions.count - Self.maxInFlightSubmissions
+        if inFlightSubmissions.count >= maxInFlightSubmissions {
+            let retireIndex = inFlightSubmissions.count - maxInFlightSubmissions
             waitTarget = max(waitTarget, inFlightSubmissions[retireIndex].targetEvent)
         }
         if waitTarget > completed {
@@ -970,10 +1002,15 @@ public final class Metal4Runtime {
                 return
             }
             do {
+                // A pass may only wait for a fence that an earlier pass updates.
+                if let chain, chain.last != nil {
+                    encoder.waitForFence(chain.fence, beforeEncoderStages: .dispatch)
+                }
                 try encode(encoder, slot.argumentTable)
                 // Encoding can outlast another command's feedback callback.
                 // Unwind this encoder before assigning an event to failed work.
                 try checkHealth(firstFailure: feedbackTracker.status.firstFailure)
+                if let chain { encoder.updateFence(chain.fence, afterEncoderStages: .dispatch) }
             } catch {
                 encoder.endEncoding()
                 slot.commandBuffer.endCommandBuffer()
@@ -988,7 +1025,8 @@ public final class Metal4Runtime {
             committedTarget = target
             lastCommittedEventValue = target
             slots[slotIdx].lastEventValue = target
-            nextSlotIndex = (slotIdx + 1) % Self.commandSlotCount
+            nextSlotIndex = (slotIdx + 1) % slots.count
+            chain?.last = SubmissionTicket(eventValue: target, queueID: queueID)
 
             let tracker = self.feedbackTracker
             let commitOptions = MTL4CommitOptions()
@@ -1010,7 +1048,8 @@ public final class Metal4Runtime {
                     targetEvent: target,
                     buffers: temporaryBuffers + retainedBuffers,
                     residencySet: tempResidency,
-                    timingHeap: frameTimestamps?.heap
+                    timingHeap: frameTimestamps?.heap,
+                    fence: chain?.fence
                 )
             )
         }
@@ -1022,6 +1061,11 @@ public final class Metal4Runtime {
             throw caughtError
         }
         return SubmissionTicket(eventValue: committedTarget, queueID: queueID)
+    }
+
+    /// Whether the GPU has finished a submission and everything committed before it. Never waits.
+    public func hasCompleted(_ ticket: SubmissionTicket) -> Bool {
+        min(sharedEvent.signaledValue, feedbackTracker.completedSequence) >= ticket.eventValue
     }
 
     /// Waits for a previously committed `SubmissionTicket` to complete on both `MTLSharedEvent`
@@ -1064,6 +1108,13 @@ public final class Metal4Runtime {
             markPoisoned()
             throw Metal4Error.gpuExecutionTimeout(eventValue: target)
         }
+    }
+
+    /// Waits for a submission during cleanup, whatever its result. After a timeout nothing waits
+    /// again: the runtime refuses all work and keeps the memory that the GPU may still use.
+    func settle(_ ticket: SubmissionTicket) {
+        guard !abandoned else { return }
+        try? waitForSubmission(ticket)
     }
 
     /// Encodes a single Metal 4 command buffer, commits it with `MTL4CommitFeedback` error

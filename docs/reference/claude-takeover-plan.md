@@ -26,7 +26,7 @@ improve on its readings is out of scope. `config/roadmap.json` assigns the work,
 | 1. Record every operation | Done for one Clone request. The other modes needed no recording |
 | 2. Port kernels by family | Done for every mode, on GPUs with and without neural accelerators |
 | 3. Run freely | Started. 174 readings on this Mac and 311 on imitated devices give the same finished audio as 3.2.1, in ten languages, in long texts and without streaming. The iPhone is **next** |
-| 4. Measure and decide | [Measured on this Mac](#cost-of-the-exact-path-on-the-mac): faster than 3.2.1 with a fifth of its memory. The iPhone and the maintainer's decision remain |
+| 4. Measure and decide | [Measured on this Mac](#cost-of-the-exact-path-on-the-mac): faster than 3.2.1 with a fifth of its memory. The maintainer chose the exact path for 4.0, and it is being made faster and lighter first. The iPhone remains |
 
 | Part of the exact path | State |
 | --- | --- |
@@ -35,6 +35,7 @@ improve on its readings is out of scope. `config/roadmap.json` assigns the work,
 | Threefry keys and top-50 draws (`ExactSampler`) | Matches. Top-p is not ported |
 | Prompts of every mode and the generation loop (`ExactPrompt`, `ExactGenerator`) | Match for prompts of 10 rows or more |
 | Mimi decoder in FP32 (`ExactMimiDecoder`) | Matches, up to 1,443 frames (115 seconds) |
+| Streaming a take, with the decoder beside the next frames (`ExactSpeech`) | Matches |
 | Silence trimming and limiter | Match. The product code is unchanged since 3.2.1 |
 | AudioSeal watermark in FP32 (`ExactAudioSeal`) | Matches |
 | Speaker encoder and Mimi encoder for new Clone voices (`ExactSpeakerEncoder`, `ExactMimiEncoder`) | Match for samples of 1.2 to 59.9 seconds. Refuse samples under 0.7 seconds |
@@ -70,6 +71,8 @@ warm takes for each engine and mode, in two rounds of opposite order. Built-in /
   voice, as 3.2.1 does. Before that a Clone started after 193 ms. The first take with a voice still decodes its sample,
   which takes 69 ms for 2.5 seconds of voice and 1.5 seconds for 60. Later takes need less than 3 ms.
 - The Talker takes 42 percent of the time, the predictor 38, the decoder 14 and the watermark 4.
+- On December 28 each frame became one GPU submission, with two on the GPU at a time and the decoder beside them. In
+  exploratory runs the same takes then needed 5 to 7 percent less time. The table will be measured again with the final kernels.
 - Energy needs an administrator tool and was not measured. The iPhone was not measured.
 
 ### Chips with and without neural accelerators
@@ -308,5 +311,5 @@ same source thresholds, but its numerical results are untested. Older GPUs and O
 | Remove Codex and Antigravity files | Done on December 26, 2026 | Phase 0, step 9 |
 | Lift the BF16, Philox and FP16-cache decisions for parity work | Done on December 26, 2026, behind an internal path that is off by default | Phase 2 |
 | Accept a sample-exact match to 3.2.1 in place of an RF-57 quality screen | **Open.** Yes, only for exact matches | Connecting the exact path to the product |
-| Switch the product to the exact path | **Open.** Wait for the Phase 4 table | Phase 4 |
+| Switch the product to the exact path | Decided on December 28, 2026: 4.0 is to ship it, as fast, light and stable as it can be without changing a sample. **Open:** when to connect it | Phase 4 |
 | Free disk space from the 115 GiB of private studies | Done on December 26, 2026. 17.65 GiB of large model and audio files removed, results kept | Phase 1 |

@@ -1221,26 +1221,16 @@ final class ExactKernelTests: XCTestCase {
         for refused in [[], Array(frames[..<26]), [[UInt32](repeating: 2_048, count: 16)], [[1]]] {
             XCTAssertThrowsError(try roomy.decode(refused))
         }
-        let target = try runtime.makeSharedBuffer(byteCount: 64 << 20)
-        let seed = try runtime.makeConstantBuffer(UInt64(1)), count = try runtime.makeConstantBuffer(UInt32(4 << 20))
-        let pipeline = try runtime.pipeline(named: "vocello_philox4x32_10")
-        let ticket = try runtime.submitAsync(temporaryBuffers: [target, seed, count]) { encoder, table in
-            for (index, buffer) in [target, seed, count].enumerated() { table.setAddress(buffer.gpuAddress, index: index) }
-            encoder.setComputePipelineState(pipeline)
-            encoder.setArgumentTable(table)
-            for _ in 0 ..< 128 {
-                encoder.dispatchThreads(
-                    threadsPerGrid: MTLSize(width: 4 << 20, height: 1, depth: 1),
-                    threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1)
-                )
-            }
-        }
-        XCTAssertThrowsError(try decode(roomy, [3])) { error in
-            guard case Metal4Error.gpuStillBusy = error else { return XCTFail("\(error)") }
-        }
-        try runtime.waitForSubmission(ticket)
-        let next = try decode(roomy, [3])
+        try roomy.begin(Array(frames[25 ..< 28]))
+        XCTAssertThrowsError(try decode(roomy, [4]))
+        let next = try roomy.finish()
+        XCTAssertTrue(roomy.hasFinished)
+        XCTAssertTrue(try roomy.finish().isEmpty)
         XCTAssertTrue(next == Array(audio[start.count ..< start.count + next.count]), "A refused step changed the state")
+        // Neither does a step that is still running when the decoder starts again.
+        try roomy.begin(Array(frames[28 ..< 32]))
+        roomy.reset()
+        XCTAssertTrue(try decode(roomy, [25]) == start, "Reset kept something")
 
         return Self.digest(0xCBF2_9CE4_8422_2325, audio.map(\.bitPattern))
     }
@@ -1519,11 +1509,12 @@ final class ExactKernelTests: XCTestCase {
 
     @MainActor
     private func talkerEngine(
-        _ runtime: Metal4Runtime, lastLayerAttentionBits: Int = 8, vocabulary: Int = 64, endToken: Int = 50
+        _ runtime: Metal4Runtime, lastLayerAttentionBits: Int = 8, vocabulary: Int = 64, endToken: Int = 50,
+        predictorHeads: Int? = nil
     ) throws -> Metal4TalkerEngine {
         let url = try TalkerMetal4Tests.writeSyntheticTalker(
             withMTP: true, seed: 0xE4AC_7321, headDim: 128, talkerVocabulary: vocabulary, exactLayout: true,
-            lastLayerAttentionBits: lastLayerAttentionBits
+            lastLayerAttentionBits: lastLayerAttentionBits, predictorHeads: predictorHeads
         )
         defer { try? FileManager.default.removeItem(at: url) }
         return try Metal4TalkerEngine(
@@ -1622,6 +1613,59 @@ final class ExactKernelTests: XCTestCase {
         checkDigests([Self.digest(0xCBF2_9CE4_8422_2325, runs[1].flatMap { $0 })], [4_771_938_754_263_119_513])
     }
 
+    /// Every submission adds to the sum that the one before it left, many times. Without
+    /// their order the GPU would run them at once and lose additions.
+    @MainActor
+    func testChainedSubmissionsRunInOrderWithoutAWait() throws {
+        // A runtime of its own, because the number of submissions cannot be lowered again.
+        let rules = try library(accelerator: false).rules, base = try XCTUnwrap(Self.shared).1
+        let runtime = try TestMetal4Runtime.make(), count = 1 << 20, rounds = 24
+        let library = try ExactKernelLibrary(runtime: runtime, rules: rules, base: base, accelerator: [])
+        XCTAssertEqual(runtime.maxInFlightSubmissions, 2)
+        XCTAssertEqual(runtime.commandSlotCount, 3)
+        try runtime.allowInFlightSubmissions(4)
+        XCTAssertEqual(runtime.maxInFlightSubmissions, 4)
+        XCTAssertEqual(runtime.commandSlotCount, 5)
+        try runtime.allowInFlightSubmissions(2)
+        XCTAssertEqual(runtime.maxInFlightSubmissions, 4)
+        let sum = try runtime.makeSharedBuffer(byteCount: count * 4), one = try runtime.makeSharedBuffer(copying: [Float](repeating: 1, count: count))
+        let other = try runtime.makeSharedBuffer(byteCount: count * 4)
+        let add = try ExactDispatch(library.pipeline("vocello_exact_add_float"), threads: (count, 1, 1), per: (256, 1, 1))
+        let chain = try runtime.makeChain("Test")
+        struct Refused: Error {}
+        func submit(
+            _ target: any MTLBuffer, _ chain: Metal4Runtime.Chain?, fails: Bool = false
+        ) throws -> Metal4Runtime.SubmissionTicket {
+            try runtime.submitAsync(temporaryBuffers: [target, one], chain: chain) { encoder, table in
+                if fails { throw Refused() }
+                let pass = ExactPass(encoder: encoder, table: table)
+                for _ in 0 ..< rounds {
+                    pass.run(add, [target.gpuAddress, one.gpuAddress, target.gpuAddress])
+                    pass.barrier()
+                }
+            }
+        }
+        XCTAssertNil(chain.last)
+        for index in 0 ..< 12 {
+            _ = try submit(sum, chain)
+            // Work outside the chain may run at any time.
+            if index == 5 { _ = try submit(other, nil) }
+            // A submission that was never made leaves the chain as it was.
+            if index == 8 { XCTAssertThrowsError(try submit(sum, chain, fails: true)) { XCTAssertTrue($0 is Refused) } }
+        }
+        let last = try XCTUnwrap(chain.last)
+        try runtime.waitForSubmission(last)
+        XCTAssertTrue(runtime.hasCompleted(last))
+        XCTAssertFalse(runtime.hasInFlightSubmissions)
+        let total: [Float] = sum.read(count), once: [Float] = other.read(count)
+        XCTAssertTrue(total.allSatisfy { $0 == Float(12 * rounds) })
+        XCTAssertTrue(once.allSatisfy { $0 == Float(rounds) })
+
+        let foreign = try TestMetal4Runtime.make().makeChain("Other")
+        XCTAssertThrowsError(try submit(sum, foreign))
+        XCTAssertNil(foreign.last)
+    }
+
     /// Reading or filling a buffer leaves it in the caller's autorelease pool, so every
     /// part needs a pool of its own. Otherwise a long reading keeps all its temporary buffers.
     @MainActor
@@ -1699,7 +1743,7 @@ final class ExactKernelTests: XCTestCase {
         for part in parts {
             let growth = try autoreleasepool {
                 // Each command slot keeps memory of its own.
-                for _ in 0 ..< Metal4Runtime.commandSlotCount { try part.run() }
+                for _ in 0 ..< runtime.commandSlotCount { try part.run() }
                 let before = settledSize()
                 for _ in 0 ..< 8 { try part.run() }
                 return settledSize() - before
@@ -1955,6 +1999,14 @@ final class ExactKernelTests: XCTestCase {
         (0 ..< frames).map { frame in (0 ..< 4).map { Int32((frame * 4 + $0) * 13 % 40) } }
     }
 
+    /// A row of a code embedding table, straight from the mapped file.
+    private static func codeRow(_ engine: Metal4TalkerEngine, group: Int, _ index: Int) throws -> [UInt16] {
+        let width = engine.configuration.hiddenSize
+        let weights = group == 0 ? engine.codecEmbedding : engine.cpCodecEmbeddings[group - 1]
+        let address = try XCTUnwrap(weights.bfloatTable(width: width))
+        return engine.mapped.buffer.read(width, atByte: Int(address - engine.mapped.buffer.gpuAddress) + index * width * 2)
+    }
+
     /// The CPU adds the tables on its own, so a row in the wrong place, a missing
     /// addition or a different order of additions cannot pass. The text rows follow
     /// the FP32 engine within BF16 error.
@@ -1980,14 +2032,7 @@ final class ExactKernelTests: XCTestCase {
         XCTAssertEqual(try library.rules.product(rows: count, inputs: width, outputs: width), route)
         func float(_ value: UInt16) -> Float { Float(bitPattern: UInt32(value) << 16) }
         func sum(_ a: [UInt16], _ b: [UInt16]) -> [UInt16] { zip(a, b).map(ExactLayerBuilder.sum) }
-        func table(_ group: Int, _ index: Int32) throws -> [UInt16] {
-            let weights = group == 0 ? engine.codecEmbedding : engine.cpCodecEmbeddings[group - 1]
-            let address = try XCTUnwrap(weights.bfloatTable(width: width))
-            let start = Int(address - engine.mapped.buffer.gpuAddress) + Int(index) * width * 2
-            return unsafe Array(UnsafeBufferPointer(
-                start: engine.mapped.buffer.contents().advanced(by: start).assumingMemoryBound(to: UInt16.self), count: width
-            ))
-        }
+        func table(_ group: Int, _ index: Int32) throws -> [UInt16] { try Self.codeRow(engine, group: group, Int(index)) }
         func close(_ row: [UInt16], _ expected: [Float], _ label: String) {
             let scale = expected.map(abs).max() ?? 0
             let error = zip(row, expected).map { abs(float($0) - $1) }.max() ?? .infinity
@@ -2031,7 +2076,6 @@ final class ExactKernelTests: XCTestCase {
             for index in 0 ... count { close(row(3 + prefix + index), try text(3 + index, plus: 44), "text \(index)") }
             close(row(2 + prefix), try text(count + 4, plus: 44), "start")
             close(output.pad, try text(count + 5), "pad")
-            XCTAssertEqual(try prompt.firstCode(17), try table(0, 17))
             digest = Self.digest(digest, output.embeddings)
         }
         return digest
@@ -2072,7 +2116,7 @@ final class ExactKernelTests: XCTestCase {
         XCTAssertEqual(Array(wholeRows.suffix(2)), Array(clone[opening + turn.count ..< opening + turn.count + 2]))
 
         XCTAssertEqual(streamed.rows, opening + 1)
-        let start = try prompt.firstCode(45), codecPad = try prompt.firstCode(44)
+        let start = try Self.codeRow(engine, group: 0, 45), codecPad = try Self.codeRow(engine, group: 0, 44)
         XCTAssertEqual(Array(rows(streamed.embeddings)[..<opening]), Array(clone[..<opening]))
         let later = rows(streamed.following)
         XCTAssertEqual(later.count, text.count)
@@ -2092,7 +2136,7 @@ final class ExactKernelTests: XCTestCase {
             XCTAssertEqual(sum(rows(instructed.embeddings)[index], codecPad), read[opening + index], "instruction \(index)")
         }
         // A Built-in Voice adds a row of the codec table. Voice Design has no such row.
-        XCTAssertEqual(wholeRows[opening - 2], sum(whole.pad, try prompt.firstCode(17)))
+        XCTAssertEqual(wholeRows[opening - 2], sum(whole.pad, try Self.codeRow(engine, group: 0, 17)))
         let design = rows(try build(.whole(turn), speaker: nil).embeddings)
         XCTAssertEqual(design, Array(wholeRows[..<(opening - 2)]) + Array(wholeRows[(opening - 1)...]))
 
@@ -2141,16 +2185,32 @@ final class ExactKernelTests: XCTestCase {
         refuses(codes: [[1, 2], [3, 4]])
         refuses(codes: [[1, 2, 3, 2_048]])
         refuses(codes: [[64, 2, 3, 4]])
-        XCTAssertThrowsError(try prompt.firstCode(64))
         XCTAssertEqual(try prompt.build(good).rows, 3 + 4 + 41 + 1 + 2)
     }
 
-    func testMarksSuppressControlTokensAndPenaliseSpokenCodes() {
-        let early = ExactGenerator.marks(3_072, end: 2_150, spoken: [7], canEnd: false)
-        XCTAssertEqual(early.indices.filter { early[$0] & 1 == 1 }, Array(2_048 ..< 3_072))
-        XCTAssertEqual(early.indices.filter { early[$0] & 2 == 2 }, [7])
-        let later = ExactGenerator.marks(3_072, end: 2_150, spoken: [], canEnd: true)
-        XCTAssertEqual(later.indices.filter { later[$0] != 0 }, (2_048 ..< 3_072).filter { $0 != 2_150 })
+    /// The GPU keeps the flags from one frame to the next.
+    @MainActor
+    func testMarksSuppressControlTokensAndPenaliseSpokenCodes() throws {
+        let library = try library(accelerator: false), runtime = library.runtime
+        for end in [2_150, 7] {
+            var expected = ExactGenerator.marks(3_072, end: end)
+            XCTAssertEqual(expected.indices.filter { expected[$0] != 0 }, Array(Set(2_048 ..< 3_072).union([end])).sorted())
+            let flags = try runtime.makeSharedBuffer(copying: expected)
+            for (token, canEnd) in [(9, false), (9, false), (0, true), (end, true), (3_071, true)] {
+                let parameters = try ExactParameters(runtime)
+                let mark = try ExactDispatch(
+                    library.pipeline("vocello_exact_mark"),
+                    [(2, try parameters.add([UInt32(end), canEnd ? 1 : 0]))], threads: (1, 1, 1), per: (1, 1, 1)
+                )
+                let drawn = try parameters.add(UInt32(token))
+                try runtime.submitAndWait(temporaryBuffers: [flags, parameters.buffer]) { encoder, table in
+                    mark.encode(encoder, table, [drawn, flags.gpuAddress])
+                }
+                expected[token] |= 2
+                if canEnd { expected[end] &= ~1 }
+                XCTAssertEqual(flags.read(3_072), expected)
+            }
+        }
     }
 
     /// The test feeds the drawn codes back on its own: the CPU adds their tables and
@@ -2193,7 +2253,8 @@ final class ExactKernelTests: XCTestCase {
                 let state = try talker.run(embeddings: row, rows: index == 0 ? start.rows : 1)
                 _ = random.next()
                 let rest = try predictor.run(
-                    hidden: state.hidden, firstCode: prompt.firstCode(frame[0]), bits: (0 ..< 3).map { _ in random.next() }
+                    hidden: state.hidden, firstCode: Self.codeRow(engine, group: 0, Int(frame[0])),
+                    bits: (0 ..< 3).map { _ in random.next() }
                 )
                 XCTAssertEqual(rest.codes, Array(frame[1...]), "frame \(index)")
                 let text = index < texts ? Array(start.following[index * width ..< (index + 1) * width]) : start.pad
@@ -2221,5 +2282,116 @@ final class ExactKernelTests: XCTestCase {
         if onThisGPU {
             XCTAssertEqual(Self.digest(0xCBF2_9CE4_8422_2325, first.frames.flatMap { $0 }), 8_650_896_725_940_759_220)
         }
+
+        var grown: [[UInt32]] = []
+        // Frames that wait on the GPU change nothing, nor does a take that was left in the middle.
+        try free.start(streamed, seed: 3)
+        for _ in 0 ..< 3 { XCTAssertNotNil(try free.next()) }
+        try free.start(input, seed: 7)
+        for (index, frame) in first.frames.enumerated() { XCTAssertEqual(try free.next(ahead: index % 3), frame) }
+        XCTAssertNil(try free.next())
+        XCTAssertNil(try free.next())
+        XCTAssertFalse(free.ended)
+        XCTAssertEqual(try generator(frames: 0).run(input, seed: 7).frames, [])
+
+        // The key and value cache has to grow in this take while the frame before is still on the GPU.
+        let long = clone(text: 240, frames: 5, language: 46, speaker: nil)
+        XCTAssertEqual(try prompt.build(long).rows, ExactTalker.cacheStep - 1)
+        for wait in [0, 1] {
+            try free.start(long, seed: 7)
+            let frames = try (0 ..< 8).map { _ in try XCTUnwrap(free.next(ahead: wait)) }
+            if wait == 0 { grown = frames } else { XCTAssertEqual(frames, grown) }
+        }
+    }
+
+    /// Neither the decoder nor the frames beside it may change what the other computes.
+    @MainActor
+    func testSpeechDecodesBesideItsFrames() async throws {
+        for library in try bothPaths() { try await checkSpeech(library) }
+    }
+
+    @MainActor
+    private func checkSpeech(_ library: ExactKernelLibrary) async throws {
+        let runtime = library.runtime, url = try Self.writeSyntheticDecoder()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let weights = try MappedSafetensors(file: SafetensorsFile(url: url), device: runtime.device, tensorPrefix: "decoder.")
+        let decoder = try ExactMimiDecoder(weights: weights, library: library)
+        func generator(end: Int) throws -> ExactGenerator {
+            try ExactGenerator(
+                engine: try talkerEngine(runtime, vocabulary: 3_072, endToken: end, predictorHeads: 15), library: library,
+                config: Self.promptConfig, settings: .init(maximumFrames: 23)
+            )
+        }
+        let voice = (0 ..< 6).map { frame in (0 ..< 16).map { Int32((frame * 16 + $0) * 13 % 40) } }
+        let turn = Self.role + script(4) + Self.ending
+        func request(_ text: ExactPrompt.Request.Text, _ speaker: ExactPrompt.Request.Speaker?) -> ExactPrompt.Request {
+            ExactPrompt.Request(role: Self.role, text: text, language: 46, speaker: speaker)
+        }
+        let requests = [
+            request(.whole(turn), .token(17)), request(.streamed(turn), nil), request(.clone(script(40), codes: voice), nil),
+        ]
+        /// Speaks every request and compares it with frames and decoding steps that ran alone.
+        func check(_ generator: ExactGenerator) throws -> (speech: ExactSpeech, outputs: [ExactGenerator.Output]) {
+            let speech = try ExactSpeech(generator: generator, decoder: decoder, firstStep: .usual)
+            XCTAssertEqual(runtime.maxInFlightSubmissions, ExactGenerator.framesInFlight + 1)
+            let outputs = try requests.map { request in
+                let alone = try generator.run(request, seed: 5)
+                if case .clone = request.text { try decoder.start(voice: voice.map { $0.map(UInt32.init) }) } else { decoder.reset() }
+                let builtIn = if case .token = request.speaker { true } else { false }
+                var next = 0
+                let expected = try ExactMimiDecoder.takeSteps(alone.frames.count, first: .usual, builtInVoice: builtIn).map { count in
+                    defer { next += count }
+                    return try decoder.decode(Array(alone.frames[next ..< next + count]))
+                }
+                var heard: [[Float]] = []
+                let output = try speech.run(request, seed: 5) { heard.append($0) }
+                XCTAssertEqual(output.frames, alone.frames)
+                XCTAssertEqual(output.ended, alone.ended)
+                XCTAssertTrue(heard == expected, "The samples differ beside the frames")
+                XCTAssertFalse(runtime.hasInFlightSubmissions)
+                return output
+            }
+            return (speech, outputs)
+        }
+        let (speech, whole) = try check(generator(end: 2_150))
+        XCTAssertEqual(whole.map(\.frames.count), [23, 23, 23])
+        XCTAssertFalse(whole.contains(where: \.ended))
+        // Name a drawn code as the end token. The GPU then makes one more frame while the decoder finishes.
+        let codes = whole[1].frames.map { $0[0] }
+        let stop = try XCTUnwrap((6 ..< codes.count).first { !codes[..<$0].contains(codes[$0]) })
+        let ended = try check(generator(end: Int(codes[stop]))).outputs
+        XCTAssertTrue(ended.allSatisfy { $0.ended == ($0.frames.count < 23) })
+        // Another end token changes which tokens can be drawn. The earlier frames stay on the GPU this was tried on.
+        if runtime.device.architecture.name == "applegpu_g18g" { XCTAssertEqual(ended[1].frames, Array(whole[1].frames[..<stop])) }
+
+        // A take that ends early leaves nothing behind.
+        struct Enough: Error {}
+        let clone = requests[2]
+        var complete: [[Float]] = []
+        try _ = speech.run(clone, seed: 5) { complete.append($0) }
+        var heard = 0
+        XCTAssertThrowsError(try speech.run(clone, seed: 5) { _ in
+            heard += 1
+            if heard == 2 { throw Enough() }
+        }) { XCTAssertTrue($0 is Enough) }
+        XCTAssertFalse(runtime.hasInFlightSubmissions)
+        // In the second step frames are on the GPU, in the last one nothing is.
+        for last in [2, complete.count] {
+            let cancelled = Task {
+                var heard = 0
+                _ = try speech.run(clone, seed: 5) { _ in
+                    heard += 1
+                    if heard == last { unsafe withUnsafeCurrentTask { task in unsafe task?.cancel() } }
+                }
+            }
+            do {
+                try await cancelled.value
+                XCTFail("A cancelled take finished")
+            } catch is CancellationError {}
+            XCTAssertFalse(runtime.hasInFlightSubmissions)
+        }
+        var again: [[Float]] = []
+        try _ = speech.run(clone, seed: 5) { again.append($0) }
+        XCTAssertTrue(again == complete)
     }
 }

@@ -134,7 +134,8 @@ shader test also checks that a failed batch leaves single requests usable.
 
 ### Submission and resource lifetime
 
-The runtime uses three command slots and allows two in-flight submissions. Before reusing
+By default the runtime uses three command slots and allows two in-flight submissions. The exact
+path adds one of each for a decoding step beside the frames. Before reusing
 a slot it checks the relevant event value. `submitAsync` returns a ticket. Its owner must
 wait for completion or drain the outstanding work. Keep buffers, argument tables, mappings
 and residency alive until the last referencing command completes. Deferred removal of a

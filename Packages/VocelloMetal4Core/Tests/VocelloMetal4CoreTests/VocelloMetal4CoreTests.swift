@@ -1622,7 +1622,7 @@ final class VocelloMetal4CoreTests: XCTestCase {
                     XCTAssertEqual(runtime.ownershipForTesting.committed, start)
                     let after = autoreleasepool { witness.buffer != nil }
                     try autoreleasepool {
-                        for _ in 0 ..< Metal4Runtime.commandSlotCount {
+                        for _ in 0 ..< runtime.commandSlotCount {
                             try runtime.submitAndWait { _, _ in }
                         }
                     }
@@ -1661,7 +1661,7 @@ final class VocelloMetal4CoreTests: XCTestCase {
                     runtime: runtime, talker: talker, mimi: mimi, immediate: immediate, retired: &retired
                 )
                 let last = runtime.ownershipForTesting.committed
-                for _ in 0 ..< Metal4Runtime.commandSlotCount {
+                for _ in 0 ..< runtime.commandSlotCount {
                     try runtime.submitAndWait { _, _ in }
                 }
                 XCTAssertTrue(runtime.ownershipForTesting.slots.allSatisfy { $0 > last })

@@ -79,6 +79,9 @@ struct ExactPrompt {
         self.config = config
     }
 
+    /// The BF16 table of the codes that the Talker draws.
+    var firstCodes: (address: UInt64, rows: Int) { codeTables[0] }
+
     func build(_ request: Request) throws -> Output {
         // A temporary buffer that is read or filled stays in the surrounding pool.
         try autoreleasepool { try buildInPool(request) }
@@ -179,27 +182,13 @@ struct ExactPrompt {
         try work.submit()
         var following: [UInt16] = []
         if streams, let turnRows {
-            following = Self.read(turnRows, count: (script.count - 1) * width, at: (script.lowerBound + 1) * width)
-                + Self.read(specials, count: width, at: Int(eos) * width)
+            following = turnRows.read((script.count - 1) * width, atByte: (script.lowerBound + 1) * width * 2)
+                + specials.read(width, atByte: Int(eos) * width * 2)
         }
         return Output(
-            embeddings: Self.read(out, count: rows * width), rows: rows, following: following,
-            pad: Self.read(specials, count: width, at: Int(pad) * width)
+            embeddings: out.read(rows * width), rows: rows, following: following,
+            pad: specials.read(width, atByte: Int(pad) * width * 2)
         )
-    }
-
-    /// The BF16 embedding of a first code, read from the mapped file.
-    func firstCode(_ token: UInt32) throws -> [UInt16] {
-        guard token < codeTables[0].rows else { throw Metal4Error.invalidInput("Exact prompt code is out of range.") }
-        let width = engine.configuration.hiddenSize
-        return unsafe [UInt16](unsafeUninitializedCapacity: width) { target, count in
-            if let address = target.baseAddress {
-                unsafe engine.copyWeights(
-                    at: codeTables[0].address + UInt64(Int(token) * width * 2), count: width * 2, to: UnsafeMutableRawPointer(address)
-                )
-            }
-            count = width
-        }
     }
 
     // MARK: - Text
@@ -256,15 +245,6 @@ struct ExactPrompt {
             throw Metal4Error.invalidInput("Exact prompt token is out of range.")
         }
         return token
-    }
-
-    private static func read(_ buffer: any MTLBuffer, count: Int, at index: Int = 0) -> [UInt16] {
-        unsafe [UInt16](unsafeUninitializedCapacity: count) { target, used in
-            if let address = target.baseAddress {
-                _ = unsafe memcpy(address, buffer.contents().advanced(by: index * 2), count * 2)
-            }
-            used = count
-        }
     }
 }
 

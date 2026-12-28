@@ -47,6 +47,8 @@ the slot. Keep MLX out of the product and use signed 3.2.1 for independent compa
   where the compiler picks that order. Pass a row count through `ExactKernelRules` instead of choosing a
   kernel in the caller.
 - Refuse an input that 3.2.1 handled in a way the port does not reproduce. Never approximate it.
+- Replace a buffer in a residency set that stays attached, and commit the set. A set that is detached while
+  GPU work runs keeps its buffers until that work ends.
 - Synthetic tests check the arithmetic against independent CPU values and pin digests on the recorded
   GPU. The evidence against 3.2.1 comes from private replays, so repeat the replay after a change.
 - Do not connect this path to a host or change the current path's samples without the maintainer's

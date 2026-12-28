@@ -54,6 +54,8 @@ The engine does not call this path yet, and no app or packaged CLI contains its 
   (`ExactDecoder.metal`, `ExactDecoderAccelerator.metal`). They also add the bias and the signal and compute the
   activation that the next layer reads. They take the filters in the order of the model file, so the decoder copies
   only the four filters that are too slow to read there, 14.6 MB.
+- `vocello_exact_sample` makes a whole random draw, for which MLX needed ten kernels. It keeps the first of equal scores
+  and adds in the order of MLX's sum and running sum. The tests hold MLX's own steps and compare the two.
 - Without the accelerators the FP32 products take MLX's SIMD kernels, whose blocks also depend on the size
   letter of the GPU. `ExactKernelRules(architecture:systemHasAccelerator:)` gives the choices of any chip, so
   this GPU can run them. Its arithmetic stays its own.
@@ -61,8 +63,7 @@ The engine does not call this path yet, and no app or packaged CLI contains its 
   bits. One-row steps used full FP32. `ExactKernelRules.phaseFactorMask` keeps that difference.
 - `ExactRandomState` splits one Threefry key for each draw, first the Talker's and then the
   predictor's. The predictor's draw was a compiled MLX kernel whose constants kept seven digits, so
-  it divides by 4,294,967,040. The Talker's draw divides by 2^32. The sort, sum, running sum and
-  search are MLX's own.
+  it divides by 4,294,967,040. The Talker's draw divides by 2^32.
 - The number of frames in a decoding step selects the kernels too, so `ExactMimiDecoder` must run the
   steps of 3.2.1 (`referenceSteps`, `takeSteps`). The voice codes took 25 frames at a time. A take started with
   4 on a Mac with more than 10 GB of memory and 7 on an iPhone, iPad or smaller Mac, then took twice as
@@ -72,7 +73,9 @@ The engine does not call this path yet, and no app or packaged CLI contains its 
   overwrites other memory, so `ExactKernelLibrary` refuses a runtime with fewer than 18 places.
 - `ExactAudioSeal` takes samples that were already rounded to 16 bits, because 3.2.1
   read them back from its file, and uses the windows of 3.2.1: 64 frames with 8 more on each side.
-  The recurrent layers run over the whole reading.
+  The recurrent layers run over the whole reading, one row at a time (`vocello_exact_recur`). 3.2.1 widened the FP16
+  weights to FP32. Here most copies last for one half of the network, and the weights for the row before stay in
+  FP16, because in FP32 they do not fit the cache of the GPU. Nothing but the mapped file stays between two readings.
 - `ExactPrompt` has three layouts. A Clone with a transcript puts the text before the voice codes. Built-in
   Voice and Voice Design read the whole script before they speak. A Clone without a transcript gets one
   token of the script for each frame, and its sample is not trimmed. A segment of a long text does the same in Built-in
@@ -84,6 +87,9 @@ The engine does not call this path yet, and no app or packaged CLI contains its 
   In memory they keep 48 MB of FP32 speaker weights and 54 MB of reordered filters.
 - Swift leaves a buffer in the surrounding autorelease pool when `contents()` is called. Every part that reads or fills
   temporary buffers therefore has a pool of its own, or a long reading would keep them all.
+- The Talker's and the decoder's caches grow by 128 rows, one buffer at a time (`ExactKeyValueCache`), so the old and the
+  new cache are never there together. Their residency set stays attached. A set that is detached while the GPU works for
+  the other part keeps its buffers until that work ends.
 - `ExactMimiDecoder.start(voice:)` begins a Clone. Like 3.2.1 it keeps the state after a voice sample, for four voices
   and 96 MiB on a Mac and one voice and 48 MiB on an iPhone. The next take of that voice does not decode the sample
   again. `forgetVoices()` gives the memory back, and a product has to call it when memory is short.
@@ -100,8 +106,9 @@ The engine does not call this path yet, and no app or packaged CLI contains its 
 - `ExactSpeech` gives the first decoding step the GPU alone, because the first sound is due. Every later step runs beside
   the next frames. After an error or a cancellation it waits until the GPU is idle. After a GPU timeout it does not wait
   again, because the runtime then refuses all work.
-- An error in a step before the GPU starts leaves the decoder's state unchanged. An error in `start(voice:)` or
-  `decodeWhole` empties it. After a GPU failure the runtime refuses all work, so a new runtime and decoder are needed.
+- Codes that the decoder refuses leave its state unchanged. After any other error start again with `reset`, as a cache that
+  could not grow is empty. An error in `start(voice:)` or `decodeWhole` resets it. After a GPU failure the runtime refuses
+  all work, so a new runtime and decoder are needed.
 
 ## Build hygiene and concurrency
 

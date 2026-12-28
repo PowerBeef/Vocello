@@ -1,5 +1,6 @@
 import Foundation
 import Metal
+import Synchronization
 import XCTest
 @testable import VocelloMetal4Core
 
@@ -315,7 +316,8 @@ final class ExactKernelTests: XCTestCase {
 
     /// Steps that MLX ran on their own and Vocello runs only inside its joined kernels. The tests
     /// compare the two.
-    private static let separateSteps = """
+    private static let separateSteps = [
+        """
         #include <metal_stdlib>
         #include "../Upstream/utils.h"
         #include "../Upstream/unary_ops.h"
@@ -339,7 +341,97 @@ final class ExactKernelTests: XCTestCase {
             float twice = once * wave;
             out[i] = x[i] + twice;
         }
+
+        /// The gates of a recurrent layer, after MLX's product. Each input holds the input, forget, value
+        /// and output gates one after the other.
+        kernel void separate_gates(
+            device const float* projected [[buffer(0)]],
+            device const float* recurrent [[buffer(1)]],
+            device float* cell [[buffer(2)]],
+            device float* out [[buffer(3)]],
+            uint i [[thread_position_in_grid]],
+            uint width [[threads_per_grid]]) {
+            float take = Sigmoid()(projected[i] + recurrent[i]);
+            float keep = Sigmoid()(projected[width + i] + recurrent[width + i]);
+            float value = Tanh()(projected[2 * width + i] + recurrent[2 * width + i]);
+            float show = Sigmoid()(projected[3 * width + i] + recurrent[3 * width + i]);
+            float kept = keep * cell[i];
+            float added = take * value;
+            float next = kept + added;
+            cell[i] = next;
+            out[i] = show * Tanh()(next);
+        }
+        """,
         """
+        #include "../Upstream/utils.h"
+        #include "../Upstream/sort.h"
+        #include "../Upstream/searchsorted.h"
+        #include "../Upstream/reduce_utils.h"
+        #include "../Upstream/reduce.h"
+        #include "../Upstream/scan.h"
+
+        // The sort, sum, running sum and search of a draw are MLX's own. The kernels between them join
+        // what MLX did for each score.
+        instantiate_kernel("carg_block_sort_float32_uint32_bn512_tn4", block_sort, float, uint32_t, true, 512, 4)
+        instantiate_kernel("sort_mbsort_float32_uint32_bn512_tn4", mb_block_sort, float, uint32_t, true, 512, 4)
+        instantiate_kernel("partition_mbsort_float32_uint32_bn512_tn4", mb_block_partition, float, uint32_t, true, 512, 4)
+        instantiate_kernel("merge_mbsort_float32_uint32_bn512_tn4", mb_block_merge, float, uint32_t, true, 512, 4)
+        instantiate_kernel("all_reduce_sumfloat32", all_reduce, float, float, Sum<float>, int64_t)
+        instantiate_kernel(
+            "contig_scan_exclusive_sum_float32_float32", contiguous_scan, float, float, CumSum<float>, 4, false, false)
+
+        #pragma METAL fp contract(off)
+
+        kernel void separate_scores(
+            device const bfloat* logits [[buffer(0)]],
+            device const uchar* flags [[buffer(1)]],
+            device float* scores [[buffer(2)]],
+            device float* negated [[buffer(3)]],
+            constant float2& temperatureAndPenalty [[buffer(4)]],
+            uint i [[thread_position_in_grid]]) {
+            float x = static_cast<float>(logits[i]), penalty = temperatureAndPenalty.y;
+            if (flags[i] & 1) { x = -INFINITY; }
+            if (flags[i] & 2) { x = x < 0 ? x * penalty : x / penalty; }
+            x = x / temperatureAndPenalty.x;
+            scores[i] = x;
+            negated[i] = -x;
+        }
+
+        /// exp(x - best) for the kept tokens and zero for the others.
+        kernel void separate_probabilities(
+            device const float* scores [[buffer(0)]],
+            device const uint* order [[buffer(1)]],
+            device float* probabilities [[buffer(2)]],
+            constant uint& kept [[buffer(3)]],
+            uint rank [[thread_position_in_grid]]) {
+            float best = scores[order[0]];
+            uint token = order[rank];
+            float x = rank < kept ? scores[token] : -INFINITY;
+            bool infinite = best == INFINITY || best == -INFINITY;
+            probabilities[token] = infinite ? float(x == best) : metal::precise::exp(x - best);
+        }
+
+        struct SearchParams {
+            uint count;
+            float divisor;
+            float ceiling;
+        };
+
+        kernel void separate_search(
+            device const float* running [[buffer(0)]],
+            device const float* total [[buffer(1)]],
+            device uint* token [[buffer(2)]],
+            device float* point [[buffer(3)]],
+            device const uint* bits [[buffer(4)]],
+            constant SearchParams& p [[buffer(5)]],
+            uint i [[thread_position_in_grid]]) {
+            float uniform = metal::min(static_cast<float>(bits[i]) / p.divisor, p.ceiling);
+            float value = uniform * total[0];
+            point[i] = value;
+            token[i] = searchsorted_impl<float, true>(running, value, p.count, 1) - 1;
+        }
+        """,
+    ]
 
     private static func libraries(_ device: any MTLDevice, _ folder: String) throws -> [any MTLLibrary] {
         let root = TestMetal4Runtime.shaderSourceDirectoryURL.deletingLastPathComponent()
@@ -356,8 +448,10 @@ final class ExactKernelTests: XCTestCase {
                 return try device.makeLibrary(source: source(url, &seen), options: options)
             }
         guard folder == "Base" else { return libraries }
-        var seen: Set<URL> = []
-        return libraries + [try device.makeLibrary(source: expand(separateSteps, in: root, &seen), options: options)]
+        return try libraries + separateSteps.map { steps in
+            var seen: Set<URL> = []
+            return try device.makeLibrary(source: expand(steps, in: root, &seen), options: options)
+        }
     }
 
     @MainActor private static var shared: (Metal4Runtime, [any MTLLibrary], [any MTLLibrary], ExactKernelRules)?
@@ -767,26 +861,66 @@ final class ExactKernelTests: XCTestCase {
             }
         }
 
-        let width = 64
-        var noise = Noise(21)
-        let projected = noise.floats(4 * width, 2), recurrent = noise.floats(4 * width, 2), cell = noise.floats(width, 1.5)
-        // The kernel also replaces the cell, so keep it behind the output.
-        let actual = try run(library, [projected, recurrent, cell], outputs: 2 * width) { pass, _, arrays, out in
-            let next = out + UInt64(width * 4)
-            pass.run(try ExactDispatch(
-                library.pipeline("vocello_exact_copy"), threads: (width, 1, 1), per: (width, 1, 1)
-            ), [arrays[2], next])
-            pass.barrier()
-            pass.run(try ExactDispatch(
-                library.pipeline("vocello_exact_recur"), threads: (width, 1, 1), per: (width, 1, 1)
-            ), [arrays[0], arrays[1], next, out])
+        // Every FP16 value, in the FP32 that the array before it already has.
+        let wide = (0 ... UInt16.max).map { Float(Float16(bitPattern: $0)) }.filter { !$0.isNaN }
+        let widened = try run(library, [Self.halves(wide)], outputs: wide.count) { pass, layers, arrays, out in
+            try pass.order([.vector(from: arrays[0], to: out, count: wide.count)], library, layers.parameters)
         }
-        for i in 0 ..< width {
-            let gates = (0 ..< 4).map { Double(projected[$0 * width + i]) + Double(recurrent[$0 * width + i]) }
-            func share(_ value: Double) -> Double { 1 / (1 + exp(-value)) }
-            let next = share(gates[1]) * Double(cell[i]) + share(gates[0]) * tanh(gates[2])
-            XCTAssertEqual(Double(actual[width + i]), next, accuracy: 1e-6)
-            XCTAssertEqual(Double(actual[i]), share(gates[3]) * tanh(next), accuracy: 1e-6)
+        XCTAssertTrue(widened.map(\.bitPattern) == wide.map(\.bitPattern))
+    }
+
+    /// FP16 values, two in the place of each FP32 value.
+    private static func halves(_ values: [Float]) -> [Float] {
+        let bits = values.map { UInt32(Float16($0).bitPattern) } + [0]
+        return stride(from: 0, to: values.count, by: 2).map { Float(bitPattern: bits[$0] | bits[$0 + 1] << 16) }
+    }
+
+    /// The joined kernel must give the bits of MLX's product and of the gates after it.
+    @MainActor
+    func testJoinedRecurrenceMatchesItsSeparateSteps() throws {
+        let library = try library(accelerator: false), width = 512
+        var noise = Noise(21)
+        for size in [Float(0.05), 1, 30] {
+            let weight = noise.floats(4 * width * width, size).map { Float(Float16($0)) }
+            let before = noise.floats(width, 0.9), projected = noise.floats(4 * width, 2), cell = noise.floats(width, 1.5)
+            // The row and its cell, from the joined kernel and then from the separate steps.
+            let actual = try run(
+                library, [Self.halves(weight), weight, before, projected, cell], outputs: 8 * width
+            ) { pass, layers, arrays, out in
+                func part(_ index: Int) -> UInt64 { out + UInt64(index * width * 4) }
+                let copy = try ExactDispatch(
+                    library.pipeline("vocello_exact_copy"), threads: (width, 1, 1), per: (width, 1, 1)
+                )
+                pass.run(copy, [arrays[4], part(1)])
+                pass.run(copy, [arrays[4], part(3)])
+                try ExactDenseProduct(
+                    library, layers.parameters, .vector, rows: 1, inputs: width, outputs: 4 * width, biased: false
+                ).encode(pass, x: arrays[2], weight: arrays[1], bias: nil, out: part(4), parts: 0)
+                pass.barrier()
+                pass.run(
+                    try ExactDispatch(library.pipeline("vocello_exact_recur"), groups: (width, 1, 1), per: (32, 1, 1)),
+                    [arrays[0], arrays[2], arrays[3], part(1), part(0)]
+                )
+                pass.run(
+                    try ExactDispatch(library.pipeline("separate_gates"), threads: (width, 1, 1), per: (width, 1, 1)),
+                    [arrays[3], part(4), part(3), part(2)]
+                )
+            }
+            let bits = actual.map(\.bitPattern)
+            XCTAssertTrue(bits[..<(2 * width)] == bits[(2 * width) ..< (4 * width)], "weights up to \(size)")
+            let tolerance = 1e-6 + Double(size) * 1e-5
+            for i in 0 ..< width {
+                func share(_ value: Double) -> Double { 1 / (1 + exp(-value)) }
+                let gates = (0 ..< 4).map { gate in
+                    let row = (gate * width + i) * width
+                    return (0 ..< width).reduce(Double(projected[gate * width + i])) {
+                        $0 + Double(weight[row + $1]) * Double(before[$1])
+                    }
+                }
+                let next = share(gates[1]) * Double(cell[i]) + share(gates[0]) * tanh(gates[2])
+                XCTAssertEqual(Double(actual[width + i]), next, accuracy: tolerance)
+                XCTAssertEqual(Double(actual[i]), share(gates[3]) * tanh(next), accuracy: tolerance)
+            }
         }
     }
 
@@ -803,7 +937,7 @@ final class ExactKernelTests: XCTestCase {
     /// Returns a digest of the results.
     @MainActor
     private func checkWatermarkFollowsTheProductEngine(_ library: ExactKernelLibrary) async throws -> UInt64 {
-        let url = try AudioSealMetal4Tests.makeSyntheticAudioSealSafetensors(latentTaps: 7)
+        let url = try AudioSealMetal4Tests.makeSyntheticAudioSealSafetensors(latentTaps: 7, start: 2)
         defer { try? FileManager.default.removeItem(at: url) }
         let exact = try ExactAudioSeal(weightsURL: url, library: library)
         let product = try Metal4AudioSealGenerator(weightsURL: url, runtime: library.runtime)
@@ -835,6 +969,28 @@ final class ExactKernelTests: XCTestCase {
         } catch is CancellationError {}
         XCTAssertTrue(marked == (try exact.mark(pcm)))
         return digest
+    }
+
+    /// Another layer, another type or an odd address is refused at once, in both halves of the network.
+    @MainActor
+    func testWatermarkRefusesOtherFiles() throws {
+        let library = try library(accelerator: false), layer = "conv.conv.inner_conv"
+        let files = try [
+            ("the shipped layers", AudioSealMetal4Tests.makeSyntheticAudioSealSafetensors(latentTaps: 7)),
+            ("a short filter", AudioSealMetal4Tests.makeSyntheticAudioSealSafetensors(latentTaps: 3)),
+            ("a narrow decoder", AudioSealMetal4Tests.makeSyntheticAudioSealSafetensors(
+                latentTaps: 7, corruptShapeFor: "decoder.model.0.\(layer).weight"
+            )),
+            ("BF16", AudioSealMetal4Tests.makeSyntheticAudioSealSafetensors(
+                latentTaps: 7, overrideDtypeFor: ("decoder.model.15.\(layer).weight", "BF16")
+            )),
+            ("odd addresses", AudioSealMetal4Tests.makeSyntheticAudioSealSafetensors(latentTaps: 7, start: 1)),
+        ]
+        defer { for (_, url) in files { try? FileManager.default.removeItem(at: url) } }
+        for (index, (name, url)) in files.enumerated() {
+            let make = { try ExactAudioSeal(weightsURL: url, library: library) }
+            if index == 0 { XCTAssertNoThrow(try make(), name) } else { XCTAssertThrowsError(try make(), name) }
+        }
     }
 
     // MARK: - Voice analysis
@@ -1862,6 +2018,50 @@ final class ExactKernelTests: XCTestCase {
         XCTAssertNil(foreign.last)
     }
 
+    /// The old and the new cache may never be there together, also while the GPU does other work.
+    @MainActor
+    func testCacheGrowsOneBufferAtATime() throws {
+        let library = try library(accelerator: false), runtime = library.runtime, step = 64, used = 8 * step
+        let cache = ExactKeyValueCache(runtime, layers: 6, heads: 4, rowBytes: 64, step: step)
+        let sets = runtime.attachedResidencySetCount
+        let rows = (0 ..< cache.byteCount(rows: used)).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ $0 >> 9) }
+        try autoreleasepool { try cache.restore(rows, rows: used) }
+        XCTAssertEqual(cache.capacity, used)
+
+        // This lasts longer than the growth and does not touch the cache.
+        let count = 1 << 19, other = try runtime.makeSharedBuffer(byteCount: 2 * count * 4)
+        let copy = try ExactDispatch(library.pipeline("vocello_exact_copy"), threads: (count, 1, 1), per: (256, 1, 1))
+        let ticket = try runtime.submitAsync(temporaryBuffers: [other]) { encoder, table in
+            let pass = ExactPass(encoder: encoder, table: table)
+            for _ in 0 ..< 400 {
+                pass.run(copy, [other.gpuAddress, other.gpuAddress.floats(count)])
+                pass.barrier()
+            }
+        }
+        let observed = Mutex<[Int]>([])
+        try runtime.observingBuffers({ _, bytes in observed.withLock { $0.append(bytes) } }) {
+            try cache.reserve(used + 1, keeping: used)
+        }
+        XCTAssertFalse(runtime.hasCompleted(ticket), "The other work ended before the cache had grown")
+        try runtime.waitForSubmission(ticket)
+        XCTAssertEqual(cache.capacity, used + step)
+        // The start, every new buffer and the end.
+        let sizes = observed.withLock { $0 }
+        XCTAssertEqual(sizes.count, 2 + cache.keys.count + cache.values.count)
+        let most = try XCTUnwrap(sizes.max()) - sizes[0]
+        XCTAssertLessThan(most, rows.count / 2, "The old cache is still there")
+        XCTAssertTrue(autoreleasepool { cache.copy(rows: used) } == rows)
+
+        // Without memory nothing is left, and the cache says so until its owner starts again.
+        XCTAssertThrowsError(try cache.reserve(1 << 40, keeping: used))
+        XCTAssertEqual(cache.capacity, 0)
+        XCTAssertTrue(cache.keys.isEmpty && cache.values.isEmpty)
+        XCTAssertEqual(runtime.attachedResidencySetCount, sets)
+        XCTAssertThrowsError(try cache.reserve(used + 1, keeping: used))
+        try cache.reserve(1, keeping: 0)
+        XCTAssertEqual(cache.capacity, step)
+    }
+
     /// Reading or filling a buffer leaves it in the caller's autorelease pool, so every
     /// part needs a pool of its own. Otherwise a long reading keeps all its temporary buffers.
     @MainActor
@@ -1946,6 +2146,14 @@ final class ExactKernelTests: XCTestCase {
             }
             XCTAssertLessThan(growth, part.limit, part.name)
         }
+
+        // A watermark that is kept for the next reading holds its mapped file and no copy of the weights.
+        let before = settledSize()
+        let file = try MappedSafetensors(url: files[2], device: runtime.device), mapped = settledSize() - before
+        let kept = try ExactAudioSeal(weightsURL: files[2], library: library)
+        _ = try autoreleasepool { try kept.mark(sample) }
+        XCTAssertLessThan(settledSize() - before - mapped, mapped + weights)
+        withExtendedLifetime((file, kept)) {}
     }
 
     @MainActor
@@ -1970,6 +2178,85 @@ final class ExactKernelTests: XCTestCase {
         values.reduce(digest) { ($0 ^ UInt64(truncatingIfNeeded: $1)) &* 0x100_0000_01B3 }
     }
 
+    /// The draw as MLX ran it, up to its two sums. Its sort takes 1,025 to 2,048 scores in one block and
+    /// up to 4,096 in two.
+    private struct SeparateDraw {
+        let scores, negated, order, probabilities, total, running: any MTLBuffer
+        /// Sorted values, their tokens, the split points and the merged values of a sort in two blocks.
+        let blocks: [any MTLBuffer]
+        private let score, probability, sum, scan: ExactDispatch
+        private let sort: [ExactDispatch]
+        var buffers: [any MTLBuffer] { [scores, negated, order, probabilities, total, running] + blocks }
+
+        init(
+            _ library: ExactKernelLibrary, _ p: ExactParameters, vocabulary: Int, _ settings: ExactSampler.Settings,
+            _ constants: ExactSampler.Constants
+        ) throws {
+            func make(_ count: Int) throws -> any MTLBuffer { try library.runtime.makeSharedBuffer(byteCount: count * 4) }
+            (scores, negated, order) = try (make(vocabulary), make(vocabulary), make(vocabulary))
+            (probabilities, total, running) = try (make(vocabulary), make(1), make(vocabulary))
+            blocks = try vocabulary <= 2_048 ? [] : [make(vocabulary), make(vocabulary), make(3), make(vocabulary)]
+            let threads = (vocabulary, 1, 1), quarter = (vocabulary / 4, 1, 1), group = (512, 1, 1)
+            let count = try p.add(Int32(vocabulary)), one = try p.add(Int32(1)), two = try p.add(Int32(2))
+            let size = try p.add(UInt64(vocabulary)), unused = try p.add(Int32.max)
+            score = try ExactDispatch(
+                library.pipeline("separate_scores"),
+                [(4, try p.add([constants.temperature(settings.temperature), settings.repetitionPenalty]))],
+                threads: threads, per: (256, 1, 1)
+            )
+            sort = try blocks.isEmpty ? [
+                ExactDispatch(
+                    library.pipeline("carg_block_sort_float32_uint32_bn512_tn4"),
+                    [(2, count), (3, one), (4, one), (5, unused), (6, unused)], groups: (1, 1, 1), per: group
+                ),
+            ] : [
+                ExactDispatch(
+                    library.pipeline("sort_mbsort_float32_uint32_bn512_tn4"),
+                    [(3, count), (4, one), (5, one), (6, one), (7, size)], groups: (2, 1, 1), per: group
+                ),
+                ExactDispatch(
+                    library.pipeline("partition_mbsort_float32_uint32_bn512_tn4"),
+                    [(3, count), (4, two), (5, two)], groups: (1, 1, 1), per: (3, 1, 1)
+                ),
+                ExactDispatch(
+                    library.pipeline("merge_mbsort_float32_uint32_bn512_tn4"),
+                    [(5, count), (6, two), (7, two)], groups: (2, 1, 1), per: group
+                ),
+            ]
+            probability = try ExactDispatch(
+                library.pipeline("separate_probabilities"), [(3, try p.add(UInt32(min(settings.topK, vocabulary))))],
+                threads: threads, per: (256, 1, 1)
+            )
+            sum = try ExactDispatch(
+                library.pipeline("all_reduce_sumfloat32"), [(2, size), (3, size)], threads: quarter, per: quarter
+            )
+            scan = try ExactDispatch(
+                library.pipeline("contig_scan_exclusive_sum_float32_float32"), [(2, size)], threads: quarter, per: quarter
+            )
+        }
+
+        func encode(_ pass: ExactPass, logits: any MTLBuffer, flags: any MTLBuffer) {
+            func run(_ dispatch: ExactDispatch, _ buffers: [any MTLBuffer]) { pass.run(dispatch, buffers.map(\.gpuAddress)) }
+            run(score, [logits, flags, scores, negated])
+            pass.barrier()
+            if blocks.isEmpty {
+                run(sort[0], [negated, order])
+            } else {
+                run(sort[0], [negated, blocks[0], blocks[1]])
+                pass.barrier()
+                run(sort[1], [blocks[2], blocks[0], blocks[1]])
+                pass.barrier()
+                run(sort[2], [blocks[2], blocks[0], blocks[1], blocks[3], order])
+            }
+            pass.barrier()
+            run(probability, [scores, order, probabilities])
+            pass.barrier()
+            run(sum, [probabilities, total])
+            run(scan, [probabilities, running])
+            pass.barrier()
+        }
+    }
+
     /// Both sorts against the CPU. Scores come in quarter steps, so most of them tie
     /// and the top-k edge falls inside a tie: the lower token must win.
     @MainActor
@@ -1981,9 +2268,6 @@ final class ExactKernelTests: XCTestCase {
             state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
             return Int(state >> 40)
         }
-        func read<T: BitwiseCopyable>(_ buffer: any MTLBuffer, _ count: Int) -> [T] {
-            unsafe Array(UnsafeBufferPointer(start: buffer.contents().assumingMemoryBound(to: T.self), count: count))
-        }
         enum Row { case ordinary, suppressed, infinite }
         var digests: [UInt64] = []
         for (vocabulary, constants, penalty) in [(2_048, ExactSampler.Constants.source, Float(1)), (3_072, .arrays, 1.05)] {
@@ -1991,7 +2275,7 @@ final class ExactKernelTests: XCTestCase {
             var digest: UInt64 = 0xCBF2_9CE4_8422_2325
             let parameters = try ExactParameters(runtime)
             let sampler = try ExactSampler(library, parameters, vocabulary: vocabulary, settings: settings, constants: constants)
-            let scratch = try sampler.makeScratch(runtime)
+            let steps = try SeparateDraw(library, parameters, vocabulary: vocabulary, settings, constants)
             let draws: [(UInt32, Row)] = [
                 (0, .ordinary), (.max, .ordinary), (0x1234_5678, .ordinary), (0x8000_0000, .ordinary),
                 (0xF000_0001, .ordinary), (0x9000_0000, .suppressed), (0x9000_0000, .infinite),
@@ -2009,11 +2293,13 @@ final class ExactKernelTests: XCTestCase {
                 let marks = try runtime.makeSharedBuffer(copying: flags), bits = try runtime.makeSharedBuffer(copying: [draw])
                 let out = try runtime.makeSharedBuffer(byteCount: 8)
                 try runtime.submitAndWait(
-                    temporaryBuffers: scratch.all + [logits, marks, bits, out, parameters.buffer]
+                    temporaryBuffers: steps.buffers + [logits, marks, bits, out, parameters.buffer]
                 ) { encoder, table in
+                    let pass = ExactPass(encoder: encoder, table: table)
+                    steps.encode(pass, logits: logits, flags: marks)
                     sampler.encode(
-                        ExactPass(encoder: encoder, table: table), scratch, logits: logits.gpuAddress,
-                        flags: marks.gpuAddress, bits: bits.gpuAddress, token: out.gpuAddress, point: out.gpuAddress + 4
+                        pass, logits: logits.gpuAddress, flags: marks.gpuAddress, bits: bits.gpuAddress,
+                        token: out.gpuAddress, point: out.gpuAddress + 4
                     )
                 }
                 let scores = zip(raw, flags).map { value, flag in
@@ -2021,12 +2307,12 @@ final class ExactKernelTests: XCTestCase {
                     if flag & 2 == 2 { x = x < 0 ? x * settings.repetitionPenalty : x / settings.repetitionPenalty }
                     return x / settings.temperature
                 }
-                XCTAssertEqual(read(scratch.scores, vocabulary), scores)
+                XCTAssertEqual(steps.scores.read(vocabulary), scores)
                 let order = (0 ..< vocabulary).sorted { (scores[$0], $1) > (scores[$1], $0) }
-                XCTAssertEqual(read(scratch.order, vocabulary) as [UInt32], order.map(UInt32.init), "\(vocabulary)")
+                XCTAssertEqual(steps.order.read(vocabulary) as [UInt32], order.map(UInt32.init), "\(vocabulary)")
                 XCTAssertEqual(scores[order[49]], scores[order[50]], "the edge must fall inside a tie")
 
-                let probabilities: [Float] = read(scratch.probabilities, vocabulary)
+                let probabilities: [Float] = steps.probabilities.read(vocabulary)
                 let kept = Set(order.prefix(50)), best = scores[order[0]]
                 for token in 0 ..< vocabulary {
                     // An infinite best score shares the weight between its equals. When
@@ -2035,14 +2321,14 @@ final class ExactKernelTests: XCTestCase {
                     let expected: Float = best.isInfinite ? (score == best ? 1 : 0) : exp(score - best)
                     XCTAssertEqual(probabilities[token], expected, accuracy: expected * 3e-7)
                 }
-                let running: [Float] = read(scratch.running, vocabulary), total = (read(scratch.total, 1) as [Float])[0]
+                let running: [Float] = steps.running.read(vocabulary), total = (steps.total.read(1) as [Float])[0]
                 let sum = probabilities.reduce(0, +)
                 XCTAssertEqual(total, sum, accuracy: sum * 1e-5)
                 XCTAssertEqual(running[0], 0)
                 XCTAssertEqual(running[vocabulary - 1] + probabilities[vocabulary - 1], sum, accuracy: sum * 1e-5)
                 let point = min(Float(draw) / constants.range.divisor, constants.range.ceiling) * total
-                XCTAssertEqual((read(out, 2) as [Float])[1], point)
-                let token = Int((read(out, 1) as [UInt32])[0])
+                XCTAssertEqual((out.read(2) as [Float])[1], point)
+                let token = Int((out.read(1) as [UInt32])[0])
                 XCTAssertEqual(token, (running.firstIndex { $0 > point } ?? vocabulary) - 1)
                 digest = Self.digest(digest, (probabilities + running + [total, point]).map(\.bitPattern))
             }
@@ -2054,6 +2340,109 @@ final class ExactKernelTests: XCTestCase {
         XCTAssertThrowsError(try ExactSampler(
             library, ExactParameters(runtime), vocabulary: 2_048, settings: .init(repetitionPenalty: 1.05), constants: .source
         ))
+    }
+
+    /// Scores and flags that are hard to draw from: ties, zeros of both signs, tiny numbers, infinite
+    /// ones and some that are no numbers.
+    private static func hardRows(_ vocabulary: Int, seed: UInt64) -> [(name: String, logits: [UInt16], flags: [UInt8])] {
+        var noise = Noise(seed)
+        func unit() -> Float { Float(noise.next()) / 4_294_967_296 }
+        // A few high scores over a wide floor, as a model gives them.
+        func score() -> Float { -12 + 9 * unit() + (unit() > 0.98 ? 14 * unit() : 0) }
+        func zero() -> Float { noise.next() % 2 == 0 ? -0.0 : 0 }
+        let kinds: [(String, (Int) -> Float)] = [
+            ("model", { _ in score() }), ("ties", { _ in Float(noise.next() % 41) / 4 - 5 }), ("equal", { _ in -1.5 }),
+            ("narrow", { _ in unit() * 0.02 }), ("one high", { $0 == vocabulary - 3 ? 40 : -10 }),
+            ("zeros at the edge", { _ in noise.next() % 60 == 0 ? 1 : zero() }),
+            // BF16 numbers below the smallest normal one, of both signs.
+            ("tiny", { _ in Float(bitPattern: ((noise.next() % 2) << 15 | noise.next() % 0x90) << 16) }),
+            ("infinite", { $0 % 40 == 7 ? .infinity : score() }), ("many infinite", { $0 % 7 == 3 ? .infinity : score() }),
+            ("minus infinite", { $0 % 3 == 0 ? -.infinity : score() }), ("some no numbers", { $0 % 50 == 9 ? .nan : score() }),
+            ("no numbers", { _ in .nan }),
+        ]
+        let flags: [(String, () -> UInt8)] = [
+            ("plain", { 0 }), ("spoken and suppressed", { [1, 2, 3, 0, 0, 0, 0, 0][Int(noise.next() % 8)] }),
+            ("few allowed", { noise.next() % 100 == 0 ? 0 : 1 }), ("none allowed", { 1 }),
+        ]
+        return kinds.enumerated().flatMap { index, kind in
+            // All flags for the scores of a model, two kinds of them for the others.
+            (index == 0 ? flags : [flags[0], flags[1 + index % 3]]).map { flag in
+                (
+                    "\(kind.0), \(flag.0)", (0 ..< vocabulary).map { UInt16(kind.1($0).bitPattern >> 16) },
+                    (0 ..< vocabulary).map { _ in flag.1() }
+                )
+            }
+        }
+    }
+
+    /// One kernel does the whole draw. It must give the token and the point of MLX's steps, also from
+    /// random bits next to a step of the running sum, where one other last bit changes the token.
+    @MainActor
+    func testJoinedDrawMatchesItsSeparateSteps() throws {
+        let library = try library(accelerator: false), runtime = library.runtime, count = 160
+        var noise = Noise(5)
+        let settings: [(Int, ExactSampler.Constants, ExactSampler.Settings)] = [
+            (2_048, .source, .init()), (3_072, .arrays, .init(repetitionPenalty: 1.05)),
+            (2_048, .source, .init(temperature: 0.37, topK: 1)),
+            (3_072, .arrays, .init(temperature: 1.6, topK: 1_000, repetitionPenalty: 1.3)),
+            (1_152, .arrays, .init(topK: 5_000, repetitionPenalty: 0.8)), (4_096, .arrays, .init(topK: 7)),
+        ]
+        for (index, (vocabulary, constants, setting)) in settings.enumerated() {
+            let range = constants.range
+            for row in Self.hardRows(vocabulary, seed: UInt64(17 + index)) {
+                try autoreleasepool {
+                    let p = try ExactParameters(runtime)
+                    let steps = try SeparateDraw(library, p, vocabulary: vocabulary, setting, constants)
+                    let logits = try runtime.makeSharedBuffer(copying: row.logits)
+                    let flags = try runtime.makeSharedBuffer(copying: row.flags)
+                    try runtime.submitAndWait(temporaryBuffers: steps.buffers + [logits, flags, p.buffer]) { encoder, table in
+                        steps.encode(ExactPass(encoder: encoder, table: table), logits: logits, flags: flags)
+                    }
+                    let running: [Float] = steps.running.read(vocabulary), total = (steps.total.read(1) as [Float])[0]
+                    var draws: [UInt32] = [0, 1, .max, .max - 1, 0x8000_0000]
+                    var edges = (1 ..< vocabulary).filter { running[$0] != running[$0 - 1] && total.isFinite }
+                    while !edges.isEmpty, draws.count < count - 40 {
+                        let edge = running[edges.remove(at: Int(noise.next()) % edges.count)]
+                        let middle = Double(edge) / Double(total) * Double(range.divisor), size = max(1, middle / 16_777_216)
+                        for step in -2 ... 2 { draws.append(UInt32(min(max(middle + Double(step) * size, 0), 4_294_967_295))) }
+                    }
+                    while draws.count < count { draws.append(noise.next()) }
+
+                    let bits = try runtime.makeSharedBuffer(copying: draws)
+                    // The tokens, then the points.
+                    let expected = try runtime.makeSharedBuffer(byteCount: count * 8)
+                    let actual = try runtime.makeSharedBuffer(byteCount: count * 8)
+                    let sampler = try ExactSampler(library, p, vocabulary: vocabulary, settings: setting, constants: constants)
+                    let search = try ExactDispatch(
+                        library.pipeline("separate_search"),
+                        [(5, try p.add([UInt32(vocabulary), range.divisor.bitPattern, range.ceiling.bitPattern]))],
+                        threads: (count, 1, 1), per: (32, 1, 1)
+                    )
+                    try runtime.submitAndWait(
+                        temporaryBuffers: steps.buffers + [logits, flags, bits, expected, actual, p.buffer]
+                    ) { encoder, table in
+                        let pass = ExactPass(encoder: encoder, table: table)
+                        pass.run(search, [
+                            steps.running.gpuAddress, steps.total.gpuAddress, expected.gpuAddress,
+                            expected.gpuAddress.floats(count), bits.gpuAddress,
+                        ])
+                        for draw in 0 ..< count {
+                            sampler.encode(
+                                pass, logits: logits.gpuAddress, flags: flags.gpuAddress, bits: bits.gpuAddress.floats(draw),
+                                token: actual.gpuAddress.floats(draw), point: actual.gpuAddress.floats(count + draw)
+                            )
+                        }
+                    }
+                    let name = "\(vocabulary), \(setting.topK) kept, \(row.name)"
+                    XCTAssertEqual(actual.read(count) as [UInt32], expected.read(count), name)
+                    // Points that are no numbers have no fixed bits.
+                    func points(_ buffer: any MTLBuffer) -> [UInt32] {
+                        (buffer.read(count, atByte: count * 4) as [Float]).map { $0.isNaN ? 0x7FC0_0000 : $0.bitPattern }
+                    }
+                    XCTAssertEqual(points(actual), points(expected), name)
+                }
+            }
+        }
     }
 
     // MARK: - Predictor
@@ -2491,7 +2880,7 @@ final class ExactKernelTests: XCTestCase {
         XCTAssertEqual(try generator(frames: 0).run(input, seed: 7).frames, [])
 
         // The key and value cache has to grow in this take while the frame before is still on the GPU.
-        let long = clone(text: 240, frames: 5, language: 46, speaker: nil)
+        let long = clone(text: 112, frames: 5, language: 46, speaker: nil)
         XCTAssertEqual(try prompt.build(long).rows, ExactTalker.cacheStep - 1)
         for wait in [0, 1] {
             try free.start(long, seed: 7)
@@ -2511,7 +2900,8 @@ final class ExactKernelTests: XCTestCase {
         let runtime = library.runtime, url = try Self.writeSyntheticDecoder()
         defer { try? FileManager.default.removeItem(at: url) }
         let weights = try MappedSafetensors(file: SafetensorsFile(url: url), device: runtime.device, tensorPrefix: "decoder.")
-        let decoder = try ExactMimiDecoder(weights: weights, library: library)
+        // Both caches grow while the other part works, this one several times and the Talker's in the Clone.
+        let decoder = try ExactMimiDecoder(weights: weights, library: library, cacheStep: 8)
         func generator(end: Int) throws -> ExactGenerator {
             try ExactGenerator(
                 engine: try talkerEngine(runtime, vocabulary: 3_072, endToken: end, predictorHeads: 15), library: library,
@@ -2524,7 +2914,7 @@ final class ExactKernelTests: XCTestCase {
             ExactPrompt.Request(role: Self.role, text: text, language: 46, speaker: speaker)
         }
         let requests = [
-            request(.whole(turn), .token(17)), request(.streamed(turn), nil), request(.clone(script(40), codes: voice), nil),
+            request(.whole(turn), .token(17)), request(.streamed(turn), nil), request(.clone(script(100), codes: voice), nil),
         ]
         /// Speaks every request and compares it with frames and decoding steps that ran alone.
         func check(_ generator: ExactGenerator) throws -> (speech: ExactSpeech, outputs: [ExactGenerator.Output]) {

@@ -313,9 +313,11 @@ final class AudioSealMetal4Tests: XCTestCase {
         return url
     }
 
-    /// The shipped file has `latentTaps: 7`. The golden values above came from 3.
+    /// The shipped file has `latentTaps: 7`. The golden values above came from 3. The tensors begin `start` bytes
+    /// after a multiple of 16. In the shipped file 52 of the 73 begin two bytes after a multiple of four.
     static func makeSyntheticAudioSealSafetensors(
         latentTaps: Int = 3,
+        start: Int = 0,
         omitting omitted: String? = nil,
         corruptShapeFor: String? = nil,
         overrideDtypeFor: (name: String, dtype: String)? = nil
@@ -393,7 +395,7 @@ final class AudioSealMetal4Tests: XCTestCase {
         }
         addConv("decoder.model.15", cOut: 1, cIn: 32, k: 7)
 
-        // Assemble 16B-aligned safetensors binary.
+        // Assemble the safetensors binary.
         var headerMap: [String: Any] = [:]
         var payload = Data()
         for entry in entries {
@@ -407,7 +409,7 @@ final class AudioSealMetal4Tests: XCTestCase {
             ]
         }
         var headerData = try JSONSerialization.data(withJSONObject: headerMap, options: [.sortedKeys])
-        let pad = (16 - ((8 + headerData.count) % 16)) % 16
+        let pad = (16 + start - ((8 + headerData.count) % 16)) % 16
         if pad > 0 {
             headerData.append(Data(repeating: 0x20, count: pad))
         }

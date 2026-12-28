@@ -241,10 +241,20 @@ extension ExactLayerBuilder {
     }
 }
 
-/// A filter to put in MLX's order, `[output, tap, input]`, from the order of its file.
+/// A filter to put in MLX's order, `[output, tap, input]`, and in FP32, from the order of its file.
 struct ExactFilter {
     let source, target: UInt64
     let outputs, taps, inputs, outputStride, inputStride: Int
+    /// The file holds FP16.
+    var isHalf = false
+
+    /// FP16 values that keep their order.
+    static func vector(from source: UInt64, to target: UInt64, count: Int) -> ExactFilter {
+        ExactFilter(
+            source: source, target: target, outputs: 1, taps: 1, inputs: count, outputStride: 0, inputStride: 1,
+            isHalf: true
+        )
+    }
 }
 
 extension ExactPass {
@@ -252,7 +262,7 @@ extension ExactPass {
         for filter in filters {
             try run(
                 ExactDispatch(
-                    library.pipeline("vocello_exact_order_filter"),
+                    library.pipeline("vocello_exact_order_filter" + (filter.isHalf ? "_half" : "")),
                     [(2, try parameters.add([UInt32(filter.outputStride), UInt32(filter.inputStride)]))],
                     threads: (filter.inputs, filter.taps, filter.outputs), per: (64, 1, 4)
                 ),

@@ -73,8 +73,9 @@ warm takes for each engine and mode, in two rounds of opposite order. Built-in /
   which takes 69 ms for 2.5 seconds of voice and 1.5 seconds for 60. Later takes need less than 3 ms.
 - The Talker took 42 percent of the time, the predictor 38, the decoder 14 and the watermark 4.
 - On December 28 each frame became one GPU submission, with two on the GPU at a time and the decoder beside them. Then the
-  decoder's steps were joined in fewer kernels. In exploratory runs the same takes needed 8 to 11 percent less time, and
-  peaked at 205 to 246 MB. The table will be measured again with the final kernels.
+  decoder's steps were joined in fewer kernels. Last, the watermark stopped keeping its weights, the caches grew one buffer
+  at a time and each random draw became one kernel. In exploratory runs the same takes needed 10 to 12 percent less time,
+  and peaked at 129 to 152 MB. The table will be measured again with the final kernels.
 - Energy needs an administrator tool and was not measured. The iPhone was not measured.
 
 ### Chips with and without neural accelerators

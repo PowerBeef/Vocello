@@ -80,8 +80,7 @@ final class ExactPredictor {
             library, parameters, vocabulary: shape.cpVocabSize, settings: settings, constants: .source
         )
         work = try Workspace(
-            engine.runtime, shape, passes: passes, capacity: capacity,
-            parts: max(first.partBytes, next.partBytes), sampler: sampler
+            engine.runtime, shape, passes: passes, capacity: capacity, parts: max(first.partBytes, next.partBytes)
         )
         fixed = [parameters.buffer, mask]
         residency = try engine.runtime.makeResidencySet(
@@ -204,7 +203,7 @@ final class ExactPredictor {
             out: index == 0 ? work.logits.gpuAddress : scores, parts: work.parts?[0].gpuAddress
         )])
         sampler.encode(
-            pass, work.sampling, logits: scores, flags: work.flags.gpuAddress,
+            pass, logits: scores, flags: work.flags.gpuAddress,
             bits: bits, token: code, point: work.points.gpuAddress + UInt64(index * 4)
         )
         pass.run(takeCode, [code, embeddings[index], work.input.gpuAddress, work.total.gpuAddress])
@@ -283,12 +282,11 @@ extension ExactPredictor {
         let total, bits, codes, points, flags: any MTLBuffer
         let keys, values: [any MTLBuffer]
         let parts: [any MTLBuffer]?
-        let sampling: ExactSampler.Scratch
         let buffers: [any MTLBuffer]
 
         init(
             _ runtime: Metal4Runtime, _ shape: Metal4TalkerEngine.Configuration,
-            passes: Int, capacity: Int, parts partBytes: Int, sampler: ExactSampler
+            passes: Int, capacity: Int, parts partBytes: Int
         ) throws {
             var all: [any MTLBuffer] = []
             func make(_ label: String, _ bytes: Int) throws -> any MTLBuffer {
@@ -321,8 +319,7 @@ extension ExactPredictor {
             keys = try (0 ..< shape.cpNumLayers).map { _ in try make("Keys", capacity * keyWidth * 2) }
             values = try (0 ..< shape.cpNumLayers).map { _ in try make("Values", capacity * keyWidth * 2) }
             parts = partBytes == 0 ? nil : try (0 ..< 3).map { _ in try make("Parts", partBytes) }
-            sampling = try sampler.makeScratch(runtime)
-            buffers = all + sampling.all
+            buffers = all
         }
     }
 }

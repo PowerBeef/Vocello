@@ -88,7 +88,7 @@ final class ExactMimiDecoder {
     private let fixed: [any MTLBuffer]
 
     init(
-        weights: MappedSafetensors, library: ExactKernelLibrary, cacheStep: Int = 256, voiceLimits: VoiceLimits = .shipped
+        weights: MappedSafetensors, library: ExactKernelLibrary, cacheStep: Int = 128, voiceLimits: VoiceLimits = .shipped
     ) throws {
         self.library = library
         self.voiceLimits = voiceLimits
@@ -169,8 +169,8 @@ final class ExactMimiDecoder {
         guard !take.isEmpty else { return [] }
         defer { reset() }
         let codes = voice + take
-        // Growing step by step would hold the old and the new cache at once.
-        try autoreleasepool { try cache.reserve(codes.count, keeping: 0) }
+        // The size is known, so the cache does not have to grow.
+        try cache.reserve(codes.count, keeping: 0)
         var samples: [Float] = []
         samples.reserveCapacity(take.count * Self.samplesPerFrame)
         for count in Self.referenceSteps(codes.count) {
@@ -200,9 +200,9 @@ final class ExactMimiDecoder {
         offset = voice.codes.count
     }
 
-    /// Decodes the next step, given as the 16 codes of each frame. An error before the
-    /// GPU starts leaves the state as it was. After a later one the runtime refuses all
-    /// work, so the decoder cannot continue from a state that is half written.
+    /// Decodes the next step, given as the 16 codes of each frame. Codes that it refuses leave
+    /// the state as it was. After any other error the state can be lost, so start again with
+    /// `reset`. The decoder refuses to continue from a cache that is gone.
     func decode(_ frames: [[UInt32]]) throws -> [Float] {
         try begin(frames)
         return try finish()
@@ -227,6 +227,8 @@ final class ExactMimiDecoder {
     }
 
     private func beginInPool(_ frames: [[UInt32]]) throws {
+        // After a timeout the GPU can still use the buffers that this step would replace.
+        try runtime.requireNotPoisoned()
         let count = frames.count
         guard running == nil else {
             throw Metal4Error.invalidInput("The exact speech decoder takes one step at a time.")
@@ -407,8 +409,8 @@ extension ExactMimiDecoder {
             }
             func tensor(_ name: String, _ shape: [Int]) throws -> UInt64 {
                 let view = try weights.tensor("decoder.\(name)")
-                guard view.dtype == .f32, view.shape == shape else {
-                    throw Metal4Error.invalidSafetensors("A speech decoder tensor has an unexpected shape.")
+                guard view.dtype == .f32, view.shape == shape, view.isAligned(to: 4) else {
+                    throw Metal4Error.invalidSafetensors("A speech decoder tensor has an unexpected type, shape or place.")
                 }
                 return try weights.gpuAddress(for: view)
             }

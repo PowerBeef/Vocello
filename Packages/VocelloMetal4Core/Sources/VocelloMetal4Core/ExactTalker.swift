@@ -20,7 +20,7 @@ final class ExactTalker {
         let logits: [UInt16]
     }
 
-    static let cacheStep = 256
+    static let cacheStep = 128
 
     private let engine: Metal4TalkerEngine
     private let library: ExactKernelLibrary

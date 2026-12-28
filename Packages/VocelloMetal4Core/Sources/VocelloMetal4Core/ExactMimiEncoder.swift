@@ -138,8 +138,8 @@ extension ExactMimiEncoder {
 
             func tensor(_ name: String, _ shape: [Int]) throws -> UInt64 {
                 let view = try weights.tensor(prefix + name)
-                guard view.dtype == .f32, view.shape == shape else {
-                    throw Metal4Error.invalidSafetensors("A speech encoder tensor has an unexpected shape.")
+                guard view.dtype == .f32, view.shape == shape, view.isAligned(to: 4) else {
+                    throw Metal4Error.invalidSafetensors("A speech encoder tensor has an unexpected type, shape or place.")
                 }
                 return try weights.gpuAddress(for: view)
             }

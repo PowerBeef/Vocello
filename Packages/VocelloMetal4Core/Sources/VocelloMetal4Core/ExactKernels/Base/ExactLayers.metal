@@ -301,15 +301,21 @@ struct ExactOrderParams {
     uint inputStride;
 };
 
-/// A filter from the file's order to [output, tap, input].
-kernel void vocello_exact_order_filter(
-    device const float* x [[buffer(0)]],
+/// A filter from the file's order to [output, tap, input], in FP32.
+template <typename T>
+[[kernel]] void exact_order_filter(
+    device const T* x [[buffer(0)]],
     device float* out [[buffer(1)]],
     constant ExactOrderParams& p [[buffer(2)]],
     uint3 pos [[thread_position_in_grid]],
     uint3 size [[threads_per_grid]]) {
-    out[(pos.z * size.y + pos.y) * size.x + pos.x] = x[pos.z * p.outputStride + pos.x * p.inputStride + pos.y];
+    out[(pos.z * size.y + pos.y) * size.x + pos.x] = float(x[pos.z * p.outputStride + pos.x * p.inputStride + pos.y]);
 }
+
+// clang-format off
+instantiate_kernel("vocello_exact_order_filter", exact_order_filter, float)
+instantiate_kernel("vocello_exact_order_filter_half", exact_order_filter, half)
+// clang-format on
 
 // MARK: - Watermark
 
@@ -350,24 +356,44 @@ kernel void vocello_exact_pad(
     out[i] = value;
 }
 
-/// One step of a recurrent layer. Each input holds the input, forget, value and
-/// output gates one after the other.
-kernel void vocello_exact_recur(
-    device const float* projected [[buffer(0)]],
-    device const float* recurrent [[buffer(1)]],
-    device float* cell [[buffer(2)]],
-    device float* out [[buffer(3)]],
-    uint i [[thread_position_in_grid]],
-    uint width [[threads_per_grid]]) {
-    float take = Sigmoid()(projected[i] + recurrent[i]);
-    float keep = Sigmoid()(projected[width + i] + recurrent[width + i]);
-    float value = Tanh()(projected[2 * width + i] + recurrent[2 * width + i]);
-    float show = Sigmoid()(projected[3 * width + i] + recurrent[3 * width + i]);
-    float kept = keep * cell[i];
+/// One row of a recurrent layer with 512 units: MLX's product of the row before with the weights of all
+/// gates, then the gates. A SIMD group computes one unit. Each lane adds four columns of every 128, then the
+/// lanes are added, as in MLX's kernel. The weights stay in the FP16 of their file. In FP32 they would not
+/// fit the cache of the GPU, and take four times as long.
+[[kernel, max_total_threads_per_threadgroup(32)]] void vocello_exact_recur(
+    device const half* weight [[buffer(0)]],
+    device const float* before [[buffer(1)]],
+    device const float* projected [[buffer(2)]],
+    device float* cell [[buffer(3)]],
+    device float* out [[buffer(4)]],
+    uint unit [[threadgroup_position_in_grid]],
+    ushort lane [[thread_index_in_simdgroup]]) {
+    constexpr int width = 512;
+    // The input, forget, value and output gates lie one after the other.
+    const int4 rows = int4(0, 1, 2, 3) * width + int(unit);
+    float4 sums = 0;
+    for (int first = lane * 4; first < width; first += 128) {
+        _Pragma("clang loop unroll(full)")
+        for (int i = first; i < first + 4; i++) {
+            const float4 factors = float4(
+                weight[rows.x * width + i], weight[rows.y * width + i], weight[rows.z * width + i],
+                weight[rows.w * width + i]);
+            sums = fma(factors, before[i], sums);
+        }
+    }
+    _Pragma("clang loop unroll(full)")
+    for (ushort n = 16; n >= 1; n >>= 1) { sums += simd_shuffle_down(sums, n); }
+    if (lane > 0) { return; }
+
+    float take = Sigmoid()(projected[rows.x] + sums.x);
+    float keep = Sigmoid()(projected[rows.y] + sums.y);
+    float value = Tanh()(projected[rows.z] + sums.z);
+    float show = Sigmoid()(projected[rows.w] + sums.w);
+    float kept = keep * cell[unit];
     float added = take * value;
     float next = kept + added;
-    cell[i] = next;
-    out[i] = show * Tanh()(next);
+    cell[unit] = next;
+    out[unit] = show * Tanh()(next);
 }
 
 // MARK: - Speaker encoder

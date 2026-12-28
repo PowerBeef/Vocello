@@ -66,7 +66,6 @@ final class ExactGenerator {
     private let talker: ExactTalker
     private let predictor: ExactPredictor
     private let sampler: ExactSampler
-    private let scratch: ExactSampler.Scratch
     /// Copies one row, and adds two.
     private let copyRow, addRows: ExactDispatch
     /// One byte for each token: 1 cannot be drawn, 2 was spoken and is penalised.
@@ -93,7 +92,6 @@ final class ExactGenerator {
         self.predictor = predictor
         let parameters = try ExactParameters(runtime)
         sampler = try ExactSampler(library, parameters, vocabulary: vocabulary, settings: settings.talker, constants: .arrays)
-        scratch = try sampler.makeScratch(runtime)
         copyRow = try ExactDispatch(
             library.pipeline("vocello_exact_take_rows"), [(3, try parameters.add([UInt32(width), 0]))],
             threads: (width, 1, 1), per: (256, 1, 1)
@@ -108,7 +106,7 @@ final class ExactGenerator {
                 codes: try runtime.makeSharedBuffer(byteCount: (2 + predictor.passes) * 4, label: "Exact.Generator.Codes")
             )
         }
-        fixed = scratch.all + slots.flatMap(\.buffers) + [flags, parameters.buffer]
+        fixed = slots.flatMap(\.buffers) + [flags, parameters.buffer]
         residency = try runtime.makeResidencySet(buffers: fixed, label: "Exact.Generator")
         runtime.attachResidencySet(residency)
     }
@@ -232,7 +230,7 @@ final class ExactGenerator {
             let first = slot.codes.gpuAddress, table = prompt.firstCodes.address
             pass.run(copyRow, [zero, hidden, predictor.input])
             sampler.encode(
-                pass, scratch, logits: logits, flags: flags.gpuAddress, bits: slot.bits.gpuAddress,
+                pass, logits: logits, flags: flags.gpuAddress, bits: slot.bits.gpuAddress,
                 token: first, point: first + UInt64(1 + predictor.passes) * 4
             )
             pass.run(mark, [first, flags.gpuAddress])

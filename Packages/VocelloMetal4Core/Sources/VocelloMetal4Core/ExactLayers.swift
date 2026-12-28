@@ -202,29 +202,58 @@ final class ExactKeyValueCache {
         (residency, keys, values, capacity) = (nil, [], [], 0)
     }
 
-    /// Makes room for `rows` in all, and keeps the first `used`.
+    /// Makes room for `rows` in all, and keeps the first `used`. The GPU must have finished with
+    /// this cache, but other work can be running.
+    ///
+    /// Each buffer gives its old memory back before the next one grows, so the old and the new
+    /// cache are never there together. After an error the cache is empty and keeps nothing.
     func reserve(_ rows: Int, keeping used: Int) throws {
         guard rows > capacity else { return }
+        guard used <= capacity else {
+            throw Metal4Error.invalidInput("The exact cache lost its rows in an error.")
+        }
+        if used == 0 { reset() }
         let room = (rows + step - 1) / step * step
-        func grow(_ old: [any MTLBuffer], _ label: String) throws -> [any MTLBuffer] {
-            try (0 ..< layers).map { layer in
+        do {
+            // The set stays the same, because one that is detached beside other work keeps its buffers
+            // until that work ends.
+            let set = try residency ?? runtime.makeResidencySet(buffers: [], label: "Exact.Cache")
+            runtime.attachResidencySet(set)
+            residency = set
+            try grow(&keys, "Exact.Keys", in: set, to: room, keeping: used)
+            try grow(&values, "Exact.Values", in: set, to: room, keeping: used)
+            capacity = room
+        } catch {
+            reset()
+            throw error
+        }
+    }
+
+    private func grow(
+        _ buffers: inout [any MTLBuffer], _ label: String, in set: any MTLResidencySet, to room: Int, keeping used: Int
+    ) throws {
+        for layer in 0 ..< layers {
+            // A buffer whose contents are touched stays in the surrounding pool.
+            try autoreleasepool {
                 let buffer = try runtime.makeSharedBuffer(byteCount: heads * room * rowBytes, label: label)
-                guard !old.isEmpty else { return buffer }
-                for head in 0 ..< heads {
-                    _ = unsafe memcpy(
-                        buffer.contents().advanced(by: head * room * rowBytes),
-                        old[layer].contents().advanced(by: head * capacity * rowBytes),
-                        used * rowBytes
-                    )
+                set.addAllocation(buffer)
+                if used == 0 {
+                    buffers.append(buffer)
+                } else {
+                    for head in 0 ..< heads {
+                        _ = unsafe memcpy(
+                            buffer.contents().advanced(by: head * room * rowBytes),
+                            buffers[layer].contents().advanced(by: head * capacity * rowBytes),
+                            used * rowBytes
+                        )
+                    }
+                    set.removeAllocation(buffers[layer])
+                    buffers[layer] = buffer
                 }
-                return buffer
+                // Until then the set holds the old buffer.
+                set.commit()
             }
         }
-        let grownKeys = try grow(keys, "Exact.Keys"), grownValues = try grow(values, "Exact.Values")
-        let set = try runtime.makeResidencySet(buffers: grownKeys + grownValues, label: "Exact.Cache")
-        if let residency { runtime.detachResidencySet(residency) }
-        runtime.attachResidencySet(set)
-        (residency, keys, values, capacity) = (set, grownKeys, grownValues, room)
     }
 
     /// The size of what `copy` returns.

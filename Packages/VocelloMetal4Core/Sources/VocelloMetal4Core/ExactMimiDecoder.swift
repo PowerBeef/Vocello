@@ -86,6 +86,11 @@ final class ExactMimiDecoder {
     /// GPU starts leaves the state as it was. After a later one the runtime refuses all
     /// work, so the decoder cannot continue from a state that is half written.
     func decode(_ frames: [[UInt32]]) throws -> [Float] {
+        // A temporary buffer that is read or filled stays in the surrounding pool.
+        try autoreleasepool { try decodeInPool(frames) }
+    }
+
+    private func decodeInPool(_ frames: [[UInt32]]) throws -> [Float] {
         let count = frames.count
         guard (1 ... Self.largestStep).contains(count) else {
             throw Metal4Error.invalidInput("The exact speech decoder takes 1 to \(Self.largestStep) frames.")

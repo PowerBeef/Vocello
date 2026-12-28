@@ -77,6 +77,11 @@ final class ExactTalker {
 
     /// Runs `rows` BF16 embeddings after everything already in the cache.
     func run(embeddings: [UInt16], rows: Int) throws -> Output {
+        // A temporary buffer that is read or filled stays in the surrounding pool.
+        try autoreleasepool { try runInPool(embeddings: embeddings, rows: rows) }
+    }
+
+    private func runInPool(embeddings: [UInt16], rows: Int) throws -> Output {
         let shape = engine.configuration
         guard rows > 0, embeddings.count == rows * shape.hiddenSize else {
             throw Metal4Error.shapeMismatch("Exact Talker embeddings do not match their row count.")

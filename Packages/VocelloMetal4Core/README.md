@@ -77,6 +77,8 @@ The engine does not call this path yet, and no app or packaged CLI contains its 
   the softmax changes at 43.7. `ExactMimiEncoder`
   runs its convolutions in parts of 3.84 seconds with the kernels of the whole, which needs less memory.
   In memory they keep 48 MB of FP32 speaker weights and 54 MB of reordered filters.
+- Swift leaves a buffer in the surrounding autorelease pool when `contents()` is called. Every part that reads or fills
+  temporary buffers therefore has a pool of its own, or a long reading would keep them all.
 - An error before the GPU starts leaves the decoder's state unchanged. After a GPU failure the runtime
   refuses all work, so a new runtime and decoder are needed.
 

@@ -31,9 +31,13 @@ final class ExactSpeakerEncoder {
     init(weights: MappedSafetensors, library: ExactKernelLibrary) throws {
         self.library = library
         runtime = library.runtime
-        network = try Network(weights, library.runtime)
-        window = try library.runtime.makeSharedBuffer(copying: Self.hann(), label: "Exact.SpeakerWindow")
-        filters = try library.runtime.makeSharedBuffer(copying: Self.melFilters(), label: "Exact.SpeakerFilters")
+        (network, window, filters) = try autoreleasepool {
+            (
+                try Network(weights, library.runtime),
+                try library.runtime.makeSharedBuffer(copying: Self.hann(), label: "Exact.SpeakerWindow"),
+                try library.runtime.makeSharedBuffer(copying: Self.melFilters(), label: "Exact.SpeakerFilters")
+            )
+        }
         residency = try library.runtime.makeResidencySet(
             buffers: [network.weights, window, filters], label: "Exact.Speaker"
         )
@@ -44,6 +48,11 @@ final class ExactSpeakerEncoder {
 
     /// The vector of a trimmed 24 kHz reference.
     func embed(_ samples: [Float]) throws -> [Float] {
+        // A temporary buffer that is read or filled stays in the surrounding pool.
+        try autoreleasepool { try embedInPool(samples) }
+    }
+
+    private func embedInPool(_ samples: [Float]) throws -> [Float] {
         guard Self.sampleRange.contains(samples.count), samples.allSatisfy(\.isFinite) else {
             throw Metal4Error.invalidInput("The exact speaker encoder does not support this reference.")
         }

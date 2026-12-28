@@ -17,7 +17,7 @@ then `0a63f634` (November 16 to 25), `3eeed981` (October 26 to November 15), `20
 
 ## Resume now
 
-### December 27, 2026 · The exact path matches 3.2.1 in ten languages and in long texts, on one Mac
+### December 27, 2026 · The exact path matches 3.2.1 on one Mac, is faster and uses a fifth of its memory
 
 [R400-10](ROADMAP.md) is the sole objective: reproduce shipped 3.2.1 MLX speech sample for sample
 on native Metal 4 and keep the Metal 4 speed, memory and energy advantages. The reference includes
@@ -57,12 +57,23 @@ delivered recordings.
 - **Kernels.** They are MLX's own source, compiled ahead of time and dispatched through Metal 4. The
   [package guide](../Packages/VocelloMetal4Core/README.md#exact-321-kernels) lists the build settings
   and choices that decide the result. The decoder keeps about 223 MB of reordered filters in memory.
+- **Speed on this Mac.** For the same reading the exact path needs 12 to 14 percent less time than signed 3.2.1. It does not
+  run Fast QC or write a file yet. With all the time that 3.2.1 spends after its last chunk added, 6 to 8 percent remain.
+  Per second of audio it needs 6 to 11 percent more than the current engine, or 13 to 19 with the same addition. The GPU
+  works 94 percent of the time, so only faster kernels would help much. See the
+  [table](reference/claude-takeover-plan.md#cost-of-the-exact-path-on-the-mac).
+- **Memory on this Mac.** The peak footprint in warm takes is 451 to 504 MB, against 2.3 to 3.1 GB for 3.2.1 and 291 to 307 MB
+  for the current engine. The exact path first kept its temporary buffers until its caller returned, 944 MB after five takes.
+  Each part now releases them, and a test covers every part.
+- **macOS 27.3.1.** The update was installed after the comparisons above. 3.2.1 repeats its readings on it, and the exact path
+  still matches: 70 of 70 readings in the speed study, and again the 30 in ten languages.
 - **Where it runs.** Nothing calls this path yet. Its shader bundles are built beside the
   development CLI only. The apps and the packaged CLI are unchanged.
 - **Limits.** An imitated chip has the arithmetic of this M6, so no older Mac and no iPhone has confirmed anything
   yet. Token lists and the split into segments were prepared outside the engine. Each language has few readings. Not
-  compared: takes without streaming (`--no-stream`, `vocello batch`). Speed, memory and energy are not measured.
-- **Next.** Run the exact path on the iPhone 17 Pro, then measure speed, memory and energy. The maintainer
+  compared: takes without streaming (`--no-stream`, `vocello batch`). Energy is not measured, and speed and memory only on
+  this Mac.
+- **Next.** Run the exact path on the iPhone 17 Pro and measure its speed and memory there. The maintainer
   wants the neural accelerators used wherever a device has them, and older devices supported.
 - **Decisions the maintainer still holds.** Whether an exact match can replace an RF-57 screen, and
   when the product switches to the exact path.
@@ -76,7 +87,7 @@ delivered recordings.
 - **Saved evidence.** All 8,122 entries in 45 parity studies verified on December 26. Keep
   `r400-10-recorder-dec26-02`, `-03` and `-04` (every recorded 3.2.1 operation),
   `r400-10-aot-dec26-04` (kernel replays), `r400-10-port-dec26-01` to `-09` (each ported part, free
-  runs, and in `-07` the 3.2.1 codes), `r400-10-port-dec27-01` to `-19` (decoder steps, text to finished audio, new voices, the other modes, other chips, languages, long texts, then takes over 81 seconds),
+  runs, and in `-07` the 3.2.1 codes), `r400-10-port-dec27-01` to `-20` (decoder steps, text to finished audio, new voices, the other modes, other chips, languages, long texts, takes over 81 seconds, then the languages again on macOS 27.3.1), `r400-10-speed-dec27-01` (speed and memory),
   `r400-10-f0-text-body-dec24-01` (saved arrays and the latest `metal.patch` and `mlx.patch`),
   `r400-10-f0-three-dec24-01` (predictor control), `r400-10-f0-text-wide-dec24-01/wide.patch` and
   [both archive sets](reference/privacy-storage.md#safe-cleanup-and-recovery).
@@ -84,8 +95,9 @@ delivered recordings.
   2.47 GiB of the 5 GiB budget. The tagged package seed is
   `build/private/qc/r400-10-f0-layers-dec23-01/mlx`. A cold build needs 23 GiB free. Check
   `scripts/dev.sh storage` first.
-- **CI.** The last recorded run, at `1f3bfff6`,
-  [passed](https://github.com/PowerBeef/Vocello/actions/runs/52066884459). Reruns need explicit approval.
+- **CI.** The last recorded run, at `8d128ce9`,
+  [passed](https://github.com/PowerBeef/Vocello/actions/runs/52197174426) with the website checks skipped. Reruns need
+  explicit approval.
 - **Device.** No phone is needed now. Reuse compatible device baselines.
 - **Open causes.** Korean omissions and Mandarin slowdown remain unexplained. See the
   [root cause classifications](reference/metal4-speech-root-causes.md) and the

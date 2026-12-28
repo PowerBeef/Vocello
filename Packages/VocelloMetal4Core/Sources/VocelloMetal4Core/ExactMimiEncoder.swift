@@ -37,6 +37,11 @@ final class ExactMimiEncoder {
 
     /// The 16 codes of each frame of a trimmed 24 kHz reference.
     func encode(_ samples: [Float]) throws -> [[UInt32]] {
+        // A temporary buffer that is read or filled stays in the surrounding pool.
+        try autoreleasepool { try encodeInPool(samples) }
+    }
+
+    private func encodeInPool(_ samples: [Float]) throws -> [[UInt32]] {
         guard ExactSpeakerEncoder.sampleRange.contains(samples.count), samples.allSatisfy(\.isFinite) else {
             throw Metal4Error.invalidInput("The exact speech encoder does not support this reference.")
         }

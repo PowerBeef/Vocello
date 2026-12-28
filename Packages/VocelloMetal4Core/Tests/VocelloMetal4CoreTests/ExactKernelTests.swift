@@ -1468,6 +1468,87 @@ final class ExactKernelTests: XCTestCase {
         checkDigests([Self.digest(0xCBF2_9CE4_8422_2325, runs[1].flatMap { $0 })], [4_771_938_754_263_119_513])
     }
 
+    /// Reading or filling a buffer leaves it in the caller's autorelease pool, so every
+    /// part needs a pool of its own. Otherwise a long reading keeps all its temporary buffers.
+    @MainActor
+    func testEveryPartReleasesItsTemporaryBuffers() throws {
+        let library = try library(accelerator: false), runtime = library.runtime
+        let engine = try talkerEngine(runtime, vocabulary: 3_072, endToken: 2_150)
+        let files = try [
+            Self.writeSyntheticDecoder(), Self.writeSyntheticEncoder(),
+            AudioSealMetal4Tests.makeSyntheticAudioSealSafetensors(latentTaps: 7),
+            SpeakerEncoderMetal4Tests.makeSyntheticSpeakerEncoder(
+                encDim: 2_048, hiddenChannels: 512, seChannels: 128, attnChannels: 128, torchLayout: false
+            ),
+        ]
+        defer { for file in files { try? FileManager.default.removeItem(at: file) } }
+        let prompt = try ExactPrompt(engine: engine, library: library, config: Self.promptConfig)
+        let talker = try ExactTalker(engine: engine, library: library)
+        let predictor = try ExactPredictor(engine: engine, library: library, settings: .init())
+        let generator = try ExactGenerator(
+            engine: engine, library: library, config: Self.promptConfig, settings: .init(maximumFrames: 8)
+        )
+        let decoder = try ExactMimiDecoder(
+            weights: MappedSafetensors(file: SafetensorsFile(url: files[0]), device: runtime.device, tensorPrefix: "decoder."),
+            library: library
+        )
+        let codecWeights = try MappedSafetensors(url: files[1], device: runtime.device)
+        let speakerWeights = try MappedSafetensors(url: files[3], device: runtime.device)
+        let encoder = try ExactMimiEncoder(weights: codecWeights, library: library)
+        let seal = try ExactAudioSeal(weightsURL: files[2], library: library)
+        let speaker = try ExactSpeakerEncoder(weights: speakerWeights, library: library)
+
+        let input = clone(frames: 5, language: 46, speaker: nil), start = try prompt.build(input)
+        let row = [UInt16](repeating: 0x3F80, count: engine.configuration.hiddenSize)
+        var noise = Noise(21)
+        let codes = (0 ..< 8).map { _ in (0 ..< 16).map { _ in noise.next() % 2_048 } }, sample = noise.floats(16_640, 0.4)
+        // Making a part may keep its small parameters, but never its weights.
+        let small = 64 << 10, weights = 1 << 20
+        let parts: [(name: String, limit: Int, run: () throws -> Void)] = [
+            ("new encoder", weights, { _ = try ExactMimiEncoder(weights: codecWeights, library: library) }),
+            ("new watermark", weights, { _ = try ExactAudioSeal(weightsURL: files[2], library: library) }),
+            ("new speaker", weights, { _ = try ExactSpeakerEncoder(weights: speakerWeights, library: library) }),
+            ("prompt", small, { _ = try prompt.build(input) }),
+            ("prefill", small, {
+                talker.reset()
+                _ = try talker.run(embeddings: start.embeddings, rows: start.rows)
+            }),
+            ("frame", small, { _ = try talker.run(embeddings: row, rows: 1) }),
+            ("predictor", small, { _ = try predictor.run(hidden: row, firstCode: row, bits: [1, 2, 3]) }),
+            ("generator", small, { _ = try generator.run(input, seed: 7) }),
+            ("decoder", small, {
+                decoder.reset()
+                // Another step size needs another workspace.
+                _ = try decoder.decode(codes) + decoder.decode(Array(codes[..<3]))
+            }),
+            ("watermark", small, { _ = try seal.mark(sample) }),
+            ("speaker", small, { _ = try speaker.embed(sample) }),
+            ("voice codes", small, { _ = try encoder.encode(sample) }),
+        ]
+        // The driver can free the last buffers a moment after the GPU is done.
+        func settledSize() -> Int {
+            let deadline = ContinuousClock.now + .seconds(1)
+            var size = runtime.device.currentAllocatedSize, unchanged = 0
+            while unchanged < 8, ContinuousClock.now < deadline {
+                Thread.sleep(forTimeInterval: 0.01)
+                let next = runtime.device.currentAllocatedSize
+                unchanged = next == size ? unchanged + 1 : 0
+                size = next
+            }
+            return size
+        }
+        for part in parts {
+            let growth = try autoreleasepool {
+                // Each command slot keeps memory of its own.
+                for _ in 0 ..< Metal4Runtime.commandSlotCount { try part.run() }
+                let before = settledSize()
+                for _ in 0 ..< 8 { try part.run() }
+                return settledSize() - before
+            }
+            XCTAssertLessThan(growth, part.limit, part.name)
+        }
+    }
+
     @MainActor
     func testTalkerRefusesInputsItCannotReproduce() throws {
         let library = try library(accelerator: false)

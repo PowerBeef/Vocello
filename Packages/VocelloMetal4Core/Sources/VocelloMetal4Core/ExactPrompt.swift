@@ -80,6 +80,11 @@ struct ExactPrompt {
     }
 
     func build(_ request: Request) throws -> Output {
+        // A temporary buffer that is read or filled stays in the surrounding pool.
+        try autoreleasepool { try buildInPool(request) }
+    }
+
+    private func buildInPool(_ request: Request) throws -> Output {
         let codec = config.talkerConfig, width = engine.configuration.hiddenSize, groups = codeTables.count
         let role = request.role, turn: [Int32]?, script: Range<Int>, codes: [[Int32]], streams: Bool
         switch request.text {

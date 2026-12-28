@@ -38,7 +38,7 @@ final class ExactAudioSeal {
     init(weightsURL: URL, library: ExactKernelLibrary) throws {
         self.library = library
         runtime = library.runtime
-        network = try Network(SafetensorsFile(url: weightsURL), library.runtime)
+        network = try autoreleasepool { try Network(SafetensorsFile(url: weightsURL), library.runtime) }
         residency = try library.runtime.makeResidencySet(buffers: [network.weights], label: "Exact.Watermark")
         runtime.attachResidencySet(residency)
         let parameters = try ExactParameters(runtime)
@@ -56,6 +56,11 @@ final class ExactAudioSeal {
     /// The whole reading with its watermark. 3.2.1 read the samples back from its
     /// 16-bit file first, so they must already be rounded to that format.
     func mark(_ samples: [Float]) throws -> [Float] {
+        // A temporary buffer that is read or filled stays in the surrounding pool.
+        try autoreleasepool { try markInPool(samples) }
+    }
+
+    private func markInPool(_ samples: [Float]) throws -> [Float] {
         guard !samples.isEmpty else { return [] }
         let frames = (samples.count + Self.samplesPerFrame - 1) / Self.samplesPerFrame
         let windows = Window.covering(frames)

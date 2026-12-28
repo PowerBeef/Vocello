@@ -44,6 +44,7 @@
     "ExactKernelTests/testDecoderContinuesPastTheAttentionLimitOfUltraGPUs",
     "ExactKernelTests/testDecoderProductsComputeTheProduct",
     "ExactKernelTests/testDecoderStepsCarryTheirState",
+    "ExactKernelTests/testEveryPartReleasesItsTemporaryBuffers",
     "ExactKernelTests/testEveryProductRouteComputesTheProduct",
     "ExactKernelTests/testGeneratorRunsFromItsSeedAndStopsAtTheEndToken",
     "ExactKernelTests/testJoinedRotationKeepsEverySeparateRounding",

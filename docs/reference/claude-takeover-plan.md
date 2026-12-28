@@ -26,7 +26,7 @@ improve on its readings is out of scope. `config/roadmap.json` assigns the work,
 | 1. Record every operation | Done for one Clone request. The other modes needed no recording |
 | 2. Port kernels by family | Done for every mode, on GPUs with and without neural accelerators |
 | 3. Run freely | Started. 121 readings on this Mac and 222 on imitated devices give the same finished audio as 3.2.1, in ten languages and in long texts. The iPhone is **next** |
-| 4. Measure and decide | Not started. Needs a maintainer decision |
+| 4. Measure and decide | [Measured on this Mac](#cost-of-the-exact-path-on-the-mac): faster than 3.2.1 with a fifth of its memory. The iPhone and the maintainer's decision remain |
 
 | Part of the exact path | State |
 | --- | --- |
@@ -48,7 +48,27 @@ improve on its readings is out of scope. `config/roadmap.json` assigns the work,
 
 "Matches" means bit for bit against recordings made on one Mac (`applegpu_g18g`), also while it imitated
 [other chips](#chips-with-and-without-neural-accelerators). No other device has run it. The exact path is not
-connected to the product, and its speed, memory and energy have not been measured.
+connected to the product.
+
+### Cost of the exact path on the Mac
+
+Measured on December 27, 2026 on a Mac mini M6 with macOS 27.3.1, against signed 3.2.1 and the engine at `8d128ce9`. Eight
+warm takes for each engine and mode, in two rounds of opposite order. Built-in / Design / Clone:
+
+| | 3.2.1 | Current engine | Exact path |
+| --- | --- | --- | --- |
+| Warm RTF | 0.285 / 0.282 / 0.281 | 0.225 / 0.226 / 0.228 | 0.248 / 0.242 / 0.246 |
+| First audio, ms | 151 / 203 / 160 | 144 / 135 / 161 | 116 / 116 / 193 |
+| Peak footprint in a warm take, MiB | 2,335 / 2,605 / 2,864 | 302 / 304 / 295 | 465 / 481 / 457 |
+| CPU time per second of audio, ms | 136 / 143 / 142 | 15 / 15 / 16 | 9 / 9 / 9 |
+
+- The exact path does not run Fast QC, write a file or tokenize. 3.2.1 needs 183 to 689 ms after its last chunk. With
+  all of it added, the exact path is still 6 to 8 percent faster than 3.2.1.
+- The footprint leaves out the mapped weights of both Metal engines. 3.2.1 holds its weights in memory.
+- About 223 MB of the exact path's footprint are reordered decoder filters.
+- A Clone waits 69 ms longer for its first audio because the exact path decodes the voice sample again for every take.
+- The Talker takes 42 percent of the time, the predictor 38, the decoder 14 and the watermark 4.
+- Energy needs an administrator tool and was not measured. The iPhone was not measured.
 
 ### Chips with and without neural accelerators
 

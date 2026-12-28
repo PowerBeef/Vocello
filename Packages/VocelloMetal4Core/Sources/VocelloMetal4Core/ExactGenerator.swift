@@ -64,18 +64,23 @@ final class ExactGenerator {
         var step = (embeddings: start.embeddings, rows: start.rows)
         while frames.count < settings.maximumFrames {
             try Task.checkCancellation()
-            let state = try talker.run(embeddings: step.embeddings, rows: step.rows)
-            let first = try draw(state.logits, random.next(), spoken: spoken, canEnd: frames.count >= Self.minimumFrames)
-            // 3.2.1 also drew the other codes of this last frame, then discarded them.
-            if Int(first) == engine.configuration.codecEosTokenId { return Output(frames: frames, ended: true) }
-            let rest = try predictor.run(
-                hidden: state.hidden, firstCode: prompt.firstCode(first), bits: (0 ..< predictor.passes).map { _ in random.next() }
-            )
-            let next = frames.count * width
-            let text = next < start.following.count ? start.following[next ..< next + width] : start.pad[...]
-            step = (zip(rest.embedding, text).map(ExactLayerBuilder.sum), 1)
-            frames.append([first] + rest.codes)
-            spoken.insert(first)
+            // Reading a buffer keeps it, and the mapped model, in the surrounding pool.
+            let ended = try autoreleasepool {
+                let state = try talker.run(embeddings: step.embeddings, rows: step.rows)
+                let first = try draw(state.logits, random.next(), spoken: spoken, canEnd: frames.count >= Self.minimumFrames)
+                // 3.2.1 also drew the other codes of this last frame, then discarded them.
+                if Int(first) == engine.configuration.codecEosTokenId { return true }
+                let rest = try predictor.run(
+                    hidden: state.hidden, firstCode: prompt.firstCode(first), bits: (0 ..< predictor.passes).map { _ in random.next() }
+                )
+                let next = frames.count * width
+                let text = next < start.following.count ? start.following[next ..< next + width] : start.pad[...]
+                step = (zip(rest.embedding, text).map(ExactLayerBuilder.sum), 1)
+                frames.append([first] + rest.codes)
+                spoken.insert(first)
+                return false
+            }
+            if ended { return Output(frames: frames, ended: true) }
         }
         return Output(frames: frames, ended: false)
     }

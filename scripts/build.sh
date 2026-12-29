@@ -215,20 +215,17 @@ cmd_codeql_prepare() {
     build_app "scripts/build.sh codeql-prepare"
 }
 
+# The scan sees only what the traced build compiles again: the app's sources and those of the owned packages.
 touch_codeql_sources() {
     local source_count
-    source_count="$(find \
-        "$ROOT_DIR/Sources" \
-        "$ROOT_DIR/Packages/VocelloQwen3Core/Sources" \
+    local -a owned_sources=("$ROOT_DIR/Sources" "$ROOT_DIR"/Packages/*/Sources)
+    source_count="$(find "${owned_sources[@]}" \
         -type f -name '*.swift' -print | wc -l | tr -d ' ')"
     [[ "$source_count" =~ ^[1-9][0-9]*$ ]] || {
         echo "error: CodeQL found no owned Swift sources to rebuild" >&2
         return 1
     }
-    find \
-        "$ROOT_DIR/Sources" \
-        "$ROOT_DIR/Packages/VocelloQwen3Core/Sources" \
-        -type f -name '*.swift' -exec touch {} +
+    find "${owned_sources[@]}" -type f -name '*.swift' -exec touch {} +
     echo "==> Marked $source_count owned Swift sources for traced recompilation"
 }
 

@@ -820,7 +820,8 @@ trace offline with Axiom `xcprof analyze` or `compare`.
 
 **Toolchain groups.** Native build, test and release lanes use `native` in
 `config/toolchain.json` (Xcode 27.2 and Swift 6.4.2 on `xcode-27`). The Swift job in
-`security.yml` uses the separate `codeql` group (Xcode 26.6 and Swift 6.3.3 on `macos-26`).
+`security.yml` uses the separate `codeql` group (Xcode 26.6 and Swift 6.3.3 on `macos-26`), because
+CodeQL does not support Swift 6.4. It scans the sources of the macOS app and of both owned packages.
 `xcode-preview.yml` is a manual report-only comparison. Check each workflow's selected
 toolchain before interpreting a discrepancy.
 

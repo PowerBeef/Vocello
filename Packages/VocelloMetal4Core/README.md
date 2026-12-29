@@ -138,7 +138,7 @@ load it and contain both shader bundles. The iPhone app contains neither.
 
 ## Build hygiene and concurrency
 
-`Package.swift` enforces Swift 6.2 tools with strict memory safety (`strictMemorySafety()`), warnings-as-errors (`treatAllWarnings(as: .error)`), `MemberImportVisibility`, `NonisolatedNonsendingByDefault`, and `InferIsolatedConformances` on both `VocelloMetal4Core` and `VocelloMetal4CoreTests`. In the product, `Metal4SpeechEngineActor` (`Sources/QwenVoiceCore/Metal4SpeechEngineActor.swift`) binds a dedicated `DispatchSerialQueue` executor so synchronous GPU waits never run on `MainActor` or Swift's cooperative thread pool.
+`Package.swift` enforces Swift 6.2 tools with strict memory safety (`strictMemorySafety()`), warnings-as-errors (`treatAllWarnings(as: .error)`), `MemberImportVisibility`, `NonisolatedNonsendingByDefault`, and `InferIsolatedConformances` on both `VocelloMetal4Core` and `VocelloMetal4CoreTests`. Under Swift 6.3, which only the CodeQL scan uses, `StrictMemorySafety` stays a warning in the library. In the product, `Metal4SpeechEngineActor` (`Sources/QwenVoiceCore/Metal4SpeechEngineActor.swift`) binds a dedicated `DispatchSerialQueue` executor so synchronous GPU waits never run on `MainActor` or Swift's cooperative thread pool.
 
 ## Verification
 

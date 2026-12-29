@@ -51,6 +51,9 @@ neural accelerators the one reference for every device.
   the Mac's memory, and 2.0 to 2.4 GiB with 3.2.1. Against the first Metal 4 path it takes up to 4 percent more time and 42 to 44 percent less GPU energy.
   Earlier notes called it 4 to 6 percent faster than that path. They were wrong, because that path had been measured with a
   build that is not optimized. See the [table](reference/claude-takeover-plan.md#cost-of-the-exact-path-on-the-mac).
+- **Security scan.** `release.yml` needs `security.yml`, whose Swift job has not passed since the Metal 4 package arrived,
+  because CodeQL still needs Swift 6.3. The package now allows for that compiler, and the scan covers the engine too. Only a
+  run on GitHub can prove it, and none has been made.
 - **Short and long voices.** 3.2.1 speaks from 1,280 samples (0.053 seconds) of voice on and takes at most 2 minutes. So does the
   exact path: 38 of 38 takes with voices of 0.053 to 119 seconds match on this Mac. With its accelerators off, 22 of 22 with
   clips of 0.2 to 0.9 seconds and voices of 61 to 119 match too. Shorter samples are refused by both.

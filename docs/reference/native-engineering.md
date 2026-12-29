@@ -272,17 +272,21 @@ the slot. Keep MLX out of the product and use signed 3.2.1 for independent compa
   `VocelloiOSCandidateUITests` enforce warnings as errors since Wave 1, while
   `VocelloiOSPurchaseUITests` keeps warnings visible because Apple's `StoreKitTest` Clang module
   header deprecates `SKPaymentTransactionState`). Both owned packages (`Packages/VocelloMetal4Core`
-  and `Packages/VocelloQwen3Core`) enforce warnings as errors across all of their targets. Fix the
-  warning; don't silence it with a pragma.
+  and `Packages/VocelloQwen3Core`) enforce warnings as errors across all of their targets, with one
+  exception for the CodeQL scan below. Fix the warning; don't silence it with a pragma.
 - **Strict memory safety is on** (`SWIFT_STRICT_MEMORY_SAFETY`):
   - Mark every unsafe construct with `unsafe`.
   - A `@preconcurrency import` needs `@unsafe` as well.
   - `Sources/QwenVoiceCore/ToolchainNeutralUnsafeAccess.swift` (`withBufferPointer`,
     `withMutableBufferPointer`, `withValueBytes(of:)`, `withValuePointer(to:)`,
-    `withMutableValuePointer(to:)`) is a historical compatibility helper added when CI pinned Swift
-    6.3 (Xcode 26.6) while local Macs ran Swift 6.4 (Xcode 27), whose `@safe` annotations on those
-    five standard-library methods disagreed. Since `DW-04` (2026-11-20), CI pins `Xcode 27.2` /
-    `Swift 6.4.2` (`config/toolchain.json`). Existing callers still use the forwards safely.
+    `withMutableValuePointer(to:)`) covers five standard library methods that Swift 6.4 annotates
+    `@safe` and Swift 6.3 does not. Builds, tests and releases use Swift 6.4 since `DW-04`
+    (2026-11-20), but the CodeQL scan still compiles the macOS app and its packages with Xcode 26.6
+    and Swift 6.3.3, and `release.yml` needs that scan. Use the forwards in app code.
+  - `Packages/VocelloMetal4Core` calls the standard methods directly. Under Swift 6.3 its
+    `Package.swift` keeps the `StrictMemorySafety` diagnostics as warnings, and all others stay errors.
+  - Put a name that the older SDK lacks behind `#if compiler(>=6.4)`, with an `#else` for the scan. A
+    local build does not compile the `#else`. Only a run of `security.yml` does.
 - **MemberImportVisibility is on:** import every module whose members a file uses; a transitive import
   no longer makes them visible.
 - **Flaky tests are quarantined, not deleted or retried:** list the test in
@@ -321,7 +325,7 @@ the slot. Keep MLX out of the product and use signed 3.2.1 for independent compa
   (2026-11-20) cut CI over to `Xcode 27.2` / `Swift 6.4.2`, matching the development Mac at the time, so
   the earlier Xcode 26.6 quirks (`withUnsafeContinuation` over `Never`, throwing `Task { … }`
   region-isolation rejections, and the five `@safe` annotation disagreements in Build hygiene above)
-  no longer block CI. When local Xcode differs from `config/toolchain.json`, verify
+  no longer block CI. They still apply to the CodeQL scan. When local Xcode differs from `config/toolchain.json`, verify
   against the pinned CI compiler before assuming a local build will pass.
 - AppKit/SwiftUI traps: an `NSScrollView` representable without `sizeThatFits` (it must answer an
   infinite proposal); two same-named files in one target (they collide on `.stringsdata`, which is why

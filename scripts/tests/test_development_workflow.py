@@ -989,6 +989,25 @@ class PushWorkflowTests(unittest.TestCase):
                                         env=dict(os.environ, RESULTS=json.dumps(results, indent=2)))
                 self.assertEqual(result.returncode, expected, result.stdout)
 
+    def test_the_codeql_scan_compiles_the_sources_of_every_package_again(self) -> None:
+        """Its list named one package, so the Metal 4 engine would have stayed out of the scan (2026-12-29)."""
+        function = re.search(r"^touch_codeql_sources\(\) \{\n.*?^\}\n", (ROOT / "scripts/build.sh").read_text(encoding="utf-8"),
+                             re.MULTILINE | re.DOTALL)
+        assert function is not None
+        with tempfile.TemporaryDirectory(prefix="a checkout ") as directory:
+            owned = ["Sources/App.swift", "Packages/One/Sources/One/A.swift", "Packages/Two/Sources/Two/B.swift"]
+            others = ["Packages/Two/Tests/TwoTests/T.swift", "Packages/Two/Sources/Two/B.metal"]
+            for name in owned + others:
+                path = Path(directory) / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+                os.utime(path, (0, 0))
+            result = subprocess.run(["/bin/bash", "-euo", "pipefail", "-c", function.group() + "touch_codeql_sources"],
+                                    capture_output=True, text=True, timeout=20, env=dict(os.environ, ROOT_DIR=directory))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Marked 3 owned Swift sources", result.stdout)
+            self.assertEqual([name for name in owned + others if (Path(directory) / name).stat().st_mtime > 0], owned)
+
 
 if __name__ == "__main__":
     unittest.main()

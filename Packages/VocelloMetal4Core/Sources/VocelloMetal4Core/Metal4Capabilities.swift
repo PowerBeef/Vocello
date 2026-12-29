@@ -39,7 +39,12 @@ public struct Metal4Capabilities: Sendable, Equatable {
         self.supportsApple8 = device.supportsFamily(.apple8)
         self.supportsApple9 = device.supportsFamily(.apple9)
         self.supportsApple10 = device.supportsFamily(.apple10)
+        // The SDK that comes with Swift 6.3 does not name this family. Only the CodeQL scan builds with it.
+#if compiler(>=6.4)
         self.supportsApple11 = device.supportsFamily(.apple11)
+#else
+        self.supportsApple11 = false
+#endif
         self.hasUnifiedMemory = device.hasUnifiedMemory
         self.recommendedMaxWorkingSetBytes = device.recommendedMaxWorkingSetSize
         self.maxBufferLength = device.maxBufferLength

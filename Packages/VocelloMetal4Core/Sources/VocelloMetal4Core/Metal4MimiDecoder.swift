@@ -2342,7 +2342,7 @@ public final class Metal4MimiDecoder {
         func encLin(
             _ encoder: any MTL4ComputeCommandEncoder, _ args: any MTL4ArgumentTable,
             inBuf: any MTLBuffer, w: LinearWeights, outBuf: any MTLBuffer,
-            resBuf: any MTLBuffer? = nil, rows: Int, pIdx: Int
+            resBuf: (any MTLBuffer)? = nil, rows: Int, pIdx: Int
         ) {
             args.setAddress(inBuf.gpuAddress, index: 0)
             args.setAddress(w.weightAddr, index: 1)
@@ -2378,7 +2378,7 @@ public final class Metal4MimiDecoder {
         func encConv(
             _ encoder: any MTL4ComputeCommandEncoder, _ args: any MTL4ArgumentTable,
             inBuf: any MTLBuffer, histSlot: HistorySlot? = nil, w: ConvWeights, outBuf: any MTLBuffer,
-            resBuf: any MTLBuffer? = nil, postSnake: SnakeWeights? = nil, outLen: Int, pIdx: Int
+            resBuf: (any MTLBuffer)? = nil, postSnake: SnakeWeights? = nil, outLen: Int, pIdx: Int
         ) {
             let hAddr = histAddr(for: histSlot, fallback: inBuf)
             if w.inChannels == 96 && w.outChannels == 1 && w.kernelSize == 7 &&

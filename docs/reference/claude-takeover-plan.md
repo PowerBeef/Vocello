@@ -25,7 +25,7 @@ improve on its readings is out of scope. `config/roadmap.json` assigns the work,
 | 0. Claude Code harness | Done. See the [setup](development-workflow.md#claude-code-setup-and-tool-routing) |
 | 1. Record every operation | Done for one Clone request. The other modes needed no recording |
 | 2. Port kernels by family | Done for every mode. GPUs without neural accelerators have kernels that give the bits of those accelerators |
-| 3. Run freely | On this Mac every reading matches with its neural accelerators and without them, through the finished CLI. `compare-release` passed on `ef9649d9`, before the one reference, with 22 of 22 delivered pairs. The iPhone and older Macs are **next** |
+| 3. Run freely | On this Mac every reading matches with its neural accelerators and without them, through the finished CLI. `compare-release` passed on `19c75865`, which has the one reference, with 22 of 22 delivered pairs. The iPhone and older Macs are **next** |
 | 4. Measure and decide | [Measured on this Mac](#cost-of-the-exact-path-on-the-mac): 22 percent less time and a quarter less GPU energy than 3.2.1, with about a fourteenth of its memory. With its accelerators off, this Mac needs 3 to 4 percent more time for a take. The maintainer chose the exact path for 4.0, and the Mac app and the CLI run it. The iPhone remains |
 
 | Part of the exact path | State |
@@ -367,7 +367,7 @@ the package, because the iPhone app still runs it.
 2. Match final PCM on the existing 24-request comparison, including refusals.
 3. Extend to all four paths and ten languages, then long-form joins.
 
-**Done when** `compare-release` reports identical samples and outcomes. It does on this Mac since `ef9649d9`. 3.2.1 stays
+**Done when** `compare-release` reports identical samples and outcomes. It does on this Mac, last on `19c75865`. 3.2.1 stays
 public and 4.0 stays on hold until the maintainer decides to release it.
 
 ### Phase 4. Measure the cost, then decide

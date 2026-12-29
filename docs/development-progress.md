@@ -76,7 +76,7 @@ neural accelerators the one reference for every device.
 - **Product.** Keep 3.2.1 public and 4.0 on hold. Keep the seeds fixed. After a change to an `Exact*` file repeat the
   comparison under a new name, and follow RF-57 for any other change of product samples.
 - **Output check.** The [independent comparison](reference/telemetry-and-benchmarking.md#compare-shipped-321-with-current-metal)
-  passed on `ef9649d9`, before the one reference, with signed 3.2.1 and the optimized CLI (`r400-10-exact-dec28-02`). All 22 delivered pairs have the
+  passed on `19c75865` with signed 3.2.1 and the optimized CLI (`r400-10-exact-dec29-01`). All 22 delivered pairs have the
   same samples, and each engine repeated itself in 8 of 8 repeats. Both refused the long Korean script twice, at the same
   segment and for the same Fast QC reason. The segment saved before has the same samples, and only 4.0 keeps an index
   beside it. The first Metal 4 path matched 0 of 22 there.

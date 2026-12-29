@@ -202,7 +202,14 @@ final class Metal4SynthesisDiagnostics: Sendable {
         compareSamples = RuntimeDebugGate.value(for: "QWENVOICE_METAL4_PARITY", environment: env) == "1"
         let mode = RuntimeDebugGate.value(for: "QWENVOICE_METAL4_TIMING", environment: env)
         if mode == "feedback" || mode == "counters" {
-            timing = Metal4SubmissionProfile(originUptime: clock.startUptimeSeconds, sampleFrames: mode == "counters")
+            // Only the iPhone's engine has several parts to time inside a frame. A frame of the exact
+            // engine is one submission.
+            #if os(macOS)
+            let sampleFrames = false
+            #else
+            let sampleFrames = mode == "counters"
+            #endif
+            timing = Metal4SubmissionProfile(originUptime: clock.startUptimeSeconds, sampleFrames: sampleFrames)
         } else {
             timing = nil
         }
@@ -808,18 +815,23 @@ enum Metal4GenerationBridge {
         )
 
         let samples = try loadCanonicalMono24kHzSamples(from: normResult.normalizedURL)
-        let entry = try await actor.extractClonePrompt(
-            referenceAudio24kHz: samples,
-            refText: effectiveTranscript,
-            iclMode: iclMode,
-            conditioningDigest: digest,
-            trimAndFadeEdges: parityOptions.trimReferenceEdges,
-            trailingSilenceSamples: parityOptions.referenceTrailingSilenceSamples,
-            referenceAudioDigest: referenceAudioDigest,
-            normalizedReferenceAudioDigest: normalizedReferenceAudioDigest,
-            admission: admission,
-            bufferObserver: bufferObserver
-        )
+        let entry: Metal4SpeechEngineActor.CachedClonePromptEntry
+        do {
+            entry = try await actor.extractClonePrompt(
+                referenceAudio24kHz: samples,
+                refText: effectiveTranscript,
+                iclMode: iclMode,
+                conditioningDigest: digest,
+                trimAndFadeEdges: parityOptions.trimReferenceEdges,
+                trailingSilenceSamples: parityOptions.referenceTrailingSilenceSamples,
+                referenceAudioDigest: referenceAudioDigest,
+                normalizedReferenceAudioDigest: normalizedReferenceAudioDigest,
+                admission: admission,
+                bufferObserver: bufferObserver
+            )
+        } catch {
+            throw Self.voiceSampleError(error)
+        }
         return ResolvedClonePreparation(
             promptIdentity: entry.identity,
             prompt: entry.prompt,
@@ -829,6 +841,14 @@ enum Metal4GenerationBridge {
             normalizedReferenceAudioDigest: normalizedReferenceAudioDigest,
             cacheHit: false
         )
+    }
+
+    /// The Mac's engine refuses a clip that it cannot use, for example one that is too short. The clip
+    /// is then at fault, so people hear about the clip and not about an engine failure. Every other
+    /// error keeps its type.
+    static func voiceSampleError(_ error: any Error) -> any Error {
+        guard case Metal4Error.unusableVoiceSample(let reason) = error else { return error }
+        return NativeRuntimeError(stage: .clonePreparation, message: reason, underlying: error)
     }
 
     /// Validates that `capabilities` supports the clone conditioning path
@@ -850,6 +870,17 @@ enum Metal4GenerationBridge {
                 "The selected model does not declare audio-only x-vector clone conditioning support."
             )
         }
+    }
+
+    /// Where the model finds the script of a take. As in 3.2.1, a take that does not stream always
+    /// has all of it up front.
+    static func textConditioning(
+        _ parity: VocelloQwen3ReferenceParity, streams: Bool
+    ) throws -> Metal4Qwen3TextConditioningMode {
+        guard parity.float32Sampling else {
+            throw MLXTTSEngineError.unsupportedRequest("This engine only samples from Float32 scores.")
+        }
+        return parity.fullTextConditioning || !streams ? .fullTextNonStreaming : .streamingTrailingText
     }
 
     /// Resolves a `GenerationRequest` into an immutable `Metal4Qwen3Synthesizer.SynthesisRequest`,
@@ -1003,18 +1034,10 @@ enum Metal4GenerationBridge {
                 : "clone_transcript_backed"
         }
 
+        let shouldStream = streamingOverride ?? request.shouldStream
         let refParity = samplingConfiguration.referenceParity ?? .production
-        let textConditioningMode: Metal4Qwen3TextConditioningMode = refParity.fullTextConditioning
-            ? .fullTextNonStreaming
-            : .streamingTrailingText
+        let textConditioningMode = try Self.textConditioning(refParity, streams: shouldStream)
 
-        // Shipping requests retain Philox. Only the isolated diagnostic uses
-        // the Talker seed for one continuous stream across all 16 books.
-        #if VOCELLO_INTERNAL_DIAGNOSTICS && os(macOS)
-        let useMLX321Draws = RuntimeDebugGate.value(for: "QWENVOICE_METAL4_MLX321_DRAWS") == "1"
-        #else
-        let useMLX321Draws = false
-        #endif
         let talkerSampling = Metal4TalkerEngine.SamplingConfig(
             temperature: samplingConfiguration.talker.temperature,
             topP: samplingConfiguration.talker.topP,
@@ -1047,7 +1070,6 @@ enum Metal4GenerationBridge {
             for: request.mode,
             effectiveStreamingInterval: effectiveInterval
         )
-        let shouldStream = streamingOverride ?? request.shouldStream
         let synthesisRequest = Metal4Qwen3Synthesizer.SynthesisRequest(
             text: spokenText,
             language: prompt.language,
@@ -1055,7 +1077,6 @@ enum Metal4GenerationBridge {
             textConditioningMode: textConditioningMode,
             talkerSampling: talkerSampling,
             subtalkerSampling: subtalkerSampling,
-            useMLX321Draws: useMLX321Draws,
             maxNewTokens: samplingConfiguration.maxNewTokens,
             minimumFramesBeforeEOS: 2,
             eosSuppressionFrames: samplingConfiguration.eosSuppressionFrames,
@@ -1762,7 +1783,7 @@ enum Metal4GenerationBridge {
              .gpuStillBusy,
              .gpuExecutionFailed:
             return true
-        case .ioFailed, .invalidSafetensors, .missingTensor, .shapeMismatch, .invalidInput:
+        case .ioFailed, .invalidSafetensors, .missingTensor, .shapeMismatch, .invalidInput, .unusableVoiceSample:
             return false
         }
     }
@@ -1941,9 +1962,6 @@ enum Metal4GenerationBridge {
             "sampling_subtalker_top_k": String(item.samplingConfiguration.subtalker.topK),
         ]
         stringFlags.merge(Self.makeRequestReceiptStringFlags(from: item.requestReceipt)) { _, receipt in receipt }
-        if item.synthesisRequest.useMLX321Draws {
-            stringFlags["metal4_draw_sequence"] = "mlx321"
-        }
         if let promptDigest = item.telemetry.resolvedPromptAssemblyDigest {
             stringFlags["resolved_prompt_assembly_digest"] = promptDigest
         }
@@ -2552,11 +2570,6 @@ enum Metal4GenerationBridge {
             .merging(currentProcessSchedulingNotes()) { current, _ in current }
             .merging(BenchRunContext.telemetryNotes(intendedWarmState: item.telemetry.warmState.rawValue)) { current, _ in current }
 
-        #if VOCELLO_INTERNAL_DIAGNOSTICS && os(macOS)
-        if item.synthesisRequest.useMLX321Draws {
-            notesWithTier["metal4_draw_sequence"] = "mlx321"
-        }
-        #endif
         if let uptime = item.telemetry.observations?.firstEventUptimeNS {
             notesWithTier["firstStreamEventUptimeNS"] = String(uptime)
         }
@@ -2673,7 +2686,7 @@ enum Metal4GenerationBridge {
             quantization: quantization,
             integrityManifestDigest: integrityManifestDigest,
             speechTokenizerDigest: speechTokenizerDigest,
-            runtimeProfileSignature: "metal4-native",
+            runtimeProfileSignature: Metal4SpeechEngineActor.engineName,
             nativeLoadCapabilityProfile: capabilityProfile.rawValue,
             fixtureDigest: fixtureDigest
         )

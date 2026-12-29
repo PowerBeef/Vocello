@@ -75,6 +75,9 @@ separates waveform reconstruction from the choice of codes.
 
 The 4.0 candidate executes Qwen3-TTS on Metal 4. Public 3.2.1 uses the earlier MLX
 implementation. Both read the same three [hybrid artifacts](hybrid-model.md).
+On `main` the Mac app and the CLI run the [exact path](../ARCHITECTURE.md#exact-321-path), which
+gives the samples of 3.2.1 on the same kind of chip. The iPhone app still runs the first Metal 4 path.
+Measurements below that name a commit before December 28, 2026 describe that first path, also on the Mac.
 The [product contract](../../Sources/Resources/qwenvoice_contract.json) defines the speaker
 inventory, default speaker (`aiden`), variant IDs and required files. Follow
 [model delivery](model-delivery.md) to check a local install or trace a receipt.
@@ -87,8 +90,9 @@ inventory, default speaker (`aiden`), variant IDs and required files. Follow
 
 The [host](../ARCHITECTURE.md#44-synthesis-pipeline) resolves a supported request,
 prepares spoken text and selects the [prompt layout](qwen3-tts-prompting-guide.md).
-[`Metal4Qwen3Synthesizer`](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift)
-runs the 28-layer Talker and the five-layer Code Predictor. For each audio frame the
+[`ExactSynthesizer`](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/ExactSynthesizer.swift)
+on the Mac and [`Metal4Qwen3Synthesizer`](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift)
+on the iPhone run the 28-layer Talker and the five-layer Code Predictor. For each audio frame the
 Talker supplies one code and the predictor fills the other 15. [Mimi](mimi-codec-guide.md)
 converts codes to 24 kHz mono PCM. The bridge owns the staged file, marking and Fast QC.
 The host retains the name `MLXTTSEngine`. No MLX package is loaded on this path.
@@ -103,12 +107,12 @@ predictor. The product budget is `2,048` new tokens with a two-frame minimum bef
 A certain budget overrun can be rejected during preparation. Reaching the cap during synthesis
 also prevents publication. A refused benchmark take remains a recorded outcome.
 
-Each request uses its supplied seed or a freshly resolved effective UInt64. The
-[bridge](../../Sources/QwenVoiceCore/Metal4GenerationBridge.swift) derives a second seed
-for the predictor by wrapping addition of `0x9E37_79B9_7F4A_7C15`. The Metal sampler uses
-Philox4x32-10 on the GPU. A 3.x seed used another generator and cannot establish byte identity
-across releases. The unconnected [exact path](../ARCHITECTURE.md#exact-321-path) reproduces that
-generator and gave the same codes as 3.2.1 for four Clone requests. Keep benchmark seeds fixed and compare like-for-like runtime identities.
+Each request uses its supplied seed or a freshly resolved effective UInt64. On the Mac the
+exact path draws everything from one Threefry key of that seed, as 3.2.1 did. A seed of 3.2.1 therefore
+gives the same samples on the same kind of chip, and other samples on another kind, as in 3.2.1 itself.
+The iPhone engine uses Philox4x32-10 on the GPU and a second seed for the predictor, which the
+[bridge](../../Sources/QwenVoiceCore/Metal4GenerationBridge.swift) derives by wrapping addition of
+`0x9E37_79B9_7F4A_7C15`. There a seed of 3.2.1 gives another reading. Keep benchmark seeds fixed and compare like-for-like runtime identities.
 Record the request kind, sampling receipt, model revision, prompt mode and build alongside
 any reproducibility claim. Keep private inputs local.
 
@@ -125,10 +129,11 @@ for the ICL target boundary and user-text handling.
 ## Batch execution and checks
 
 [`NativeInferenceBackend`](../../Sources/QwenVoiceCore/NativeInferenceBackend.swift) selects
-a maximum width of four for `mid16GBMac` and `highMemoryMac` and one for `floor8GBMac`
-and iOS. The host falls back to sequential generation for different model IDs or a single
-request. Preserve row-local seeds and KV state, request order and the per-row publication
-barrier. The first row can supply live preview. Later rows retain their own decoder schedule.
+a width of one on every device, so the apps send the lines of a batch and the segments of a long
+text one after the other, each with its own seed and the streaming steps of a single take.
+`Metal4GenerationBridge.runBatch` still takes several requests for tests. Preserve request order and
+the publication barrier of each request there. `ExactSynthesizer` speaks them in turn, and the first
+path can run up to four rows at once.
 
 ```sh
 scripts/dev.sh test --metal --only Qwen3SynthesizerMetal4Tests
@@ -1015,6 +1020,10 @@ the result as a hardware bandwidth counter.
 
 ### How much history fits before a copy
 
+This section describes the first Metal 4 path, which the iPhone app runs. The exact path starts with
+the rows of the prompt and grows by whole steps, one buffer at a time, so its old and new caches are
+never there together.
+
 The [capacity replay](telemetry-and-benchmarking.md#replay-history-capacity)
 checks the single-request allocator events against the 1.7B engine. The
 Talker keeps the prompt plus one row per generated group. The EOS query
@@ -1202,6 +1211,10 @@ These snapshots cannot identify the owner of the extra pages.
 
 ### Mac Clone memory between takes
 
+These are measurements of the first Metal 4 path. Through the finished CLI the exact path peaks at
+[174 to 188 MiB](claude-takeover-plan.md#cost-of-the-exact-path-on-the-mac) in a warm take, a Clone
+included, and its watermark keeps nothing packed between two files.
+
 On the same M6, a fresh Clone process and a process that ran Voice Design
 before Clone had very similar live heap sizes. While the latter was
 synthesizing, more empty heap regions still counted against it.
@@ -1234,7 +1247,7 @@ At `4e10cee9`, a Mac with Clone encoders loaded keeps the hibernated
 generator until prompt extraction or synthesis needs a workspace. The
 actor releases it only once the GPU event and driver feedback agree that
 nothing is in flight. A prompt cache hit skips extraction. Consecutive
-marks reuse the generator. The [optimized fixture](telemetry-and-benchmarking.md#mac-clone-watermark-memory)
+marks reuse the generator. The optimized fixture, since retired,
 `kSr1iZEX` verified eight bit-identical marks and the expected allocation
 events across a model switch, an uncached prompt, a single take and a batch.
 The iOS policy is unchanged.
@@ -1863,8 +1876,7 @@ for users and the enrollment flow belong to the [prompting guide §2.3](qwen3-tt
   Vocello added the space for French first-word drops (A-11, deliberate); since 2026-11-12 a Han or kana
   target joins as upstream's does, adopted by the `clone-cjk` screen's rule
   `icl-target-space-unspaced-scripts` (RF-52: no guard moved beyond the screen's floor, and 2 takes lost
-  against 6). `QWENVOICE_ICL_TARGET_SPACE=every-target` puts the space before every target again in a
-  diagnostics build.
+  against 6).
 - **ICL layout.** Vocello always lays the reference and target text over the reference's codec frames
   in the non-streaming overlay (mlx-audio lineage, G-14). Upstream's `generate_voice_clone` defaults
   to the streaming layout (WM L478), and a long reference in that layout speeds speech up
@@ -1873,8 +1885,8 @@ for users and the enrollment flow belong to the [prompting guide §2.3](qwen3-tt
 - **Decoder history.** Upstream's ICL decodes the reference codes plus the generated ones and drops
   the reference's share of the samples (WM L612-633). Vocello's streamed clones start from a cold
   decoder until 2026-11-12 (A-04). They now prime the decoder with the reference's codes, adopted by
-  the clone screen on two seed sets (speaker similarity +0.060 and +0.056, error rate unchanged;
-  `QWENVOICE_CLONE_DECODER_HISTORY=cold` restores the cold decoder). Since A-26 the first streamed
+  the clone screen on two seed sets (speaker similarity +0.060 and +0.056, error rate unchanged).
+  Since A-26 the first streamed
   take of a reference keeps the primed state and later streamed takes restore it, bit for bit the
   same; a quality-first clone still decodes the reference on every take. No upstream report shows
   audible harm from a cold decoder: the one that was cited, QwenLM#219, was withdrawn by its author
@@ -1893,6 +1905,7 @@ gave it (RF-51, fixed 2026-11-11; the audit's G-08 to G-11):
 | Under 10 s | `reference_duration_short` | Advice |
 | 30 to 60 s | `reference_duration_long` | Advice |
 | Over 60 s | `reference_duration_excessive` | Blocks |
+| Under 0.053 s (1,280 samples) | (error of the voice analysis on the Mac) | The take is refused, as in 3.2.1 |
 | Cannot be read | `reference_quality_unreadable` | Blocks |
 | Silent (level under -66 dBFS) | `reference_near_silence` | Blocks |
 | Source sampled below 16 kHz | `reference_source_rate_low` | Advice |
@@ -2005,23 +2018,24 @@ Consistent segment sampled as Balanced, rule `long-form-consistent-talker`), RF-
 endings ran only under Consistent, and no measurement showed a benefit of either. Old settings,
 plans and `--variation` arguments still decode, and the CLI warns that it samples as Expressive.
 The internal-diagnostics knobs (`QWENVOICE_TALKER_*`, `QWENVOICE_SUBTALKER_*`) can still override
-either stage for a screen.
+either stage for a screen. The Mac's exact path refuses top-p, min-p and greedy sampling, which it
+does not port.
 
 ### 9.3 Decoding
 
 The talker's sampler (`Qwen3TTSSampling.swift:173-372`, called at `Qwen3TTS.swift:2617-2653`) runs in this order:
 
 1. **Float32 logits.** Logits are cast to float32 before sampling, as the reference does (D3,
-   production since 2026-10-13; `QWENVOICE_SAMPLER_FLOAT32=off` samples in the model's precision).
+   production since 2026-10-13).
 2. **Suppression.** Ids 2048–3071 are set to −∞ except EOS (`Qwen3TTS.swift:2262-2263`), and EOS stays
    suppressed until two frames exist (`productionMinimumGeneratedCodeTokensBeforeEOS`,
    `Qwen3TTS.swift:213`), matching upstream's `min_new_tokens=2`.
 3. **Repetition penalty.** 1.05 over the talker's previously generated codebook-0 ids.
 4. **Temperature**, then **top-k**, then **top-p** (temperature first, ported from mlx-audio
    `a730a68`). Min-p is 0 in production.
-5. **EOS.** EOS is filtered like any other token (D2, production since 2026-10-20). With
-   `QWENVOICE_TALKER_FILTER_EOS=off`, the older mlx-audio behavior returns: the EOS logit is re-inserted
-   after the filters, and the engine labels the departure `reinserts_eos`.
+5. **EOS.** EOS is filtered like any other token (D2, production since 2026-10-20). The older
+   mlx-audio behavior re-inserted the EOS logit after the filters (`QWENVOICE_TALKER_FILTER_EOS=off`). The
+   Mac's exact path refuses it.
 6. A categorical draw from the request's own random state. The take ends at the first EOS or at the
    2,048-frame cap; a capped take ends as `maxTokens`, and its quality report records the cap.
 
@@ -2053,8 +2067,9 @@ How the target text reaches the talker is generation semantics. The token-level 
 
 Every request carries an effective seed (requested or random) and runs on its own MLX random state;
 the sampling algorithm version is 2 (`Generation.swift:79-91`). Seeded takes are deterministic on one
-build: a rerun of a fixed seed reproduced its PCM byte for byte in the RF-18 screens. A seed does not
-reproduce takes across these changes (this list is the one the other guides link to):
+build: a rerun of a fixed seed reproduced its PCM byte for byte in the RF-18 screens. 4.0 on the Mac
+reproduces the takes of 3.2.1 on the same kind of chip. The iPhone's 4.0 engine does not. A seed does not
+reproduce takes across these changes of 3.x either (this list is the one the other guides link to):
 
 - D3 float32 sampling (`c62390d6`, 2026-10-13, RF-14);
 - the CONV-21 refresh to mlx-swift 0.32.3 (`57196483`, 2026-10-16), whose inverse-CDF categorical
@@ -2222,6 +2237,11 @@ updated for RF-18. The upstream readings in the clone, loop and number rows were
 
 ## 12. Parity ledger
 
+This ledger compares Vocello with Qwen's reference, not with 3.2.1. The Mac's exact path keeps every choice
+of 3.2.1 and refuses the switches that would change one (`QWENVOICE_TALKER_FILTER_EOS`,
+`QWENVOICE_SAMPLER_FLOAT32`, `QWENVOICE_ENCODER_ROTARY`, `QWENVOICE_DECODER_WINDOW`, `QWENVOICE_ICL_TARGET_SPACE`,
+`QWENVOICE_REFERENCE_EDGES`, `QWENVOICE_REFERENCE_PADDING` and `QWENVOICE_CLONE_DECODER_HISTORY`).
+
 Every verified place Vocello's runtime departs from Qwen's reference implementation (`qwen_tts` at
 `022e286b98`, transformers 4.57.3), as of 2026-10-20, with the A-02 and precision measurements of
 2026-11-11. The research report
@@ -2230,24 +2250,24 @@ Every verified place Vocello's runtime departs from Qwen's reference implementat
 | ID | Divergence | Upstream | Vocello | Status | Owner |
 | --- | --- | --- | --- | --- | --- |
 | D1 / A-01 | Text layout of streamed Custom and Design takes | whole text up front; audio streamed | the same for single takes; long-form segments trail one text token per frame, then `tts_pad` | **adopted for single takes** 2026-10-20 (RF-21, §11.2); long-form kept streaming by RF-18; `QWENVOICE_FULL_TEXT_CONDITIONING=off` restores trailing text, `=on` extends full text to long-form | ER-03 |
-| D2 | EOS after top-k/top-p | filtered like any token | filtered | **adopted** 2026-10-20; `QWENVOICE_TALKER_FILTER_EOS=off` restores re-insertion | — |
+| D2 | EOS after top-k/top-p | filtered like any token | filtered | **adopted** 2026-10-20 | — |
 | D3 | Sampling precision | float32 logits | float32 logits | **adopted** 2026-10-13 | — |
 | — | Subtalker sampling | 0.9 / top-k 50 / top-p 1.0 for every request | same, for every take | **adopted** 2026-10-20 (RF-18's C1 arm) | — |
 | D5 / A-04 | Decoder history for streamed clones | decodes reference plus generated codes, then trims | primed with the reference since 2026-11-12 | matches; adopted by `clone-decoder-history-primed-confirm`; the primed state is reused since A-26 | RF-52 |
 | D6 | Custom with no detected language | `nothink`, no language id | English plus the English diction sentence | open, by design; `QWENVOICE_CUSTOM_AUTO_LANGUAGE=on` is the A/B arm | ER-05 |
-| A-02 | Mimi encoder RoPE | `rotate_half` on permuted q/k weights | `traditional: true` | open (default stays adjacent-pair); selectable behind `QWENVOICE_ENCODER_ROTARY=split-half`; Swift clone screen `encoder-rotary-split-half` (RF-52, 2026-11-11) was INCONCLUSIVE pointing at harm (ASR error +0.021, gross failures 2→5; [`mimi-codec-guide.md` §2.2](mimi-codec-guide.md#22-the-rotary-embedding-bug-a-02)) | ER-04 |
-| A-03 | Decoder attention | 72-frame window in all 8 layers; batch decode in 300-frame chunks with 25 of context | full causal; KV grows for the whole take | open (default unchanged for 3.2; `QWENVOICE_DECODER_WINDOW=on` diagnostic; `RF-54` declined 2026-11-24 in `f070f41a`) | PA-16 |
+| A-02 | Mimi encoder RoPE | `rotate_half` on permuted q/k weights | `traditional: true` | stays adjacent-pair, because 4.0 reproduces 3.2.1; Swift clone screen `encoder-rotary-split-half` (RF-52, 2026-11-11) was INCONCLUSIVE pointing at harm (ASR error +0.021, gross failures 2→5; [`mimi-codec-guide.md` §2.2](mimi-codec-guide.md#22-the-rotary-embedding-bug-a-02)) | ER-04 |
+| A-03 | Decoder attention | 72-frame window in all 8 layers; batch decode in 300-frame chunks with 25 of context | full causal; KV grows for the whole take | stays, because 4.0 reproduces 3.2.1; `RF-54` declined 2026-11-24 in `f070f41a` | PA-16 |
 | — | Encoder attention | full causal (the window applies only under FlashAttention-2) | full causal | matches; do not add the 250-frame window | PA-16 wording |
-| A-11 | ICL target text | no separator after the reference text | none before a Han or kana target since 2026-11-12; one leading space otherwise (French first-word drops) | matches for Han and kana; adopted by the `clone-cjk` screen's rule `icl-target-space-unspaced-scripts`; `every-target` restores the space | RF-52 |
+| A-11 | ICL target text | no separator after the reference text | none before a Han or kana target since 2026-11-12; one leading space otherwise (French first-word drops) | matches for Han and kana; adopted by the `clone-cjk` screen's rule `icl-target-space-unspaced-scripts` | RF-52 |
 | A-12 | ICL reference padding | none | none since 2026-11-11 (`icl-ref-unpadded-v3`; 0.5 s of silence before) | matches; adopted by the clone screen's rule `reference-padding-none` | RF-52 |
-| G-07 | Clone reference edges | taken as given | a transcript-backed reference trimmed at its silent edges (100 ms kept around its sound) and faded over 10 ms since 2026-11-12 (`icl-ref-edges-trimmed-v4`); audio-only taken as given | **adopted** by the clone screen's rule `reference-edges-trimmed`; `QWENVOICE_REFERENCE_EDGES=as-given` restores it as given | RF-52 |
+| G-07 | Clone reference edges | taken as given | a transcript-backed reference trimmed at its silent edges (100 ms kept around its sound) and faded over 10 ms since 2026-11-12 (`icl-ref-edges-trimmed-v4`); audio-only taken as given | **adopted** by the clone screen's rule `reference-edges-trimmed` | RF-52 |
 | G-14 | ICL layout | streaming by default (PR #362, open and unreviewed, proposes non-streaming) | non-streaming overlay | deliberate | ER-03 |
 | — | Repetition penalty scope | talker codebook 0 only | same | matches | — |
 | — | Minimum frames before EOS; special-id suppression | 2; 2048–3071 except EOS | same | matches | — |
 | — | Dialect speakers under Chinese or Auto | dialect language id | same | matches | — |
 | — | Talker RoPE; decoder output | `rotate_half`; `clamp(-1, 1)` | same | matches | — |
 | — | Token cap | 8,192 in the config; 2,048 in evaluation | 2,048 | deliberate (= evaluation) | — |
-| — | Codec precision | bf16 in the README setup; the file is fp32 | fp32 | deliberate (an f16 codec opened streamed clone takes with a burst; withdrawn 2026-09-14) | — |
+| — | Codec precision | bf16 in the README setup; the file is fp32 | fp32 in 3.2.1 and on the Mac, FP16 matrices in the iPhone's 4.0 engine | deliberate (an f16 codec opened streamed clone takes with a burst; withdrawn 2026-09-14) | — |
 | — | Weights | bf16 | `attn` hybrid (RF-55/RF-59): 4-bit affine, group 64 base with 8-bit `text_embedding` and 8-bit talker `self_attn.{q,k,v,o}_proj` (113 per-layer 8-bit entries; §2.2–§2.3) | deliberate; never evaluated upstream; in the 2026-11-11 pre-screen 8-bit clones match the reference speaker better than 4-bit ones by 0.025 (§2.3) | — |
 
 **A-02, measured on 2026-11-11** ([review §4.1](../audits/2026-11-11-qwen3-tts-quality-report-review.md#41-the-encoders-rotary-convention-a-02)).
@@ -2272,8 +2292,8 @@ The Python pre-screen did not cover other languages, cross-language or noisy ref
 or the Swift runtime. The subsequent Swift clone screen (`encoder-rotary-split-half`, RF-52,
 2026-11-11, [`mimi-codec-guide.md` §2.2](mimi-codec-guide.md#22-the-rotary-embedding-bug-a-02))
 finished INCONCLUSIVE with the direction pointing at harm (better-ASR error rate `+0.021 [+0.005,
-+0.041]`, gross failures `2 → 5`, speaker similarity `−0.007`), so the default stays the
-adjacent-pair convention behind the `QWENVOICE_ENCODER_ROTARY=split-half` diagnostic toggle.
++0.041]`, gross failures `2 → 5`, speaker similarity `−0.007`), so the encoder keeps the
+adjacent-pair convention.
 
 The audit's A-06 and A-07 are D2 and D6. One constraint follows from D1 (A-05): a talker KV window
 would evict the unspoken script under the streaming text layout, so a window is allowed only with a

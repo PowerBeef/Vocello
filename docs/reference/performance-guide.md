@@ -115,7 +115,9 @@ and retained bytes separately.
 [`Metal4Runtime`](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Runtime.swift)
 owns the device, `MTL4CommandQueue`, shared event, residency sets and compute pipeline cache.
 Products load `VocelloMetal4Shaders.bundle/default.metallib` compiled by the Xcode bundle
-target. An explicit shader directory is a standalone test facility. A missing product
+target. The Mac app and the CLI also load MLX's ported kernels from `VocelloExactShaders.bundle`,
+and from `VocelloExactAcceleratorShaders.bundle` only on a GPU with neural accelerators.
+An explicit shader directory is a standalone test facility. A missing product
 library is a packaging failure. Do not add a runtime source compiler to a product.
 
 On a model switch, the actor can lend the next load one live tokenizer.
@@ -158,7 +160,12 @@ is a correctness failure.
 
 ### Sampling invariants
 
-The production Talker sampler uses Philox4x32-10 with counter
+On the Mac the exact path follows 3.2.1: MLX's own sort and running sum, and one Threefry key split
+per draw. It refuses greedy, top-p and min-p requests, which no product sends. See its
+[cost](claude-takeover-plan.md#cost-of-the-exact-path-on-the-mac). No iPhone has been measured. The
+rest of this section describes the first Metal 4 path, which the iPhone app runs.
+
+Its Talker sampler uses Philox4x32-10 with counter
 `(step, codebook, 0, 0)` and key `(seedLow, seedHigh)`. Greedy selection breaks
 ties by lowest token ID. With positive temperature, top-k retains all logits at
 the kth value, matching [the Transformers top-k filter](https://github.com/huggingface/transformers/blob/main/src/transformers/generation/logits_process.py#L549).
@@ -175,10 +182,6 @@ write the following embedding. Other policies, batches and the Talker
 retain the general sampler. Keep the installed predictor replay and both
 registered output panels when checking a change to this path.
 
-The exact 3.2.1 path uses other rules: MLX's own sort and running sum, and one Threefry key split
-per draw. On one Mac it is faster than 3.2.1, as fast as the current path, and takes less energy
-than both. See its [cost](claude-takeover-plan.md#cost-of-the-exact-path-on-the-mac). No iPhone has been measured.
-
 ### Compute and batching
 
 The [Talker](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerEngine.swift)
@@ -194,13 +197,14 @@ contiguous history. The eight-way split, accumulation order and all earlier
 positions are preserved. Rotating caches, FP32, batches, other shapes and
 unavailable pipelines retain the general path.
 
-For a Mac batch, only the interval from the first through the last active
+No product runs several rows at once. `NativeInferenceBackend` sets the width to one, and the exact
+path speaks one take after the other. The package keeps the first path's batch code and its tests.
+There, only the interval from the first through the last active
 slot runs. Gaps inside it keep their masks. A lone final row runs at width one.
 Each step binds the existing Talker history and seen mask at that interval's
 start. Temporary predictor rows start at zero. Slots never move, so resuming
 a dormant row uses its original position, seed and history. No length prediction
-or reordering is necessary. Compare lead preview, lead completion and total
-time separately with the [Mac batch fixture](telemetry-and-benchmarking.md#mac-batch-comparison).
+or reordering is necessary.
 
 For a kernel edit check dtype, dimensions, offsets, tails, alignment, bounds and resource
 lifetime. Include partial tiles and nonuniform row completion. Compare a single row to that
@@ -376,13 +380,9 @@ AudioSeal source. It closes that mapping before creating the single packed
 Metal weight buffer. Compare marking against the **same request's** observed
 pre-marking high water, even after an optimization lowers that high water.
 
-On macOS, hibernation detaches AudioSeal residency and makes idle scratch
-purgeable. The packed weights stay allocated. Before Clone reference
-extraction or synthesis, the actor releases a hibernated standalone marker
-if both the GPU event and driver feedback have completed. Consecutive marks
-from one batch can still share it. Include the cost of rebuilding the marker
-in publication timing. See the [Mac measurements](qwen3-tts-guide.md#mac-clone-memory-between-takes)
-and [lifetime test](telemetry-and-benchmarking.md#mac-clone-watermark-memory).
+On macOS the exact watermark reads its weights from the mapped file and builds its
+workspace for each file. Between two marks it keeps nothing but the mapping, so the
+actor has no idle marker to release.
 
 ### Reading one memory sample
 

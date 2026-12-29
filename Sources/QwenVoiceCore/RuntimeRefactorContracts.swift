@@ -123,17 +123,29 @@ public struct StreamChunkPolicy: Codable, Hashable, Sendable {
         self.evaluationPolicy = evaluationPolicy
     }
 
+    #if os(macOS)
+    static let keepsStepsOf321 = true
+    #else
+    static let keepsStepsOf321 = false
+    #endif
+
+    /// Frames in every chunk after the first. The number of frames in a decoding step changes the
+    /// samples, so macOS keeps the steps of 3.2.1: a Built-in Voice's later chunks are as long as the
+    /// first, those of the other modes twice as long. The iPhone engine doubles them for every mode.
+    static func laterFrames(
+        after first: Int, for mode: GenerationMode, as321: Bool = keepsStepsOf321
+    ) -> Int {
+        as321 && mode == .custom ? first : first * 2
+    }
+
     /// Shadow representation of the shipping 8 GB Mac/iPhone defaults.
     ///
     /// `NativeMemoryPolicyResolver` floors the interval at 0.6 seconds on
     /// constrained tiers, and this mapper truncates `0.6 * 12.5` to seven codec
-    /// frames (`currentShippingDefault` below). All modes (Custom, Design, and
-    /// Clone) share the post-first multiplier of two (`7` -> `14` frames) so
-    /// first-chunk TTFA stays unchanged while halving steady-state Mimi calls.
+    /// frames (`currentShippingDefault` below).
     public static func currentConstrainedTierDefault(for mode: GenerationMode) -> Self {
-        _ = mode
         let firstFrames = 7
-        let laterFrames = firstFrames * 2
+        let laterFrames = laterFrames(after: firstFrames, for: mode)
         return Self(
             firstCodecFrames: firstFrames,
             laterCodecFrames: laterFrames,
@@ -145,19 +157,17 @@ public struct StreamChunkPolicy: Codable, Hashable, Sendable {
 
     /// Shadow representation of the shipping Qwen codec-frame schedule for an
     /// already-resolved streaming interval. Qwen emits at 12.5 codec frames per
-    /// second and doubles the steady-state chunk cadence (`laterFrames = 2 * firstFrames`)
-    /// across all modes while preserving first-chunk time-to-first-audio. The truncation
-    /// here is the shipping policy and must stay: `0.6 * 12.5` is exactly 7.5 in Double,
-    /// so rounding would move the constrained tier from 7 to 8 frames. The owned runtime
-    /// converts the frames it receives back exactly (`compatibilityStreamingInterval` and
-    /// `Qwen3StreamChunkSchedule.codecFrames`, engine audit A-15).
+    /// second. The truncation here is the shipping policy and must stay: `0.6 * 12.5`
+    /// is exactly 7.5 in Double, so rounding would move the constrained tier from 7 to 8
+    /// frames. The owned runtime converts the frames it receives back exactly
+    /// (`compatibilityStreamingInterval` and `Qwen3StreamChunkSchedule.codecFrames`,
+    /// engine audit A-15).
     public static func currentShippingDefault(
         for mode: GenerationMode,
         effectiveStreamingInterval: Double
     ) -> Self {
-        _ = mode
         let firstFrames = max(1, Int(effectiveStreamingInterval * 12.5))
-        let laterFrames = firstFrames * 2
+        let laterFrames = laterFrames(after: firstFrames, for: mode)
         return Self(
             firstCodecFrames: firstFrames,
             laterCodecFrames: laterFrames,

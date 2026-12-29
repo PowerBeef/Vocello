@@ -317,17 +317,19 @@ final class VocelloiOSLogicTests: XCTestCase {
             }
         }
 
-        // RF-73 / E3: Meta AudioSeal MIT model entry is bundled under Models and
-        // macOS-only Sparkle is omitted from iOS software components.
+        // RF-73 / E3: Meta AudioSeal MIT model entry is bundled under Models. Sparkle and
+        // MLX's kernels ship on macOS only and are omitted from iOS software components.
         let audioseal = try XCTUnwrap(byID["meta-audioseal-wm16"], "missing Meta AudioSeal model entry")
         XCTAssertEqual(audioseal.licenseID, "MIT")
         XCTAssertEqual(audioseal.copyrightNotice, "Copyright (c) Meta Platforms, Inc. and affiliates.")
         XCTAssertTrue(audioseal.attributionNoticeText.contains("audioseal_wm16_generator_fp16.safetensors"))
         XCTAssertTrue(audioseal.attributionNoticeText.contains("Artifact SHA-256: \(audioseal.modelCardSHA256)"))
 
-        XCTAssertTrue(manifest.components.contains(where: { $0.id == "sparkle" }))
-        XCTAssertFalse(manifest.iosComponents.contains(where: { $0.id == "sparkle" }))
-        XCTAssertEqual(manifest.iosComponents.count, manifest.components.count - 1)
+        for id in ["sparkle", "mlx"] {
+            XCTAssertTrue(manifest.components.contains(where: { $0.id == id }))
+            XCTAssertFalse(manifest.iosComponents.contains(where: { $0.id == id }))
+        }
+        XCTAssertEqual(manifest.iosComponents.count, manifest.components.count - 2)
         XCTAssertTrue(manifest.iosComponents.contains(where: { $0.id == "vocello" }))
         XCTAssertTrue(manifest.iosComponents.contains(where: { $0.id == "grdb.swift" }))
         XCTAssertFalse(manifest.components.contains(where: { $0.id == "mlx-swift" }))

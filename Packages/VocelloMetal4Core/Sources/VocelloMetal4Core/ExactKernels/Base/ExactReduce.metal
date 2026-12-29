@@ -12,6 +12,9 @@ instantiate_kernel(
     "col_reduce_small_1_reduce_sumfloat32",
     col_reduce_small, float, float, Sum<float>, int, 1)
 instantiate_kernel(
+    "row_reduce_small_1_reduce_sumfloat32",
+    row_reduce_small, float, float, Sum<float>, int, 1)
+instantiate_kernel(
     "row_reduce_looped_1_reduce_sumfloat32",
     row_reduce_looped, float, float, Sum<float>, int, 1)
 instantiate_kernel(

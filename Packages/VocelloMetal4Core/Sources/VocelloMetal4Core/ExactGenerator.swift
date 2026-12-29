@@ -7,10 +7,8 @@ import Metal
 /// A frame is one GPU submission, from the Talker's pass to the embedding that the next
 /// frame starts from. The CPU knows everything else about a frame beforehand, so the next
 /// one is already waiting on the GPU when a frame ends.
-///
-/// Not a product path yet. The engine does not call it.
 final class ExactGenerator {
-    struct Settings {
+    struct Settings: Equatable {
         var talker = ExactSampler.Settings(repetitionPenalty: 1.05)
         var predictor = ExactSampler.Settings()
         /// Frames after which 3.2.1 stopped a request that had not ended.
@@ -56,12 +54,14 @@ final class ExactGenerator {
 
     /// Whether the model ended the last speech, rather than the frame limit.
     private(set) var ended = false
+    /// Rows of the last prompt.
+    private(set) var promptRows = 0
     private var take: Take?
 
     let runtime: Metal4Runtime
     private let engine: Metal4TalkerEngine
     private let library: ExactKernelLibrary
-    private let settings: Settings
+    let settings: Settings
     private let prompt: ExactPrompt
     private let talker: ExactTalker
     private let predictor: ExactPredictor
@@ -130,6 +130,7 @@ final class ExactGenerator {
         stop()
         ended = false
         let start = try prompt.build(request)
+        promptRows = start.rows
         do {
             // Reading or filling a buffer keeps it in the surrounding pool.
             try autoreleasepool {

@@ -33,7 +33,7 @@
     },
     {
       "path": "Sources/VocelloQwen3Core/Contracts.swift",
-      "sha256": "136dd5470674670d89fa327d285aa657b005a92e0538eb5cb130342f0e982d89",
+      "sha256": "79c5f56c35dd989b9301de2dacd2c9e224bbe34b6ffe5a25a7537cbdcb6480e8",
       "upstreamStatus": "added"
     },
     {
@@ -88,7 +88,7 @@
     },
     {
       "path": "Tests/Qwen3RuntimeTests/VocelloQwen3FacadeTests.swift",
-      "sha256": "f61baec5a65c729f6af9ecba988df0fe2f18f2df5eb59d2a019d5a6b39932581",
+      "sha256": "40c6a8b7e38bfaf6e73dd8633c2d698c7b6ec2de3fa39a1989581f20ce8ef21d",
       "upstreamStatus": "added"
     }
   ],

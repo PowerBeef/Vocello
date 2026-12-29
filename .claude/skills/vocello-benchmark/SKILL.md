@@ -17,8 +17,9 @@ A missing or incompatible baseline gives no delta. For local UI probes use `--no
 benchmark and perf, plus `--retain-result` for multi-run work. For kernel correctness use
 `scripts/dev.sh test --metal`. Those tests cannot establish performance.
 
-For R400-10 report delivery and final PCM identity separately from performance. The exact 3.2.1 path is
-not connected to any lane yet, so these lanes measure the current path only.
+For R400-10 report delivery and final PCM identity separately from performance. Mac lanes measure the
+exact 3.2.1 path (`runtimeProfileSignature` `metal4-exact`), iPhone lanes the first Metal 4 path
+(`metal4-native`). Records of the two are not comparable.
 Keep absolute wall time and audio duration beside RTF. Unequal readings make
 timing exploratory. Separate engine first chunk from audible playback, sampled
 memory from lifetime bounds and CPU time from energy. Reuse compatible device

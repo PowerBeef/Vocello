@@ -407,8 +407,7 @@ outside contributor and unreviewed.
   first target word otherwise glues to the transcript; the space was added after French first words
   were dropped. It also changed the first tokens of CJK targets, so since 2026-11-12 a target whose
   first letter is Han or kana gets none, as upstream's join gives it (the `clone-cjk` screen's rule
-  `icl-target-space-unspaced-scripts` adopted it, RF-52); `QWENVOICE_ICL_TARGET_SPACE=every-target`
-  (a diagnostics build) restores the space before every target.
+  `icl-target-space-unspaced-scripts` adopted it, RF-52).
 - **`language` names the script's language, never the reference's** (`GenerationSemantics.swift`
   L881-887). `COMMUNITY`: QwenLM#80 reports the wrong speaker in about 20% of takes. That figure
   comes from one user in an all-English setup on vLLM-Omni; the cross-language remark in the same
@@ -431,14 +430,13 @@ outside contributor and unreviewed.
   transcript-backed reference's silent edges are trimmed (100 ms kept around its sound) and it is
   faded in and out over 10 ms before the x-vector and the codec read it (`icl-ref-edges-trimmed-v4`;
   the clone screen's rule `reference-edges-trimmed` adopted it: no guard harmed, trailing silence
-  15 ms shorter); `QWENVOICE_REFERENCE_EDGES=as-given` takes it as given in a diagnostics build.
+  15 ms shorter).
 - **Trailing silence (A-12, decided 2026-11-11, RF-52).** The reference is encoded with no padding,
   as upstream does (`Qwen3TTSReferenceAudio.codecEncodeTrailingSilenceSamples` is 0; version
   `icl-ref-unpadded-v3` then, `icl-ref-edges-trimmed-v4` since G-07), and the x-vector uses the same audio. Vocello used to append 0.5 s of
   silence, its own step; the clone screen's rule `reference-padding-none` adopted none (similarity
   +0.019, trailing silence -22 ms, error rate +0.012 inside its margin, gross failures 2 and 4; not
-  worse beyond any margin), and every stored clone artifact rebuilds once. `QWENVOICE_REFERENCE_PADDING=half-second` restores the
-  padding in a diagnostics build.
+  worse beyond any margin), and every stored clone artifact rebuilds once.
 - **Codes and decode.** The reference codes come from an encoder with the wrong rotary convention
   (A-02; the Swift clone screen was inconclusive, so it stays). Streamed clones decode with the
   reference's history since 2026-11-12 (D5/A-04): the clone screen measured speaker similarity

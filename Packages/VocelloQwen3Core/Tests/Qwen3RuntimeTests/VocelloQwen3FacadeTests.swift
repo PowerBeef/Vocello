@@ -132,7 +132,7 @@ final class VocelloQwen3FacadeTests: XCTestCase {
 
     func testActorRequestCarriesExactCurrentChunkSchedulesAndLegacyDecodeDefaults() throws {
         let cases: [(VocelloQwen3SynthesisInput, Int, Int)] = [
-            (.customVoice(speakerID: "fixture", deliveryInstruction: nil), 7, 14),
+            (.customVoice(speakerID: "fixture", deliveryInstruction: nil), 7, 7),
             (.voiceDesign(description: "fixture"), 7, 14),
             (.voiceClone(referenceID: "fixture"), 7, 14),
         ]
@@ -160,6 +160,15 @@ final class VocelloQwen3FacadeTests: XCTestCase {
             )
             XCTAssertEqual(decoded.chunking, request.chunking)
             XCTAssertEqual(decoded.executionStyle, .streaming)
+        }
+    }
+
+    /// This Mac runs only its own rule. The iPhone's engine doubles the later steps for every mode.
+    func testLaterStepsOfBothPlatforms() {
+        XCTAssertTrue(VocelloQwen3StreamChunkConfiguration.keepsStepsOf321)
+        for (mode, mac) in [(VocelloQwen3SynthesisMode.customVoice, 7), (.voiceDesign, 14), (.voiceClone, 14)] {
+            XCTAssertEqual(VocelloQwen3StreamChunkConfiguration.laterFrames(after: 7, for: mode, as321: true), mac)
+            XCTAssertEqual(VocelloQwen3StreamChunkConfiguration.laterFrames(after: 7, for: mode, as321: false), 14)
         }
     }
 

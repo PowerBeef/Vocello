@@ -36,7 +36,7 @@ history, diagnostics, and release identity.
 | Repository | `PowerBeef/Vocello` (renamed from QwenVoice; GitHub redirects the old name) | Stable project and automation identity |
 | Swift application/core modules | `QwenVoice*` | Preserve until a facade-backed source migration proves compatibility |
 | Qwen3 facade | `Packages/VocelloQwen3Core` | `MLXAudio` remains the manifest name and Xcode package key. The only library product is `VocelloQwen3Core`. |
-| Native runtime | `Packages/VocelloMetal4Core` and `VocelloMetal4Shaders.bundle` | Use the first-party Metal 4 engine. `MLXTTSEngine` is the existing Swift host name. |
+| Native runtime | `Packages/VocelloMetal4Core` and `VocelloMetal4Shaders.bundle`, on the Mac also `VocelloExactShaders.bundle` and `VocelloExactAcceleratorShaders.bundle` | Use the first-party Metal 4 engine. `MLXTTSEngine` is the existing Swift host name. |
 | macOS/iOS bundle IDs | `config/apple-platform-capability-matrix.json` | Never rename without signed update and data/keychain migration review |
 | Shared iOS App Group | `group.com.patricedery.vocello.shared` | Persistent container identity; never rotate without container migration |
 | macOS support directory | `QwenVoice` / debug-isolated equivalent | Preserve installed models, voices, outputs, and history |

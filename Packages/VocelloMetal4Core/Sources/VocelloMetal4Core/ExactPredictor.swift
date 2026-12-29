@@ -6,8 +6,6 @@ import Metal
 ///
 /// Every pass of a frame goes into one submission, and the GPU picks each code.
 /// Weights stay in the mapped model file, as for `ExactTalker`.
-///
-/// Not a product path yet. The engine does not call it.
 final class ExactPredictor {
     struct Output {
         /// Codes 1 and up of the frame.
@@ -34,10 +32,6 @@ final class ExactPredictor {
         let shape = engine.configuration
         guard shape.cpHeadDim == 128, shape.cpNumQHeads.isMultiple(of: 4), shape.cpNumKVHeads.isMultiple(of: 4) else {
             throw Metal4Error.invalidInput("Exact predictor supports the Qwen3-TTS 1.7B head layout only.")
-        }
-        // 3.2.1 used another sampler for these, which is not ported.
-        guard settings.repetitionPenalty == 1, settings.topK < shape.cpVocabSize else {
-            throw Metal4Error.invalidInput("Exact predictor supports plain temperature and top-k draws only.")
         }
         guard let projection = engine.mtpProjection, let layer = engine.cpLayers.first, let head = engine.cpLMHeads.first,
               engine.cpLayers.allSatisfy({

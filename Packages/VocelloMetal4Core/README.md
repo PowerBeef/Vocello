@@ -2,7 +2,9 @@
 
 `VocelloMetal4Core` is Vocello's first-party, zero-dependency Swift 6 and Metal 4 inference engine for **Qwen3-TTS 12 Hz** on Apple Silicon (`macOS 26+` and `iOS 26+`, introduced for Vocello 4.0). It replaces the third-party MLX and C++ inference stack across Mac, the `vocello` command line, and iPhone/iPad while loading the exact same `PowerBeef02/*-hybrid-attn` safetensors checkpoints installed by Vocello 3.1 and 3.2.x.
 
-## Subsystems
+The package holds two complete engines with the same interface. `ExactSynthesizer` runs MLX's own kernels, compiled ahead of time, and gives the samples of 3.2.1 on the same kind of chip. The Mac app and the CLI use it (see [Exact 3.2.1 kernels](#exact-321-kernels)). `Metal4Qwen3Synthesizer`, the first Metal 4 engine, runs in the iPhone app and is described next.
+
+## Subsystems of the first engine
 
 All five neural runtime stages execute directly on Metal 4 with IEEE-safe floating-point math and zero external Swift packages:
 
@@ -19,9 +21,10 @@ All five neural runtime stages execute directly on Metal 4 with IEEE-safe floati
 - **Weight mappings.** `MappedSafetensors` opens read-only `MAP_SHARED` mappings and wraps
   them with `MTLDevice.makeBuffer(bytesNoCopy:)`. Residency sets track GPU use. Compare clean
   file-backed pages, kernel process footprint and observed Metal allocations separately.
-- **Mimi decoder.** The host selects `Metal4MimiDerivedWeightsCache` v2. It combines
+- **Mimi decoder of the first engine.** The iPhone host selects `Metal4MimiDerivedWeightsCache` v2. It combines
   prepacked FP16 matrices with FP32 auxiliary tensors in a purgeable, backup-excluded file.
   Source artifacts stay unchanged. The package's standalone initializer defaults to FP32.
+  The exact engine writes no such file.
   See the [codec guide](../../docs/reference/mimi-codec-guide.md).
 - **Reclaim and reuse.** A soft trim clears transient caches. Hibernation detaches GPU residency
   while preserving reusable mappings and metadata. On a normal idle timeout the host unloads
@@ -39,10 +42,12 @@ from tokens and the voice, and `ExactGenerator` runs the whole loop from a seed 
 `ExactMimiDecoder` turns the codes into 24 kHz samples in FP32, `ExactSpeech` runs both together for a
 streamed take, and `ExactAudioSeal` adds the watermark to the finished reading. For a new Clone voice,
 `ExactSpeakerEncoder` and `ExactMimiEncoder` turn its sample into the speaker values and voice codes.
-The engine does not call this path yet, and no app or packaged CLI contains its shader bundles.
+`ExactSynthesizer` puts all of this behind the interface of `Metal4Qwen3Synthesizer`. The Mac app and the CLI
+load it and contain both shader bundles. The iPhone app contains neither.
 
 - `ExactKernels/Upstream/` holds MLX's own MIT-licensed kernel sources from the mlx-swift revision
-  that 3.2.1 pinned, with their licence. They are never edited. `scripts/vendor_mlx_kernels.py
+  that 3.2.1 pinned, with their licence. `expm1f.h` (BSD) and `cexpf.h` (Apache-2.0) carry the notices of other
+  authors, which the product attributions repeat. The files are never edited. `scripts/vendor_mlx_kernels.py
   --check` proves it.
 - `ExactKernels/Base/` instantiates the kernels the model uses, plus Vocello's own joined steps, for
   26.0 (`VocelloExactShaders`). `ExactKernels/Accelerator/` holds the neural accelerator kernels
@@ -58,16 +63,20 @@ The engine does not call this path yet, and no app or packaged CLI contains its 
   and adds in the order of MLX's sum and running sum. The tests hold MLX's own steps and compare the two.
 - Without the accelerators the FP32 products take MLX's SIMD kernels, whose blocks also depend on the size
   letter of the GPU. `ExactKernelRules(architecture:systemHasAccelerator:)` gives the choices of any chip, so
-  this GPU can run them. Its arithmetic stays its own.
+  this GPU can run them. Its arithmetic stays its own. The maintainer wants every device to give the samples of
+  3.2.1 with accelerators instead. That is [tested on one Mac](../../docs/reference/claude-takeover-plan.md#one-reference-for-every-chip)
+  and not built yet.
 - On accelerator GPUs MLX computed the prompt's rotary phase in TF32, which keeps 11 significant
   bits. One-row steps used full FP32. `ExactKernelRules.phaseFactorMask` keeps that difference.
 - `ExactRandomState` splits one Threefry key for each draw, first the Talker's and then the
   predictor's. The predictor's draw was a compiled MLX kernel whose constants kept seven digits, so
   it divides by 4,294,967,040. The Talker's draw divides by 2^32.
+- `ExactSynthesizer` refuses what the port does not reproduce, such as top-p, min-p, greedy draws or a decoder window. It
+  never approximates. It does not compute the entropies and end probabilities that the first engine reports.
 - The number of frames in a decoding step selects the kernels too, so `ExactMimiDecoder` must run the
   steps of 3.2.1 (`referenceSteps`, `takeSteps`). The voice codes took 25 frames at a time. A take started with
   4 on a Mac with more than 10 GB of memory and 7 on an iPhone, iPad or smaller Mac, then took twice as
-  many, or the same number for a Built-in Voice.
+  many, or the same number for a Built-in Voice. Takes of `vocello bench` name no interval and start with 5.
 - Max and Ultra GPUs take MLX's attention in two passes from 1,024 rows on, in the Talker and in the decoder. Its
   mask binds arguments 14 to 17. Metal does not check a binding past the end of the argument table, and it
   overwrites other memory, so `ExactKernelLibrary` refuses a runtime with fewer than 18 places.
@@ -80,11 +89,15 @@ The engine does not call this path yet, and no app or packaged CLI contains its 
   Voice and Voice Design read the whole script before they speak. A Clone without a transcript gets one
   token of the script for each frame, and its sample is not trimmed. A segment of a long text does the same in Built-in
   Voice and Voice Design, and a Voice Design segment without a delivery gets the Neutral preset's instruction.
-- Both encoders take a 24 kHz sample of 0.7 to 60 seconds. The whole length selects the kernels. With the
+- Both encoders take a 24 kHz sample of 1,280 samples to 2 minutes, the limits of 3.2.1: a shorter one failed there, and
+  its preparation cut off the rest of a longer one. The whole length selects the kernels. Below 0.7 seconds the
+  attention takes MLX's vector kernel and the sums its small one. With the
   accelerators the mel product splits below 2.8 seconds, the transformer's last product stops splitting at 41 and
-  the softmax changes at 43.7. `ExactMimiEncoder`
+  the softmax changes at 43.7. 3.2.1 made query, key and value of the speech encoder in one product, so
+  their kernel follows from 1,536 outputs, although the file holds three matrices of 512. `ExactMimiEncoder`
   runs its convolutions in parts of 3.84 seconds with the kernels of the whole, which needs less memory.
-  In memory they keep 48 MB of FP32 speaker weights and 54 MB of reordered filters.
+  In memory they keep 48 MB of FP32 speaker weights and 54 MB of reordered filters. The speaker weights go straight
+  from the file into their buffer, because macOS keeps large arrays for the process after they are freed.
 - Swift leaves a buffer in the surrounding autorelease pool when `contents()` is called. Every part that reads or fills
   temporary buffers therefore has a pool of its own, or a long reading would keep them all.
 - The Talker's and the decoder's caches grow by 128 rows, one buffer at a time (`ExactKeyValueCache`), so the old and the

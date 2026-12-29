@@ -108,14 +108,25 @@ fi
 if find "$RESOURCES_DIR" \( -name "*.pyc" -o -type d -name "__pycache__" \) -print -quit | grep -q .; then
     fail "Compiled Python artifacts must not be packaged into the native app bundle"
 fi
-if [ ! -s "$RESOURCES_DIR/VocelloMetal4Shaders.bundle/Contents/Resources/default.metallib" ]; then
-    fail "Required AOT Metal 4 shader library is missing or empty: VocelloMetal4Shaders.bundle/Contents/Resources/default.metallib"
+for shader_bundle in VocelloMetal4Shaders VocelloExactShaders VocelloExactAcceleratorShaders; do
+    metallib="$shader_bundle.bundle/Contents/Resources/default.metallib"
+    if [ ! -s "$RESOURCES_DIR/$metallib" ]; then
+        fail "Required AOT Metal 4 shader library is missing or empty: $metallib"
+    fi
+    # awk reads to the end here too: `grep -q` would stop at the first match, and under pipefail
+    # the SIGPIPE of strings would hide the leak.
+    if ! /usr/bin/strings -a "$RESOURCES_DIR/$metallib" \
+        | awk '/\/Users\/|\/private\/var\/folders\// { found = 1 } END { exit found }'; then
+        fail "AOT Metal 4 shader library leaks local build paths: $metallib"
+    fi
+done
+if find "$APP_PATH" \( -name "*.metal" -o -path "*Shaders.bundle/*.h" \) -print -quit | grep -q .; then
+    fail "Raw Metal shader sources must not be packaged into the release app bundle"
 fi
-if /usr/bin/strings -a "$RESOURCES_DIR/VocelloMetal4Shaders.bundle/Contents/Resources/default.metallib" | grep -Eq '/Users/|/private/var/folders/'; then
-    fail "AOT Metal 4 shader library leaks local build paths: VocelloMetal4Shaders.bundle/Contents/Resources/default.metallib"
-fi
-if find "$APP_PATH" -name "*.metal" -print -quit | grep -q .; then
-    fail "Raw .metal shader sources must not be packaged into the release app bundle"
+# The Mac app has no licence screen, so this file is where it carries the notices of others.
+if ! cmp -s "$RESOURCES_DIR/third_party_attributions.json" \
+    "$SCRIPT_DIR/../Sources/Resources/third_party_attributions.json"; then
+    fail "third_party_attributions.json is missing from the app or differs from the source"
 fi
 # The app is not sandboxed, so release packaging removes Sparkle's XPC services
 # (scripts/lib/release_signing.sh); one left behind is nested code nobody signed or reviewed.

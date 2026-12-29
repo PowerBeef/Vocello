@@ -420,8 +420,8 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                 }
             } else if canIdleUnload(modelID: modelID) {
                 // On iOS (no cross-process EngineHostLease), Metal 4 fast
-                // hibernation (~5 ms detach + MADV_DONTNEED) drops GPU
-                // residency while keeping metadata ready for ~22 ms wake.
+                // hibernation drops GPU residency while keeping the model's
+                // metadata ready for the next take.
                 let didHibernate = await metal4Engine.hibernate()
                 if !wasStopped(since: startedIn) {
                     metal4PrimedClone = nil
@@ -3396,7 +3396,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
              .gpuStillBusy,
              .gpuExecutionFailed:
             return true
-        case .ioFailed, .invalidSafetensors, .missingTensor, .shapeMismatch, .invalidInput:
+        case .ioFailed, .invalidSafetensors, .missingTensor, .shapeMismatch, .invalidInput, .unusableVoiceSample:
             return false
         }
     }

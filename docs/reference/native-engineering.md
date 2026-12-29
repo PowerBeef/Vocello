@@ -6,6 +6,7 @@ reviewed: 2026-12-23
 sourceOfTruth:
   - project.yml
   - Packages/VocelloMetal4Core/Package.swift
+  - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/ExactSynthesizer.swift
   - Packages/VocelloQwen3Core/Package.swift
   - Sources/QwenVoiceCore/NativeRuntimeFactory.swift
   - Sources/QwenVoiceCore/Metal4SpeechEngineActor.swift
@@ -54,14 +55,18 @@ the slot. Keep MLX out of the product and use signed 3.2.1 for independent compa
   for `.empty` before you read it.
 - Synthetic tests check the arithmetic against independent CPU values and pin digests on the recorded
   GPU. The evidence against 3.2.1 comes from private replays, so repeat the replay after a change.
-- Do not connect this path to a host or change the current path's samples without the maintainer's
-  decision and RF-57 evidence.
+- The Mac app and the CLI speak through `ExactSynthesizer` and `ExactAudioSeal`. The iPhone app keeps the
+  first path until the maintainer asks for the change. For the Mac hosts the maintainer accepted the exact
+  match in place of the RF-57 screen. Any other change of samples still needs that screen.
+- After a change to an `Exact*` file repeat the private replay, then run `compare-release` on the commit.
 
 ## Engine and runtime (`Packages/VocelloMetal4Core`, `Packages/VocelloQwen3Core`, `Sources/QwenVoiceCore`)
 
 - **Metal 4 (`VocelloMetal4Core`) is the only backend.** No MLX (`R400-07`), Core ML, or other third-party
-  ML runtime. All `.metal` kernels compile ahead of time into `VocelloMetal4Shaders.bundle/default.metallib`
-  with zero runtime shader source compilation in shipping builds. Exact SwiftPM pins in `project.yml`
+  ML runtime. All `.metal` kernels compile ahead of time, with zero runtime shader source compilation in
+  shipping builds. `VocelloMetal4Shaders.bundle` is in every product. `VocelloExactShaders.bundle` and
+  `VocelloExactAcceleratorShaders.bundle` hold MLX's ported kernels for the Mac app and the CLI, so MLX's
+  licence notice is in their attributions. Exact SwiftPM pins in `project.yml`
   (`GRDB`, `Sparkle`, `swift-transformers`, `swift-huggingface`) move only with maintainer
   authorization and evidence (`config/swift-dependency-update-policy.json`).
   The root `swift-huggingface` 1.0.0 pin constrains Hub in `swift-transformers` 1.3.5, which
@@ -91,28 +96,32 @@ the slot. Keep MLX out of the product and use signed 3.2.1 for independent compa
   `MAP_SHARED` + `makeBuffer(bytesNoCopy:)` + `MTLResidencySet` so weights stay outside dirty
   `phys_footprint`. `NativeMemoryPolicyResolver` sets clone-slot, idle-unload, and KV policy per device
   class (`VocelloQwen3MemoryConfiguration`).
-- **Sampling is request-local.** Every request gets an effective seed and deterministic GPU
-  Philox4x32-10 sampling state (`Metal4TalkerEngine` / `Metal4TalkerBatchSession`); never introduce
-  process-global RNG state. The exact path splits one request-local Threefry key instead.
+- **Sampling is request-local.** Every request gets an effective seed. On the Mac the exact path splits
+  one Threefry key for each request, as 3.2.1 did. The iPhone engine keeps deterministic GPU Philox4x32-10
+  state (`Metal4TalkerEngine` / `Metal4TalkerBatchSession`). Never introduce process-global RNG state.
 - **Production ownership.** `NativeRuntimeFactory.make` installs `Metal4MemoryAllocatorBackend`.
   The product initializer of `MLXTTSEngine` enables `Metal4SpeechEngineActor`, which owns the
-  runtime, loaded synthesizer, bounded clone-prompt LRU and standalone marker. Route synthesis
+  runtime, loaded synthesizer, bounded clone-prompt LRU and standalone marker. Two type aliases in the
+  actor pick the exact classes on macOS and the first ones on iOS, and `engineName` names the choice in
+  telemetry and receipts (`metal4-exact` or `metal4-native`). Route synthesis
   through `Metal4GenerationBridge`. The compatibility facade retains lifecycle contracts and
   tests. Its reservation, duplicate-abort and epoch-bound handle rules still apply there.
   Never treat the injected non-Metal test path as a second shipping engine.
 - **Pressure and idle.** `MLXTTSEngine` controls admission and quiescence. The Metal 4 soft
-  trim clears prefix, primed decoder and Clone caches and detaches idle Talker prefill
-  and Mimi streaming scratch. A hard trim asks the actor to hibernate,
+  trim clears the Clone prompts and the decoder states of recent voices. On iOS it also clears the
+  prefix cache and detaches idle Talker prefill and Mimi streaming scratch. The exact path keeps those
+  states in volatile memory that the system can take back by itself. A hard trim asks the actor to hibernate,
   drain outstanding submissions, release residency and keep metadata when safe. A poisoned
   runtime retires. Full unload drops the synthesizer and load key and advances the host unload
   epoch. Ordinary Mac idle expiry unloads to release the host lease. The iOS phone tier can
   hibernate at idle. `Metal4MemoryAllocatorBackend.clearCache()` is a no-op. Its reported
   cache limit is a policy value, and its allocator cache byte count stays zero.
-- **Decoder continuity.** Keep the streaming state, history updates, chunk boundaries and
-  final flush in `Metal4MimiDecoder` and `Metal4Qwen3Synthesizer` consistent. The v2 derived
-  cache holds FP16 matrix data and FP32 auxiliary tensors. It is rebuildable, separate from
-  the verified model and excluded from backup. See the [codec guide](mimi-codec-guide.md).
-  Sample changes require preregistered RF-57 evidence.
+- **Decoder continuity.** On the Mac the number of frames in a decoding step is part of the result, so
+  the exact path takes only the steps of 3.2.1 and refuses any other. On iOS keep the streaming state,
+  history updates, chunk boundaries and final flush in `Metal4MimiDecoder` and `Metal4Qwen3Synthesizer`
+  consistent. Only that engine makes the v2 derived cache, with FP16 matrix data and FP32 auxiliary
+  tensors. It is rebuildable, separate from the verified model and excluded from backup. See the
+  [codec guide](mimi-codec-guide.md). Sample changes require preregistered RF-57 evidence.
 
 - **Convergence authority.** `config/runtime-refactor-contract.json` `phaseStatus` is the only per-phase
   status; do not restate it in prose.

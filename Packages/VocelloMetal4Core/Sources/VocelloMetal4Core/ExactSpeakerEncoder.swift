@@ -6,17 +6,15 @@ import Metal
 ///
 /// The reference must already have its silent ends trimmed. The number of rows
 /// selects MLX's kernels, so a reference is always analysed whole.
-///
-/// Not a product path yet. The engine does not call it.
 final class ExactSpeakerEncoder {
     /// Samples of a window, between the starts of two windows, and mirrored at each end.
     static let length = 1_024, hop = 256, padding = 384
     static let bins = 128
     /// Values of the vector.
     static let width = Network.output
-    /// Fewer samples make 64 rows or less, which MLX sums with other kernels. Vocello
-    /// refuses references of more than a minute.
-    static let sampleRange = 16_640 ... 60 * 24_000
+    /// Fewer samples make fewer than five rows, too few to mirror four of them. There 3.2.1 stopped
+    /// with an error. Vocello prepares at most two minutes.
+    static let sampleRange = 1_280 ... 120 * 24_000
 
     /// Rows of the analysis, one for each window that fits in the mirrored samples.
     static func rows(_ samples: Int) -> Int { (samples + 2 * padding - length) / hop + 1 }
@@ -156,19 +154,18 @@ extension ExactSpeakerEncoder {
             var used = 0
 
             func place(_ name: String, _ shape: [Int]) throws -> UInt64 {
-                guard try file.tensor(prefix + name).shape == shape else {
-                    throw Metal4Error.invalidSafetensors("A speaker encoder tensor has an unexpected shape.")
+                let view = try file.tensor(prefix + name)
+                guard view.dtype == .bf16, view.shape == shape, view.isAligned(to: 2) else {
+                    throw Metal4Error.invalidSafetensors("A speaker encoder tensor has an unexpected type, shape or place.")
                 }
-                let values = try file.readFloatArray(named: prefix + name)
-                guard used + values.count <= count else {
+                guard used + view.elementCount <= count else {
                     throw Metal4Error.invalidSafetensors("The speaker encoder has unexpected layers.")
                 }
-                values.withUnsafeBytes { source in
-                    if let address = source.baseAddress {
-                        _ = unsafe memcpy(buffer.contents().advanced(by: used * 4), address, source.count)
-                    }
-                }
-                defer { used += values.count }
+                // Straight into the buffer. The allocator keeps temporary arrays of this size after their release.
+                let source = unsafe file.buffer.contents().advanced(by: view.byteOffset).assumingMemoryBound(to: UInt16.self)
+                let target = unsafe buffer.contents().advanced(by: used * 4).assumingMemoryBound(to: UInt32.self)
+                for index in 0 ..< view.elementCount { unsafe target[index] = UInt32(source[index]) << 16 }
+                defer { used += view.elementCount }
                 return buffer.gpuAddress.floats(used)
             }
             func convolution(

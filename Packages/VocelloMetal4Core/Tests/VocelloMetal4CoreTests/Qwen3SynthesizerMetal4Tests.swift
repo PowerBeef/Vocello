@@ -37,7 +37,7 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
 
     /// Deterministic ASCII/word tokenizer for synthetic unit tests honoring the exact
     /// 3-token `<|im_start|>assistant\n` and 5-token `<|im_end|>\n<|im_start|>assistant\n` contract.
-    private struct SyntheticChatTokenizer: Metal4TextTokenizer {
+    struct SyntheticChatTokenizer: Metal4TextTokenizer {
         let vocabSize: Int
 
         func encode(text: String) -> [Int] {
@@ -946,7 +946,7 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
         }
     }
 
-    private func mergeSafetensors(from urls: [URL], to dstURL: URL) throws {
+    static func mergeSafetensors(from urls: [URL], to dstURL: URL) throws {
         var headerDict: [String: [String: Any]] = [:]
         var payloads: [Data] = []
         var offset = 0
@@ -2087,8 +2087,8 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
         eos0Synth.hibernate()
 
         // 2. convenience init(modelDirectory:) sharing MappedSafetensors across Talker+SpeakerEncoder & MimiDecoder+MimiEncoder!
-        try mergeSafetensors(from: [talkerURL, spkURL], to: modelDir.appendingPathComponent("model.safetensors"))
-        try mergeSafetensors(from: [decURL, encURL], to: speechTokDir.appendingPathComponent("model.safetensors"))
+        try Self.mergeSafetensors(from: [talkerURL, spkURL], to: modelDir.appendingPathComponent("model.safetensors"))
+        try Self.mergeSafetensors(from: [decURL, encURL], to: speechTokDir.appendingPathComponent("model.safetensors"))
         let configJSON = """
         {
           "tts_model_size": "1b7",

@@ -7,7 +7,7 @@
 **Current execution plan: Reproduce Vocello 3.2.1 speech exactly while retaining Metal 4 speed and efficiency** (`metal4-mlx-321-parity`).
 Progress counts completed milestones. Release approval is separate.
 
-**Focus lock** (decided 2026-12-22): This is the sole objective. The method is to port MLX's kernels whole into native Metal 4. The Mac CLI comparison checks final samples and delivery outcomes. Exact output and efficiency remain unverified. Vocello 3.2.1 stays public and 4.0 remains on hold.
+**Focus lock** (decided 2026-12-22): This is the sole objective. The method is to port MLX's kernels whole into native Metal 4. The Mac CLI comparison checks final samples and delivery outcomes. The progress note of R400-10 says what is verified. Vocello 3.2.1 stays public and 4.0 remains on hold.
 Only this plan may hold planned or in-flight work, at most 1 item in flight.
 
 **Frozen** at `35ddd3016a3a2eb844a02191b2949360e70d6dfb`: every later commit names an item of this plan in its subject.
@@ -28,20 +28,20 @@ Narrative authority: [`docs/development-progress.md`](development-progress.md)
 
 **Progress on `R400-10` · 2026-12-28**
 
-**Every mode gives the same finished audio on one Mac.** All 174 signed recordings matched 3.2.1 on an M6: Clone, Built-in Voice and Voice Design, in ten languages, in long texts and without streaming. With that Mac imitating other chips, 311 more matched. No real older device or iPhone has confirmed it, and no product uses this path yet.
+**The Mac app and the CLI run the exact path.** On December 28, 2026 the maintainer accepted an exact match with 3.2.1 in place of the RF-57 screen for it. The iPhone app keeps the first Metal 4 path.
 
-**Less time, memory and energy than 3.2.1, on that Mac.** A reading takes 23 percent less time and 25 percent less GPU energy, and peaks at 144 MB, not 2,300. The current engine is about as fast but needs 1.7 times the GPU energy. See the [costs](reference/claude-takeover-plan.md#cost-of-the-exact-path-on-the-mac).
+**Every recording matches on one Mac.** `vocello` repeated all 196 signed recordings on an M6, in every mode and ten languages. 365 more matched with that Mac imitating other chips. No older device or iPhone has confirmed it.
 
-**Goal for 4.0.** Ship the exact path, as fast, light and stable as possible without changing a sample, with neural accelerators where a device has them.
+**Cost on that Mac.** Against 3.2.1: 22 percent less time, a quarter less GPU energy, 174 to 188 MiB instead of 2,323 to 2,831. Up to 4 percent slower than the first Metal 4 path, not faster as noted before. See the [plan](reference/claude-takeover-plan.md).
 
-**Remaining.** The iPhone 17 Pro, then connecting the exact path.
+**One reference for every device.** 3.2.1 differed between chips, so the maintainer chose 3.2.1 with neural accelerators for all. With the accelerators off, the engine still gave all 174 recordings on that M6. It is not built in yet.
 
-**Maintainer decisions.** Whether an exact match can replace an RF-57 screen, and when to connect it.
+**Remaining.** `compare-release` on the connecting commit, the one reference, a smoke test of the Mac app, then real devices.
 
-**Still open.** The current path matched 0 of 22 recordings in the [independent comparison](reference/metal4-mlx-audio-comparison.md#first-decision-on-the-bounded-mac-comparison). Keep 3.2.1 public and 4.0 on hold.
+**Maintainer decisions.** The time older devices may take, when the iPhone app follows, and when 4.0 is released. Keep 3.2.1 public.
 
 - **`R400-10`** (in-flight) — Match 3.2.1 output and retain Metal 4 performance on the same workload.
-  gate: Compare independent generations on the same device with identical model files, text, voice or reference, settings and seed. Match the delivery or refusal outcome. For delivered speech, require identical sample rate, channel count, length and every final PCM sample, including complete joined recordings. Exclude file metadata. Similar scores, matching transcripts or replayed codes alone cannot establish parity. Preserve time to first audio, sustained generation speed, peak physical memory and energy efficiency against comparable optimized Metal 4 results. Report unverified cases and performance tradeoffs explicitly. MLX is the reference only.
+  gate: Compare independent generations with identical model files, text, voice or reference, settings and seed. For every supported device the reference is signed 3.2.1 on a Mac with neural accelerators, as the maintainer decided on December 28, 2026. Match the delivery or refusal outcome. For delivered speech, require identical sample rate, channel count, length and every final PCM sample, including complete joined recordings. Exclude file metadata. Similar scores, matching transcripts or replayed codes alone cannot establish parity. Preserve time to first audio, sustained generation speed, peak physical memory and energy efficiency against comparable optimized Metal 4 results on the same device. Report unverified cases and performance tradeoffs explicitly. MLX is the reference only.
 
 ## Plans
 

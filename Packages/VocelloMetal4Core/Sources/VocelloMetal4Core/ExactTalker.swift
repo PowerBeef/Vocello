@@ -10,8 +10,6 @@ import Metal
 ///
 /// A pass over one row can be submitted before the pass that writes this row has
 /// finished, so the GPU goes from one to the next without the CPU.
-///
-/// Not a product path yet. The engine does not call it.
 final class ExactTalker {
     struct Output {
         /// Final normalised state of the last row, in BF16.
@@ -168,7 +166,7 @@ final class ExactTalker {
         let ticket = try runtime.submitAsync(
             temporaryBuffers: temporaryBuffers + plan.buffers + (rows == 1 ? [] : work.buffers),
             retainedBuffers: retainedBuffers + fixed + [engine.mapped.buffer] + cache.keys + cache.values,
-            chain: chain
+            chain: chain, phase: rows == 1 ? .decode : .prefill
         ) { encoder, table in
             let pass = ExactPass(encoder: encoder, table: table)
             encode(pass, plan: plan, work: work)

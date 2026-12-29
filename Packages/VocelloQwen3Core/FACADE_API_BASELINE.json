@@ -431,7 +431,7 @@
     },
     {
       "path": "Sources/VocelloQwen3Core/Contracts.swift",
-      "sha256": "136dd5470674670d89fa327d285aa657b005a92e0538eb5cb130342f0e982d89"
+      "sha256": "79c5f56c35dd989b9301de2dacd2c9e224bbe34b6ffe5a25a7537cbdcb6480e8"
     },
     {
       "path": "Sources/VocelloQwen3Core/Engine.swift",

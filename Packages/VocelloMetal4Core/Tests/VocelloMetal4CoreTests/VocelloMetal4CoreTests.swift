@@ -1141,13 +1141,15 @@ final class VocelloMetal4CoreTests: XCTestCase {
             _ logits: [Float], seed: UInt64, step: UInt32, book: UInt32, k: Int,
             temperature: Float = 1, uniform: Float? = nil
         ) throws -> Int32 {
-            let params = engine.makeSampleParams(
+            var params = engine.makeSampleParams(
                 vocabSize: logits.count, codecVocabSize: logits.count, eosTokenId: .max,
                 allowsEOS: false, suppressAboveCodec: false,
                 sampling: .init(temperature: temperature, topP: 1, topK: k, minP: 0, seed: seed),
                 outCodeOffset: 0, updateSeenMask: false, computeIntrospect: false,
-                stepCounter: step, codebookIndex: book, uniform: uniform
+                stepCounter: step, codebookIndex: book
             )
+            // The kernel also takes a draw instead of the low word of the seed. The engine never sends one.
+            if let uniform { (params.flags, params.seedLo) = (params.flags | 32, uniform.bitPattern) }
             let output = try runtime.makeConstantBuffer(Int32(-2))
             let buffers = [
                 try runtime.makeSharedBuffer(copying: logits),
@@ -1188,23 +1190,7 @@ final class VocelloMetal4CoreTests: XCTestCase {
         XCTAssertEqual(try draw(tied, seed: 0, step: 0, book: 0, k: 1, temperature: 0), 2)
         XCTAssertEqual(try draw([0, 0, 0, 0], seed: 0, step: 0, book: 0, k: 1), 1)
 
-        // Independent MLX scalar uniform vectors across the predictor/frame boundary.
-        var keys = MLX321DrawStream(seed: 0x1234_5678_ABCD_EF01)
-        var stream = keys
-        XCTAssertEqual(keys.nextKey(), SIMD2(0x4D4F_3D6E, 0x48AF_59B2))
-        XCTAssertEqual(keys.nextKey(), SIMD2(0xE704_4DC7, 0x7C3D_457E))
-        var zero = MLX321DrawStream(seed: 0)
-        let first = stream.nextFrame().uniforms
-        XCTAssertEqual(zero.nextFrame().uniforms[0].bitPattern, 0x3DD7_CBB9)
-        let second = stream.nextFrame().uniforms
-        XCTAssertEqual([first[0], first[1], first[14], first[15]].map(\.bitPattern),
-                       [0x3F6F_DA89, 0x3F0D_E038, 0x3EF6_BD8F, 0x3F1F_3639])
-        XCTAssertEqual([second[0], second[1], second[15], stream.nextFrame().uniforms[0]].map(\.bitPattern),
-                       [0x3F6B_E38D, 0x3E47_73B6, 0x3D90_9307, 0x3F47_A42A])
-        var high = MLX321DrawStream(seed: .max)
-        XCTAssertEqual(high.nextFrame().uniforms[0].bitPattern, 0x3F2B_0F92)
-        let boundaries: [Float] = [0, 0.5, Float(1).nextDown, first[0], second[15]]
-        for u in boundaries {
+        for u: Float in [0, 0.07, 0.5, 0.937, Float(1).nextDown] {
             XCTAssertEqual(try draw(equal, seed: 0, step: 0, book: 0, k: 0, uniform: u), Int32(u * 2_048))
         }
     }

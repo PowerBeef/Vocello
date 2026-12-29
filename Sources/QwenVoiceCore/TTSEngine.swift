@@ -320,9 +320,9 @@ public protocol TTSEngineBatchGenerating: AnyObject {
     ) async throws -> [GenerationResult]
 }
 
-/// Optional capability implemented by engines that support fast GPU residency
-/// hibernation (`~5 ms` detach + `MADV_DONTNEED`, `~22 ms` wake on next take;
-/// `R400-05`).
+/// Optional capability implemented by engines that can hibernate: they give the
+/// GPU's memory back without unloading the model, and the next take wakes them
+/// (`R400-05`).
 @MainActor
 public protocol TTSEngineHibernating: AnyObject {
     var supportsFastHibernation: Bool { get }

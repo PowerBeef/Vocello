@@ -7,8 +7,6 @@ import Metal
 /// 3.2.1 analysed a reference whole, and the number of rows selects MLX's kernels.
 /// The convolutions see only the past, so this runs them in parts with the kernels
 /// of the whole, which gives the same values in less memory.
-///
-/// Not a product path yet. The engine does not call it.
 final class ExactMimiEncoder {
     /// 3.2.1 computed 32 codebooks and kept 16. Each depends only on those before it.
     static let codebooks = 16
@@ -306,16 +304,28 @@ extension ExactMimiEncoder {
                 [(2, try layers.layout(heads, dim, stride: rows, first: 0))],
                 threads: (dim, rows, heads), per: (dim, 1, 1)
             )
-            let choice = library.rules.attention(rows: rows, keys: rows, queryHeads: heads, keyHeads: heads)
-            guard choice == .accelerated || choice == .steel else {
+            let attend: ExactDispatch, join: ExactDispatch?
+            switch library.rules.attention(rows: rows, keys: rows, queryHeads: heads, keyHeads: heads) {
+            case .vector:
+                // A third of a second at most.
+                (attend, join) = try layers.vectorAttention(
+                    heads: heads, keyHeads: heads, dim: dim, rows: rows, keys: rows, capacity: rows, mask: nil, causal: true
+                )
+            case .accelerated, .steel:
+                (attend, join) = (try layers.blockAttention(
+                    heads: heads, keyHeads: heads, dim: dim, rows: rows, keys: rows, capacity: rows, mask: nil,
+                    accelerated: library.rules.usesAccelerator
+                ), nil)
+            case .twoPass:
                 throw Metal4Error.invalidInput("The exact speech encoder does not support this reference.")
             }
-            let attend = try layers.blockAttention(
-                heads: heads, keyHeads: heads, dim: dim, rows: rows, keys: rows, capacity: rows, mask: nil,
-                accelerated: choice == .accelerated
-            )
-            func product(_ source: UInt64, _ weight: UInt64, _ out: UInt64, _ inputs: Int, _ outputs: Int) throws {
-                let choice = try library.rules.denseProduct(rows: rows, inputs: inputs, outputs: outputs, transposed: true)
+            // `joined` products that were one in 3.2.1, whose size chose the kernel.
+            func product(
+                _ source: UInt64, _ weight: UInt64, _ out: UInt64, _ inputs: Int, _ outputs: Int, joined: Int = 1
+            ) throws {
+                let choice = try library.rules.denseProduct(
+                    rows: rows, inputs: inputs, outputs: joined * outputs, transposed: true
+                )
                 try multiply(choice, source, weight, nil, out, rows, inputs: inputs, outputs: outputs)
             }
             func add(_ source: UInt64, scaledBy scale: UInt64) throws {
@@ -326,14 +336,15 @@ extension ExactMimiEncoder {
 
             for layer in network.layers {
                 step(normalise, [state, layer.inputNorm.weight, layer.inputNorm.bias, norm])
-                try product(norm, layer.query, query, hidden, hidden)
-                try product(norm, layer.key, key, hidden, hidden)
-                try product(norm, layer.value, value, hidden, hidden)
+                for (weight, out) in [(layer.query, query), (layer.key, key), (layer.value, value)] {
+                    try product(norm, weight, out, hidden, hidden, joined: 3)
+                }
                 pass.run(rotate, [query, turnedQuery])
                 pass.run(rotate, [key, turnedKey])
                 step(splitHeads, [value, split])
                 step(attend, [turnedQuery, turnedKey, split, query])
-                try product(query, layer.output, norm, hidden, hidden)
+                if let join { step(join, [query, key]) }
+                try product(join == nil ? query : key, layer.output, norm, hidden, hidden)
                 try add(norm, scaledBy: layer.attentionScale)
                 step(normalise, [state, layer.postNorm.weight, layer.postNorm.bias, norm])
                 try product(norm, layer.up, wide, hidden, Network.expanded)

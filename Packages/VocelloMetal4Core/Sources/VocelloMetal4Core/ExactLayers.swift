@@ -341,9 +341,11 @@ struct ExactLayerBuilder {
         )
     }
 
-    /// Attention for one to eight rows, and the step that restores row order.
+    /// Attention for one to eight rows, and the step that restores row order. A `causal` row sees
+    /// itself and the rows before it, without a mask.
     func vectorAttention(
-        heads: Int, keyHeads: Int, dim: Int, rows: Int, keys: Int, capacity: Int, mask: (any MTLBuffer)?
+        heads: Int, keyHeads: Int, dim: Int, rows: Int, keys: Int, capacity: Int, mask: (any MTLBuffer)?,
+        causal: Bool = false
     ) throws -> (product: ExactDispatch, join: ExactDispatch?) {
         let headStride = UInt64(capacity * dim), rowStride = UInt64(dim)
         var bound = [
@@ -360,7 +362,8 @@ struct ExactLayerBuilder {
         }
         let product = try ExactDispatch(
             library.pipeline(
-                "sdpa_vector_\(scalar.vectorName)_\(dim)_\(dim)", Self.vectorConstants(masked: mask != nil)
+                "sdpa_vector_\(scalar.vectorName)_\(dim)_\(dim)",
+                Self.vectorConstants(masked: mask != nil, causal: causal && rows > 1)
             ),
             bound, groups: (heads, rows, 1), per: (1_024, 1, 1)
         )
@@ -445,9 +448,9 @@ struct ExactLayerBuilder {
         )
     }
 
-    static func vectorConstants(masked: Bool) -> [ExactKernelLibrary.Constant] {
+    static func vectorConstants(masked: Bool, causal: Bool = false) -> [ExactKernelLibrary.Constant] {
         [
-            .flag(20, masked), .flag(21, false), .flag(22, false),
+            .flag(20, masked), .flag(21, false), .flag(22, causal),
             .flag(23, false), .flag(24, masked), .flag(25, false),
         ]
     }

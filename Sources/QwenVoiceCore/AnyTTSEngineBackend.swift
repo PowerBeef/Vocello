@@ -23,8 +23,8 @@ public final class AnyTTSEngineBackend {
     public let supportsGenerationEventStreaming: Bool
     /// The production backend advertises one slot on every device.
     public let preferredParallelBatchSize: Int
-    /// Whether this engine supports fast GPU residency hibernation on
-    /// backgrounding (`~5 ms` detach, `~22 ms` wake) instead of full unload.
+    /// Whether this engine can hibernate, which gives the GPU's memory back
+    /// without unloading the model.
     public let supportsFastHibernation: Bool
     private let eventsBlock: (UUID) -> AsyncStream<GenerationEvent>?
 

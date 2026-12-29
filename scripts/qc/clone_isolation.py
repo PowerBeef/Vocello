@@ -165,8 +165,7 @@ def _build(study: dict, head: str, binary: Path, control: dict) -> dict:
     build.update(environment={parity.SWITCH: "1"}, activeOverrideKeys=[parity.SWITCH],
                  parity=parity.context(study, receipt), transcriptForm="as-given", variant=study["variant"])
     parity.require_context(study, control, build)
-    shader = binary.resolve().parent / "VocelloMetal4Shaders.bundle/Contents/Resources/default.metallib"
-    build["shaderSHA256"] = store.sha256_file(shader)
+    build["shaderSHA256"] = bridge_render.shader_digest(binary.resolve().parent)
     build["receiptSHA256"] = store.sha256_file(binary.resolve().with_name("vocello.provenance.json"))
     return build
 

@@ -1064,6 +1064,10 @@ for the evaluators nor creates a candidate score table. Keep the separate QC v2
 gate and release requirements. For any change to samples use the preregistered
 paired procedure below and score the new audio.
 
+These exact comparisons were made for the first Metal 4 path. The Mac's exact path computes no entropy
+and no EOS probability, so its parity records stay `incomplete` and this gate cannot pass. Use
+[`compare-release`](telemetry-and-benchmarking.md#compare-shipped-321-with-current-metal) for it.
+
 The driver enables `QWENVOICE_METAL4_PARITY=1` as the sole override for these internal
 builds. The bridge hashes the assembled prompt, Clone speaker embedding and reference
 codes, complete groups of 16 generated codes, entropy and EOS probability through the

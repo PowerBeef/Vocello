@@ -180,8 +180,7 @@ final class TalkerMetal4Tests: XCTestCase {
         let runtime = try TestMetal4Runtime.addingKernels(to: "TalkerKernels.metal") { _ in Self.sampleChecks }
         // The fast top-50 path must consume every supplied residual draw, even
         // when ties at the cutoff leave all 2,048 bins equally likely.
-        var stream = MLX321DrawStream(seed: 0)
-        let draws = stream.nextFrame().uniforms
+        let draws = (0 ..< 16).map { (Float($0) + 0.5) / 16 }
         let rows = predictorPanel(count: 15, varied: false).rows.map { row in
             var params = row.params
             params.flags = 32
@@ -1952,7 +1951,6 @@ final class TalkerMetal4Tests: XCTestCase {
 
     func testStochasticSamplingDeterminismRepetitionPenaltyAndEOSControl() throws {
         let runtime = try TestMetal4Runtime.make()
-        try checkMLX321FrameOrder(runtime)
         let url = try Self.writeSyntheticTalker(withMTP: false, seed: Self.synthBSeed)
         defer { try? FileManager.default.removeItem(at: url) }
 
@@ -2612,38 +2610,6 @@ final class TalkerMetal4Tests: XCTestCase {
 
     // MARK: - Deterministic Synthetic Safetensors Builder
 
-    private func checkMLX321FrameOrder(_ runtime: Metal4Runtime) throws {
-        // Zero output heads isolate the sampling path. The expected IDs use
-        // 32 independent reference draws, with 48 primary and 2048 residual bins.
-        let url = try Self.writeSyntheticTalker(
-            withMTP: true, seed: Self.synthASeed, predictorVocabulary: 2_048, uniformHeads: true
-        )
-        defer { try? FileManager.default.removeItem(at: url) }
-        let engine = try Metal4TalkerEngine(
-            weightsURL: url, runtime: runtime, mropeSection: [4, 2, 2], codecEosTokenId: 50, codecVocabSize: 48
-        )
-        let text = [Float](repeating: 0.25, count: engine.configuration.hiddenSize)
-        var sequence = MLX321DrawStream(seed: 0)
-        let first = sequence.nextFrame()
-        let next = sequence.nextFrame()
-        func generate(_ step: Int, _ frame: MLX321DrawStream.Frame, seed: UInt64 = 0) throws -> [Int32] {
-            try engine.generateFrame(
-                inputEmbeddings: step == 0 ? text : nil, nextTextEmbed: step == 0 ? nil : text,
-                talkerSampling: .init(seed: seed), subtalkerSampling: .init(seed: 77),
-                stepIndex: step, allowsEOS: false, mlx321Frame: frame
-            ).codes
-        }
-        XCTAssertThrowsError(try generate(0, next))
-        XCTAssertThrowsError(try generate(0, first, seed: 1))
-        XCTAssertEqual(engine.currentPositionOffset, 0)
-        XCTAssertEqual(try generate(0, first), [
-            5, 570, 1406, 1200, 528, 1863, 1741, 461, 558, 19, 37, 1943, 2006, 12, 1624, 1296
-        ])
-        XCTAssertEqual(try generate(1, next), [
-            47, 1929, 1249, 923, 1927, 301, 578, 1922, 1711, 1911, 1104, 680, 979, 1546, 1250, 1104
-        ])
-    }
-
     static func writeSyntheticTalker(
         withMTP: Bool,
         seed: UInt64,
@@ -2658,7 +2624,6 @@ final class TalkerMetal4Tests: XCTestCase {
         cpHeadDimOverride: Int? = nil,
         predictorVocabulary: Int? = nil,
         talkerVocabulary: Int? = nil,
-        uniformHeads: Bool = false,
         oddVocab: Bool = false,
         force8ByteDataStart: Bool = false,
         exactLayout: Bool = false,
@@ -2752,8 +2717,8 @@ final class TalkerMetal4Tests: XCTestCase {
         let cpQ = exactLayout ? 8 : (cpHeadDimOverride == 128) ? 2 : 4
         let cpKV = exactLayout ? 4 : (cpHeadDimOverride == 128) ? 1 : 2
         let cpHeadDim = cpHeadDimOverride ?? (exactLayout ? 128 : (headDim == 128) ? 16 : (withMTP ? 8 : 16))
-        let cpVocab = predictorVocabulary ?? (exactLayout ? 2_048 : oddVocab ? 33 : 32), cpHeads = predictorHeads ?? (uniformHeads ? 15 : 3), gs = exactLayout ? 64 : 32
-        let headScale: Float = uniformHeads ? 0 : 0.25
+        let cpVocab = predictorVocabulary ?? (exactLayout ? 2_048 : oddVocab ? 33 : 32), cpHeads = predictorHeads ?? 3, gs = exactLayout ? 64 : 32
+        let headScale: Float = 0.25
 
         addQuant("talker.model.text_embedding", outF: textVocab, inF: hidden, bits: 8, gs: gs, scale: 0.4, forceQuant: true)
         addQuant("talker.text_projection.linear_fc1", outF: hidden, inF: hidden, bits: 4, gs: gs, scale: 0.2, withBias: true)

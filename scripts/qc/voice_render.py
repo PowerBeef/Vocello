@@ -18,9 +18,8 @@ from qc.speech_cache import check, identity
 def build(layout: store.Layout, head: str) -> tuple[Path, dict]:
     root = layout.root / "build/cache/xcode/macos-optimized/Build/Products/Release"
     binary = root / "vocello"
-    shaders = root / "VocelloMetal4Shaders.bundle/Contents/Resources/default.metallib"
     receipt = {"commit": head, "dirtyPaths": 0, "executableSHA256": screen.sha256_file(binary),
-               "shadersSHA256": screen.sha256_file(shaders)}
+               "shadersSHA256": bridge_render.shader_digest(root)}
     screen.require_screen_build(binary, receipt)
     return binary, receipt
 

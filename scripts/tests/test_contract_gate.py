@@ -179,6 +179,10 @@ class SelectionTests(unittest.TestCase):
                          "scripts/quality_promotion.py validate-contract"):
             self.assertIn(importer, ran)
 
+    def test_a_file_added_beside_the_mlx_kernels_runs_both_of_their_checks(self) -> None:
+        self.assertLessEqual({"scripts/vendor_mlx_kernels.py --check", "scripts/attribution_manifest.py validate"},
+                             self.ran([gate.MLX_KERNELS + "added.h"]))
+
     def test_validators_without_inputs_always_run(self) -> None:
         unknown = gate.Validator(("scripts/a.sh",), None, "reads everything")
         mapped = gate.Validator(("scripts/b.sh",), ("scripts/b.sh",))

@@ -41,10 +41,12 @@ from lib import vocello_cli_json  # noqa: E402
 from lib import jsonio  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-BUNDLES = ("VocelloMetal4Shaders.bundle",
+# The engine's own kernels, then those that shipped 3.2.1 ran.
+SHADER_BUNDLES = ("VocelloMetal4Shaders.bundle", "VocelloExactShaders.bundle",
+                  "VocelloExactAcceleratorShaders.bundle")
+BUNDLES = (*SHADER_BUNDLES,
            "swift-transformers_Hub.bundle", "swift-crypto_Crypto.bundle",
            "GRDB_GRDB.bundle")
-SHADER_BUNDLES = ("VocelloMetal4Shaders.bundle",)
 CATALOGS = ("qwenvoice_contract.json", "qwenvoice_production_model_catalog.json")
 COMPLETION = "_vocello"
 UNINSTALLER = "uninstall.sh"
@@ -137,8 +139,13 @@ def inventory(directory: Path) -> list[dict]:
     for shader_bundle in SHADER_BUNDLES:
         if not any(name.startswith(shader_bundle + "/") and name.endswith("/default.metallib") for name in names):
             raise ValueError(f"CLI shader library is missing from {shader_bundle}")
-    if any(name.lower().endswith(".metal") for name in names):
-        raise ValueError("CLI payload must not include raw .metal shader sources")
+    if any(name.lower().endswith((".metal", ".h")) for name in names):
+        raise ValueError("CLI payload must not include raw Metal shader sources")
+    for name in names:
+        if name.endswith(".metallib"):
+            library = (directory / name).read_bytes()
+            if b"/Users/" in library or b"/private/var/folders/" in library:
+                raise ValueError(f"CLI shader library leaks local build paths: {name}")
     return entries
 
 

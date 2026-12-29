@@ -37,7 +37,9 @@ sourceOfTruth:
 > cross-process History lock (RF-30). AI agents connect through [`vocello mcp`](#mcp-serve-ai-agents-over-the-model-context-protocol).
 
 `vocello` is a headless macOS command-line surface over the same in-process engine the app uses
-(pure Swift 6 + Metal 4 `VocelloMetal4Core` on `main` for 4.0; MLX on released 3.2.1).
+(pure Swift 6 + Metal 4 `VocelloMetal4Core` on `main` for 4.0; MLX on released 3.2.1). On `main` the same
+request and seed give the samples of 3.2.1 on the same kind of chip
+([limits](claude-takeover-plan.md#where-the-plan-stands)).
 It serves two roles:
 
 - **User-facing generation:** synthesize speech from the terminal (Built-in Voice / Voice Design /
@@ -47,7 +49,8 @@ It serves two roles:
   privacy-safe PASS-only benchmark record when running inside this checkout.
 
 It links the engine framework directly, like the apps, **ships no model weights and no Python**, and runs
-**in place** beside its ahead-of-time Metal shader bundle (`VocelloMetal4Shaders.bundle/default.metallib` on `main`). It shares the same on-disk model store as the app
+**in place** beside its ahead-of-time Metal shader bundles (`VocelloMetal4Shaders`, `VocelloExactShaders` and
+`VocelloExactAcceleratorShaders` on `main`). It shares the same on-disk model store as the app
 (`~/Library/Application Support/QwenVoice/models` by default). Install weights via the app
 (Settings → Models & Files) or headlessly with `vocello models install <id>`, with the same
 HuggingFace downloader the app uses. `generate`/`bench` fail fast if a requested model isn't
@@ -75,7 +78,8 @@ records; the -Onone `cli` build is for development and functional runs.
 The CLI resolves the real executable and re-execs it when started through a symlink,
 including the installer's `/usr/local/bin/vocello` link. This preserves the process ID,
 arguments and environment and makes the adjacent resources discoverable from other working
-directories. In 4.0 the shader library is `VocelloMetal4Shaders.bundle/default.metallib`.
+directories. In 4.0 the shaders are `default.metallib` in three bundles: `VocelloMetal4Shaders`,
+`VocelloExactShaders` and `VocelloExactAcceleratorShaders`.
 **Do not copy only the binary**: keep the adjacent resource
 bundles and catalogs. The release workflow stages a complete `Vocello CLI` folder in a separate
 `<desktop-output-name>-cli.dmg`; copy the whole folder to any user-owned location and invoke the

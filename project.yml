@@ -309,6 +309,16 @@ targets:
         codeSign: false
         copy:
           destination: resources
+      - target: VocelloExactShaders
+        link: false
+        codeSign: false
+        copy:
+          destination: resources
+      - target: VocelloExactAcceleratorShaders
+        link: false
+        codeSign: false
+        copy:
+          destination: resources
       - package: SwiftTransformers
         product: Tokenizers
       - package: SwiftTransformers
@@ -605,8 +615,8 @@ targets:
 
   # The kernels shipped 3.2.1 ran, compiled ahead of time with MLX's settings:
   # safe math and fast FP32 functions. The files MLX itself shipped precompiled
-  # switch to fast math in their own source. Only the CLI holds these bundles
-  # until the exact path becomes the product path.
+  # switch to fast math in their own source. The Mac app and the CLI speak with
+  # these. The iPhone app does not have them yet.
   VocelloExactShaders:
     type: bundle
     supportedDestinations: [iOS, macOS]
@@ -1024,6 +1034,16 @@ targets:
       - package: VocelloMetal4Core
         product: VocelloMetal4Core
       - target: VocelloMetal4Shaders
+        link: false
+        codeSign: false
+        copy:
+          destination: resources
+      - target: VocelloExactShaders
+        link: false
+        codeSign: false
+        copy:
+          destination: resources
+      - target: VocelloExactAcceleratorShaders
         link: false
         codeSign: false
         copy:

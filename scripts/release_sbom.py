@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate deterministic SPDX and CycloneDX inventories from committed lock files."""
+"""Generate deterministic SPDX and CycloneDX inventories from the committed lock files and attributions."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from lib import jsonio  # noqa: E402
 
 SWIFT_LOCK = Path("QwenVoice.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved")
 NPM_LOCK = Path("website/package-lock.json")
+ATTRIBUTIONS = Path("Sources/Resources/third_party_attributions.json")
 
 
 canonical_bytes = jsonio.pretty_bytes
@@ -43,9 +44,10 @@ def _npm_name(path: str, payload: dict[str, Any]) -> str:
 def dependencies(root: Path) -> list[dict[str, Any]]:
     swift_path = root / SWIFT_LOCK
     npm_path = root / NPM_LOCK
-    if not swift_path.is_file() or not npm_path.is_file():
-        missing = [str(path.relative_to(root)) for path in (swift_path, npm_path) if not path.is_file()]
-        raise ValueError(f"missing dependency lock file(s): {', '.join(missing)}")
+    attributions_path = root / ATTRIBUTIONS
+    missing = [str(path.relative_to(root)) for path in (swift_path, npm_path, attributions_path) if not path.is_file()]
+    if missing:
+        raise ValueError(f"missing dependency file(s): {', '.join(missing)}")
 
     result: list[dict[str, Any]] = []
     swift = json.loads(swift_path.read_text(encoding="utf-8"))
@@ -84,6 +86,20 @@ def dependencies(root: Path) -> list[dict[str, Any]]:
             "license": str(payload.get("license", "NOASSERTION")),
             "purl": f"pkg:npm/{quote(name, safe='@/')}@{quote(version)}",
         })
+
+    # Third-party source that the products compile without a package: MLX's kernels.
+    for component in json.loads(attributions_path.read_text(encoding="utf-8"))["components"]:
+        if component["scope"] == "application-source":
+            repository = component["sourceURL"].removeprefix("https://github.com/")
+            result.append({
+                "ecosystem": "source",
+                "name": component["id"],
+                "version": component["version"],
+                "revision": component["revision"],
+                "source": component["sourceURL"],
+                "license": component["licenseID"],
+                "purl": f"pkg:github/{repository}@{component['revision']}",
+            })
 
     unique: dict[tuple[str, str, str], dict[str, Any]] = {}
     for item in result:

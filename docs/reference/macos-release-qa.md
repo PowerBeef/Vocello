@@ -214,7 +214,9 @@ prerelease offers nothing.
   sandboxed hosts use) are removed before signing; the app must not set
   `SUEnableInstallerLauncherService` or `SUEnableDownloaderService`. Any other Mach-O nested in a
   framework is signed the same way, never left ad hoc.
-- **Verifying the bundle.** `verify_release_bundle.sh` fails when `Sparkle.framework` still holds
+- **Verifying the bundle.** `verify_release_bundle.sh` fails when one of the three shader bundles has no library,
+  contains shader source or names a local build path, and when `third_party_attributions.json` differs from the
+  source. The app has no licence screen, so that file carries its notices. It also fails when `Sparkle.framework` still holds
   `XPCServices`, and in signed mode checks every Mach-O under `Contents` except the app's own
   executable (each framework's binary, `Autoupdate`, `Updater.app` through its executable, and any
   helper, plug-in or library elsewhere in the bundle) for the release Team ID, the hardened runtime
@@ -302,7 +304,8 @@ never a code-side literal; see [`localization.md`](localization.md).
 
 The same `release.sh` invocation builds optimized arm64 `VocelloCLI` without internal diagnostic
 capabilities. It stages the executable with source-bound catalogs, dependency resource bundles,
-`VocelloMetal4Shaders.bundle/default.metallib`, project license, and notices rendered from `third_party_attributions.json`.
+the three shader bundles (`VocelloMetal4Shaders`, `VocelloExactShaders`, `VocelloExactAcceleratorShaders`),
+project license, and notices rendered from `third_party_attributions.json`, including MLX's.
 No model weights or Python are bundled. The entire `Vocello CLI` folder must remain together.
 The executable is signed with hardened runtime and no entitlements (the `macos-cli` entitlement
 role). The sealed folder then ships twice from the same bytes:

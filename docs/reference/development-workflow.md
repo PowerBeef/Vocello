@@ -52,7 +52,8 @@ cd Vocello
   xcodebuild -runFirstLaunch
   ```
 
-- Xcode compiles the ahead-of-time Metal 4 shader bundle (`VocelloMetal4Shaders`). Xcode 27 ships the
+- Xcode compiles the ahead-of-time Metal 4 shader bundles (`VocelloMetal4Shaders`, and `VocelloExactShaders`
+  and `VocelloExactAcceleratorShaders` for the Mac app and the CLI). Xcode 27 ships the
   Metal toolchain as a separate one-time download:
   `xcodebuild -downloadComponent MetalToolchain`.
 - The phone-free iOS compile (`scripts/dev.sh ios`) needs the iOS platform component:
@@ -767,7 +768,7 @@ CI routes harness edits to the hook tests without native builds.
 | Historical benchmark | `scripts/dev.sh compare RUN --json` | Compatible baseline, build identity, cell counts and median changes. No publication. |
 | Saved Mac audio | [Compare two retained runs](telemetry-and-benchmarking.md#recheck-saved-mac-audio) using `pcm_identity.py compare-retained` | Check complete marked WAVs and Fast QC without synthesis. Inspect sampled and engine allocation peaks separately from footprint. |
 | Qwen3 reading or prediction | [Replay saved histories](testing-runbook.md#repeat-only-the-cpu-checks), then select [reading progress](testing-runbook.md#compare-reading-progress-to-stopping-decisions) or [residual feedback](testing-runbook.md#measure-feedback-from-changes-to-residual-codes) | Diagnose a particular draw without generating a new take. Preserve refusals. Attention alone cannot confirm spoken words. |
-| Mac memory | [Replay history capacity](telemetry-and-benchmarking.md#replay-history-capacity) for buffer sizing. For watermark residency see the [Clone lifetime test](telemetry-and-benchmarking.md#mac-clone-watermark-memory). | Separate a capacity estimate from observed process footprint. Only the lifetime test here requires a new model run. |
+| Mac memory | [Replay history capacity](telemetry-and-benchmarking.md#replay-history-capacity) for buffer sizing. The report reads captures of the first Metal 4 path only. | Separate a capacity estimate from observed process footprint. |
 | Audio investigation | `scripts/dev.sh qc report --run RUN --summary` | Effective aggregate coverage. Use the strict gate separately and preserve its exit code. |
 
 ### Tool routing

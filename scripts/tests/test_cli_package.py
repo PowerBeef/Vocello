@@ -209,10 +209,25 @@ class CLIPackageTests(unittest.TestCase):
                     shader.write_bytes(original)
 
     def test_raw_metal_shader_source_is_rejected(self):
-        leaked = self.output / "VocelloMetal4Shaders.bundle" / "Contents/Resources/TalkerKernels.metal"
-        leaked.write_bytes(b"kernel void leaked() {}")
-        with self.assertRaisesRegex(ValueError, r"raw \.metal"):
-            package.inventory(self.output)
+        for name in ("TalkerKernels.metal", "quantized.h"):
+            leaked = self.output / "VocelloExactShaders.bundle" / "Contents/Resources" / name
+            leaked.write_bytes(b"kernel void leaked() {}")
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "raw Metal shader sources"):
+                package.inventory(self.output)
+            leaked.unlink()
+        package.inventory(self.output)
+
+    def test_shader_library_with_local_build_paths_is_rejected(self):
+        for bundle in package.SHADER_BUNDLES:
+            library = self.output / bundle / "Contents/Resources/default.metallib"
+            for path in (b"/Users/example/kernel", b"/private/var/folders/aa/kernel"):
+                library.write_bytes(b"MTLB" + path + b"\0")
+                with self.subTest(bundle=bundle, path=path), self.assertRaisesRegex(
+                    ValueError, rf"leaks local build paths: {re.escape(bundle)}"
+                ):
+                    package.inventory(self.output)
+            library.write_bytes(b"MTLB")
+        package.inventory(self.output)
 
     def test_only_adhoc_resource_signature_may_be_empty(self):
         signature = self.output / package.BUNDLES[0] / "Contents/_CodeSignature/CodeSignature"

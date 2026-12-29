@@ -7,6 +7,9 @@ sourceOfTruth:
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiEncoder.swift
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiDecoder.swift
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiDerivedWeightsCache.swift
+  - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/ExactMimiEncoder.swift
+  - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/ExactMimiDecoder.swift
+  - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/ExactSynthesizer.swift
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4SpeakerEncoder.swift
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4SpeakerMelFrontend.swift
@@ -34,20 +37,27 @@ Each frame has 16 codes and expands to 1,920 samples at 24 kHz. The codec source
 [`VocelloMetal4Core`](../../Packages/VocelloMetal4Core/README.md) using ahead-of-time
 compiled shaders. Follow the [model guide](qwen3-tts-guide.md) for sampling and EOS.
 
-**Parity work.** 3.2.1 decoded in FP32, while production here uses FP16 matrices. With identical codes
-the current decoder still gives different audio from 3.2.1, and the cause is not known yet. Porting the
-FP32 decoder is the next step of the [parity plan](claude-takeover-plan.md#where-the-plan-stands).
+**Two codecs.** The Mac app and the CLI encode voice samples and decode codes with MLX's own FP32 kernels
+([`ExactMimiEncoder`](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/ExactMimiEncoder.swift),
+[`ExactMimiDecoder`](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/ExactMimiDecoder.swift)).
+They give the samples of 3.2.1 on the same kind of chip. The iPhone app still uses the first Metal 4 codec,
+with FP16 matrices, which sounds different from 3.2.1 for the same codes. See the
+[parity plan](claude-takeover-plan.md#where-the-plan-stands).
 
 ### Reference audio
 
 The bridge checks the actor's conditioning cache before normalizing a miss to 24 kHz mono.
-[`extractVoiceClonePrompt`](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift)
-requires nonempty finite input. Audio-only conditioning uses the speaker encoder.
+`extractVoiceClonePrompt` of the loaded engine
+([Mac](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/ExactSynthesizer.swift),
+[iPhone](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift))
+requires nonempty finite input. The Mac takes 1,280 samples (0.053 seconds) to 2 minutes, as 3.2.1 did, and
+reports anything else as a problem of the sample. Audio-only conditioning uses the speaker encoder.
 Transcript-backed ICL requires reference text and the Mimi encoder. The shipping options
 trim and fade reference edges on the ICL path, add zero trailing samples, use adjacent-pair
 encoder rotary and prime the decoder with reference codes. Priming discards reference PCM.
-Its state may be reused by digest. The primed decoder cache defaults to one entry and
-48 MiB on iOS, four entries and 96 MiB on macOS. It is separate from the
+Its state may be reused by digest. The iPhone keeps one primed state of up to 48 MiB. The Mac keeps
+the states of up to four voices in memory that the system can take back under pressure. A voice whose
+state is gone is decoded again. This cache is separate from the
 [clone prompt cache](../ARCHITECTURE.md#48-voice-cloning-cache).
 
 ### Which reference computations matter
@@ -132,23 +142,33 @@ on actual cloned speech.
 ### Decode schedule
 
 [`StreamChunkPolicy.currentShippingDefault`](../../Sources/QwenVoiceCore/RuntimeRefactorContracts.swift)
-computes `max(1, Int(effectiveInterval * 12.5))` codec frames for the first chunk and doubles it
-for later chunks. Truncation matters. [`NativeMemoryPolicyResolver`](../../Sources/QwenVoiceCore/NativeMemoryPolicyResolver.swift)
-resolves the interval before the bridge constructs a request.
+computes `max(1, Int(effectiveInterval * 12.5))` codec frames for the first chunk. Truncation matters.
+[`NativeMemoryPolicyResolver`](../../Sources/QwenVoiceCore/NativeMemoryPolicyResolver.swift)
+resolves the interval before the bridge constructs a request. The number of frames in a step changes the
+samples, so the Mac keeps the steps of 3.2.1: later chunks are twice as long as the first, except for a
+Built-in Voice, where they are equally long. The iPhone doubles them in every mode.
 
-| Request | Default interval | First / later frames | Explicit interval |
-| --- | ---: | ---: | --- |
-| Floor Mac or iOS, single | 0.6 s | 7 / 14 | Lower bound 0.6 s |
-| Mid- or high-memory Mac, single | 0.4 s | 5 / 10 | Uses the requested interval |
-| `batchTotal` present | 0.8 s | 10 / 20 | Lower bound 0.8 s |
+| Request | Interval | First / later frames | Built-in Voice on the Mac |
+| --- | ---: | ---: | ---: |
+| Mac with more than 10 GB, from the app, `run` or `generate` | 0.32 s (`appStreamingInterval`) | 4 / 8 | 4 / 4 |
+| The same Mac, no interval named (only `vocello bench`) | 0.4 s | 5 / 10 | 5 / 5 |
+| 8 GB Mac or iPhone | at least 0.6 s | 7 / 14 | 7 / 7 |
+
+[`ExactMimiDecoder.FirstStep`](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/ExactMimiDecoder.swift)
+lists the first steps that 3.2.1 used, and the exact path refuses any other. The host refuses a request with
+`batchTotal`, as 3.2.1 did, so its interval of 0.8 s is never used.
 
 The first streaming chunk is decoded synchronously. Later steps can overlap decoder work
-with generation. Drain pending work and flush the final partial chunk in order. For a batch,
-the first segment can stream live. Other streaming rows replay the chunk schedule when
-decoded. Non-streaming output still uses incremental decoder state in blocks of up to
-25 frames. State resets between independent rows and cancellation is checked between blocks.
+with generation. Drain pending work and flush the final partial chunk in order.
+Non-streaming output still uses incremental decoder state in blocks of up to 25 frames. On the Mac
+the voice codes and the take then form one list, as in 3.2.1 (`decodeWhole`). State resets between
+independent takes and cancellation is checked between blocks.
 
 ### Source precision and derived weights
+
+`ExactMimiDecoder` reads the FP32 filters from the mapped model file and keeps no derived weights, except
+for 14.6 MB that it rearranges in memory. The rest of this section describes the first Metal 4 decoder, which only the iPhone
+app and the package tests use.
 
 [`Metal4MimiDecoder`](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiDecoder.swift)
 defaults to FP32 in isolation. The 4.0 host selects a derived FP16 cache and no decoder
@@ -442,9 +462,9 @@ into PCM. The encoder runs only to turn a clone reference into codes for in-cont
 
 | ID | What | Status |
 | --- | --- | --- |
-| A-02 | The encoder's rotary embedding uses the wrong convention (§2.2) | open; selectable behind `QWENVOICE_ENCODER_ROTARY` since 2026-11-11; the Swift clone screen was inconclusive with the direction pointing at harm, so the default stays (RF-52) |
-| A-03 | The decoder never applies its 72-frame window; its KV cache grows for the whole take (§5) | open (default unchanged for 3.2); selectable behind `QWENVOICE_DECODER_WINDOW=on` since 2026-11-11; `RF-54` (`decoder-window-72`) was declined on 2026-11-24 (`f070f41a`) |
-| D5 / A-04 | Streamed clones decoded from a cold decoder; the reference decodes reference plus generated codes (§5) | matches since 2026-11-12: streamed clones prime with the reference (`clone-decoder-history-primed-confirm`: speaker similarity +0.056, error rate unchanged); `QWENVOICE_CLONE_DECODER_HISTORY=cold` restores the cold decoder; since A-26 a streamed take restores the primed state its reference's first streamed take kept |
+| A-02 | The encoder's rotary embedding uses the wrong convention (§2.2) | stays, because 4.0 reproduces 3.2.1; the Swift clone screen was inconclusive with the direction pointing at harm (RF-52) |
+| A-03 | The decoder never applies its 72-frame window; its KV cache grows for the whole take (§5) | stays, because 4.0 reproduces 3.2.1; `RF-54` (`decoder-window-72`) was declined on 2026-11-24 (`f070f41a`) |
+| D5 / A-04 | Streamed clones decoded from a cold decoder; the reference decodes reference plus generated codes (§5) | matches since 2026-11-12: streamed clones prime with the reference (`clone-decoder-history-primed-confirm`: speaker similarity +0.056, error rate unchanged); since A-26 a streamed take restores the primed state its reference's first streamed take kept |
 | — | Encoder attention is full causal, as upstream's is (§2.3) | matches; do not add the 250-frame window |
 | — | The codec runs in fp32; Qwen's README setup loads bf16 (§7) | deliberate |
 
@@ -538,7 +558,8 @@ python3 scripts/encoder_golden_codes.py compare --swift <new dir> --expect adjac
 - **After the A-02 fix** the same command passes with `--expect reference` and fails with
   `--expect adjacent`. `--env NAME=VALUE` passes a diagnostic knob to the encoder's process, so the
   fix can be shown behind its knob before it becomes the default.
-- **The fix behind its knob (2026-11-11, CODEC-002).** `QWENVOICE_ENCODER_ROTARY=split-half`, in a
+- **The fix behind its knob (2026-11-11, CODEC-002).** This describes the engine of 3.x. The exact engine
+  refuses the knob. `QWENVOICE_ENCODER_ROTARY=split-half`, in a
   diagnostics build with `QWENVOICE_DEBUG=1`, builds the encoder's transformer with
   `RoPE(traditional: false)` (`TransformerConfig.ropeTraditional`). The host appends
   `+mimi-encoder-rope-split-half` to the clone prompt's speaker-feature version, so a stored prompt
@@ -732,8 +753,7 @@ together and cut the reference's samples, as upstream does. Streamed clones star
 decoder with no reference history until 2026-11-12. Streamed clones now decode the reference codes
 through `streamingStep` in 25-frame pieces before the take and discard their samples, so a streamed
 clone hears the history a quality-first one does: the clone screen adopted it on two seed sets
-(speaker similarity +0.060 and +0.056, error rate unchanged; RF-52), and
-`QWENVOICE_CLONE_DECODER_HISTORY=cold` restores the cold decoder in a diagnostics build. Priming
+(speaker similarity +0.060 and +0.056, error rate unchanged; RF-52). Priming
 decodes the whole reference (about 950 ms median on the M6 for the clone screen's references), so
 since A-26 the first streamed take of a reference keeps a compact copy of the primed state
 (`Qwen3TTSPrimedDecoderStateCache`: one reference and 48 MiB on the iPhone, four and 96 MiB on the
@@ -748,7 +768,8 @@ tolerance and would need its own screen.
 **No window (A-03).** By default the decoder attends causally over the whole take. Its fp32 KV grows
 by about 64 KiB per frame: about 48 MiB at 60 s and 128 MiB at the 2,048-frame cap. Since
 2026-11-11 `QWENVOICE_DECODER_WINDOW=on` (an internal-diagnostics build with `QWENVOICE_DEBUG=1`)
-applies the 72-frame window in every layer; the cache stays unbounded, and bounding it to the
+applies the 72-frame window in every layer of the first Metal 4 path, and the Mac's exact path refuses it;
+the cache stays unbounded, and bounding it to the
 window is a separate change that keeps the output identical. The window changes only what a frame
 past the 72nd hears, so a take shorter than 5.76 s decodes the same either way, and the talker's
 codes never change. The pre-registered `clone-long` screen rule `decoder-window-72` (`RF-54`, with

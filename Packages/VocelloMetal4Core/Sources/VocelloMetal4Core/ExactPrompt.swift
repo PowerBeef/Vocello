@@ -5,8 +5,6 @@ import Metal
 ///
 /// The text table is a quarter of the model file. Only the rows a prompt names are
 /// copied out of the mapped file.
-///
-/// Not a product path yet. The engine does not call it.
 struct ExactPrompt {
     /// One request, as 3.2.1 laid it out for each mode.
     struct Request {
@@ -24,8 +22,8 @@ struct ExactPrompt {
             /// Built-in Voice and Voice Design: the assistant turn, whose script the
             /// model reads before it speaks.
             case whole([Int32])
-            /// Clone without a transcript: the assistant turn, whose script follows
-            /// one token for each frame.
+            /// The assistant turn, whose script follows one token for each frame. For a Clone
+            /// without a transcript, and for the two modes above inside a long text.
             case streamed([Int32])
         }
 

@@ -5,15 +5,30 @@ internal import VocelloMetal4Core
 import VocelloQwen3Core
 #endif
 
-/// Single-owner Swift 6 actor encapsulating `Metal4Runtime`, the active
-/// `Metal4Qwen3Synthesizer`, bounded voice-clone prompt cache, and on-demand
-/// `Metal4AudioSealGenerator` for `QwenVoiceCore` (`R400-05`).
+#if os(macOS)
+/// The Mac app and the CLI speak sample for sample as shipped 3.2.1 did. The iPhone app does not yet.
+private typealias SpeechEngine = ExactSynthesizer
+private typealias Watermark = ExactAudioSeal
+#else
+private typealias SpeechEngine = Metal4Qwen3Synthesizer
+private typealias Watermark = Metal4AudioSealGenerator
+#endif
+
+/// Single-owner Swift 6 actor encapsulating `Metal4Runtime`, the active speech engine,
+/// bounded voice-clone prompt cache, and on-demand watermark for `QwenVoiceCore` (`R400-05`).
 ///
 /// All GPU submissions, weight `mmap` residency attachments, hibernation, and
 /// wake transitions run serialized inside this actor on a dedicated serial
 /// `DispatchSerialQueue` off the `MainActor` and off Swift's cooperative thread
 /// pool, so synchronous GPU waits never starve cooperative tasks.
 actor Metal4SpeechEngineActor {
+    /// Names the engine in the telemetry, because results of different engines cannot be compared.
+    #if os(macOS)
+    static let engineName = "metal4-exact"
+    #else
+    static let engineName = "metal4-native"
+    #endif
+
     struct LoadKey: Equatable, Sendable {
         let modelID: String
         let modelDirectory: URL
@@ -21,12 +36,6 @@ actor Metal4SpeechEngineActor {
         let slidingWindow: Int?
         let splitHalfRotary: Bool
         let mimiDecoderWeightPrecision: Metal4MimiDecoder.WeightPrecision
-
-        #if os(macOS)
-        func shouldReleaseIdleMarker(drained: Bool) -> Bool {
-            loadsCloneEncoders && drained
-        }
-        #endif
     }
 
     static func defaultDerivedWeightsCacheDirectory() -> URL {
@@ -66,10 +75,10 @@ actor Metal4SpeechEngineActor {
     /// allowing callers (such as `Metal4GenerationBridge.runBatch`) to detect a
     /// fatal GPU fault even after `defer` has already torn down the runtime.
     private var runtimeFaultEpoch: UInt64 = 0
-    private var synthesizer: Metal4Qwen3Synthesizer?
+    private var synthesizer: SpeechEngine?
     private var loadedKey: LoadKey?
     private var liveTokenizer: Metal4TokenizerLoader.Loaded?
-    private var standaloneAudioSeal: (url: URL, generator: Metal4AudioSealGenerator)?
+    private var standaloneAudioSeal: (url: URL, generator: Watermark)?
     /// A few device-policy slots, oldest first. A UI check never promotes a slot
     /// and never retains its prompt past eviction or a trim.
     struct ClonePromptCache {
@@ -187,7 +196,7 @@ actor Metal4SpeechEngineActor {
 
     /// Ensures the Metal 4 synthesizer for `modelID` at `modelDirectory` is
     /// mapped and awake. Returns `true` if a cold model load ran, `false` if
-    /// already mapped (including fast `~22 ms` wake from hibernation).
+    /// already mapped, also when it had to wake from hibernation.
     func ensureLoaded(
         modelID: String,
         modelDirectory: URL,
@@ -266,24 +275,9 @@ actor Metal4SpeechEngineActor {
         }
 
         try admission?.check()
-        let options = Metal4Qwen3Synthesizer.LoadOptions(
-            kvCachePrecision: .fp16,
-            mimiDecoderSlidingWindow: slidingWindow,
-            mimiDecoderWeightPrecision: mimiDecoderWeightPrecision,
-            mimiEncoderSplitHalfRotary: splitHalfRotary,
-            loadSpeakerEncoder: loadsCloneEncoders,
-            loadSpeechTokenizerEncoder: loadsCloneEncoders,
-            deferSpeechTokenizerEncoder: loadsCloneEncoders,
-            audioSealWeightsURL: nil
-        )
         timing?.mark(.weightsBegin)
         let loaded = try rt.observingCompilation(timing) {
-            try Metal4Qwen3Synthesizer(
-                modelDirectory: desired.modelDirectory,
-                tokenizer: tokenizer,
-                runtime: rt,
-                options: options
-            )
+            try Self.open(desired, tokenizer: tokenizer, runtime: rt)
         }
         timing?.mark(.weightsEnd)
         do {
@@ -302,10 +296,42 @@ actor Metal4SpeechEngineActor {
         return true
     }
 
-    /// Fast hibernation (`~5 ms`): boundedly drains any in-flight GPU work,
-    /// detaches every `MTLResidencySet`, issues `MADV_DONTNEED` on clean mapped
-    /// weight pages, and clears transient prefix/primed-decoder caches while
-    /// retaining parsed model metadata for instant `~22 ms` wake on the next take.
+    private static func open(
+        _ key: LoadKey, tokenizer: any Metal4TextTokenizer, runtime: Metal4Runtime
+    ) throws -> SpeechEngine {
+        #if os(macOS)
+        guard key.slidingWindow == nil, !key.splitHalfRotary else {
+            throw MLXTTSEngineError.unsupportedRequest(
+                "The exact 3.2.1 engine has no other decoder window or encoder rotary."
+            )
+        }
+        return try ExactSynthesizer(
+            modelDirectory: key.modelDirectory, tokenizer: tokenizer, runtime: runtime,
+            analysesVoices: key.loadsCloneEncoders
+        )
+        #else
+        return try Metal4Qwen3Synthesizer(
+            modelDirectory: key.modelDirectory,
+            tokenizer: tokenizer,
+            runtime: runtime,
+            options: .init(
+                kvCachePrecision: .fp16,
+                mimiDecoderSlidingWindow: key.slidingWindow,
+                mimiDecoderWeightPrecision: key.mimiDecoderWeightPrecision,
+                mimiEncoderSplitHalfRotary: key.splitHalfRotary,
+                loadSpeakerEncoder: key.loadsCloneEncoders,
+                loadSpeechTokenizerEncoder: key.loadsCloneEncoders,
+                deferSpeechTokenizerEncoder: key.loadsCloneEncoders,
+                audioSealWeightsURL: nil
+            )
+        )
+        #endif
+    }
+
+    /// Fast hibernation: boundedly drains any in-flight GPU work, detaches every
+    /// `MTLResidencySet`, issues `MADV_DONTNEED` on clean mapped weight pages and
+    /// drops what a take can build again. The parsed files and the pipelines stay,
+    /// so the next take starts without loading the model.
     /// Returns `false` when no synthesizer remains hibernated (including when a
     /// poisoned runtime forced a full teardown).
     @discardableResult
@@ -352,9 +378,7 @@ actor Metal4SpeechEngineActor {
 
     /// Clears transient Clone caches and idle prefill/decoder scratch while keeping weights mapped.
     func clearTransientCaches() {
-        synthesizer?.promptAssembler.clearPrefixCache()
-        synthesizer?.clearPrimedDecoderCache()
-        synthesizer?.trimIdleScratch()
+        synthesizer?.clearTransientCaches()
         clonePromptCache.clear()
     }
 
@@ -368,19 +392,11 @@ actor Metal4SpeechEngineActor {
         loadedKey != nil && clonePromptCache.contains(identity, epoch: lifecycleEpoch)
     }
 
-    /// Keep the hibernated marker for consecutive publications in a batch.
-    /// Its packed weights can go before the next Clone workspace is needed,
-    /// including when the last mark belonged to a different model.
-    private func activeSynthesizer() throws -> Metal4Qwen3Synthesizer {
+    /// The loaded engine, awake.
+    private func activeSynthesizer() throws -> SpeechEngine {
         guard let synth = synthesizer else {
             throw MLXTTSEngineError.notInitialized
         }
-        #if os(macOS)
-        if standaloneAudioSeal?.generator.isHibernated == true,
-           loadedKey?.shouldReleaseIdleMarker(drained: !synth.runtime.hasInFlightSubmissions) == true {
-            standaloneAudioSeal = nil
-        }
-        #endif
         if synth.isHibernated {
             synth.wake()
         }
@@ -445,14 +461,21 @@ actor Metal4SpeechEngineActor {
         }
         let synth = try activeSynthesizer()
         defer { drainAndTearDownIfPoisoned(timeoutMS: 100) }
+        #if os(macOS)
+        return try synth.runtime.observingBuffers(bufferObserver, timing: timing) {
+            try synth.synthesize(
+                request,
+                onAudioChunk: onAudioChunk,
+                retainAudio: retainAudio,
+                observer: observer,
+                isCancelled: isCancelled
+            )
+        }
+        #else
         let cache: Metal4Qwen3Synthesizer.CloneCacheContext?
         if case .voiceClone = request.mode {
             cache = .init(prompts: clonePromptCache.prompts) {
-                #if os(iOS)
                 IOSMemoryBudgetPolicy.iPhoneShippingDefault.band(for: .capture()) != .healthy
-                #else
-                NativeMemoryPolicyResolver.deviceClass() == .floor8GBMac
-                #endif
             }
         } else {
             cache = nil
@@ -467,6 +490,7 @@ actor Metal4SpeechEngineActor {
                 isCancelled: isCancelled
             )
         }
+        #endif
     }
 
     func synthesizeBatch(
@@ -495,9 +519,9 @@ actor Metal4SpeechEngineActor {
         }
     }
 
-    /// Runs GPU Metal 4 AudioSeal `0x56C0` publication marking (`~21 ms` for
-    /// 5 s of speech) and immediately hibernates the standalone generator so
-    /// AudioSeal never lingers in GPU residency between takes (CP-2).
+    /// Runs GPU Metal 4 AudioSeal `0x56C0` publication marking and immediately
+    /// hibernates the standalone generator so AudioSeal never lingers in GPU
+    /// residency between takes (CP-2).
     func markPCM(
         _ pcm: [Float], weightsURL: URL, bufferObserver: Metal4Runtime.BufferObserver? = nil
     ) throws -> [Float] {
@@ -520,13 +544,13 @@ actor Metal4SpeechEngineActor {
 
     private func watermark(_ pcm: [Float], weightsURL: URL, runtime rt: Metal4Runtime) throws -> [Float] {
         let standardized = weightsURL.standardizedFileURL
-        let generator: Metal4AudioSealGenerator
+        let generator: Watermark
         if let cached = standaloneAudioSeal, cached.url == standardized {
             cached.generator.wake()
             generator = cached.generator
         } else {
             standaloneAudioSeal?.generator.hibernate()
-            let created = try Metal4AudioSealGenerator(weightsURL: standardized, runtime: rt)
+            let created = try Watermark(weightsURL: standardized, runtime: rt)
             standaloneAudioSeal = (url: standardized, generator: created)
             generator = created
         }
@@ -543,9 +567,8 @@ actor Metal4SpeechEngineActor {
 
     #if !(os(iOS) && !VOCELLO_INTERNAL_DIAGNOSTICS && !QVOICE_DEVICE_DIAGNOSTICS)
     /// Diagnostics-only Mimi codec round trip (audio QC population N2):
-    /// encodes 24 kHz mono PCM through `Metal4MimiEncoder` and decodes via the
-    /// production non-streaming 25-frame schedule on `Metal4MimiDecoder`,
-    /// trimmed to `samples.count`.
+    /// encodes 24 kHz mono PCM and decodes it in the steps of a take that does
+    /// not stream, trimmed to `samples.count`.
     func codecRoundTrip(
         samples: [Float],
         trailingSilenceSamples: Int = 0
@@ -596,10 +619,7 @@ actor Metal4SpeechEngineActor {
             let base = frame * qCount
             codes.append(Array(encoded.codes[base ..< (base + qCount)]))
         }
-        let decoded = try decodeProductionNonStreaming25Frame(
-            mimiDecoder: synth.mimiDecoder,
-            frames: codes
-        )
+        let decoded = try synth.decode(steps: Self.wholeSteps(codes))
         guard decoded.count >= samples.count else {
             throw VocelloQwen3EngineError.invalidCodecRoundTripOutput
         }
@@ -628,86 +648,23 @@ actor Metal4SpeechEngineActor {
         guard let synth = synthesizer else {
             throw VocelloQwen3EngineError.noLoadedModel
         }
-        let mimiDecoder = synth.mimiDecoder
-        let totalUpsample = max(1, mimiDecoder.configuration.totalUpsample)
-        let maxSamples = 24_000 * 60
-        let (estimatedSamples, sampleOverflow) = frames.count.multipliedReportingOverflow(by: totalUpsample)
-        guard !sampleOverflow, estimatedSamples <= maxSamples else {
+        // A minute of audio.
+        guard frames.count <= 24_000 * 60 / 1_920 else {
             throw VocelloQwen3EngineError.invalidCodecRoundTripInput
         }
-        if synth.isHibernated {
-            synth.wake()
-        }
         defer { drainAndTearDownIfPoisoned(timeoutMS: 100) }
-        mimiDecoder.resetStreamingState()
-        defer { mimiDecoder.resetStreamingState() }
-
-        var incrementalAudio: [Float] = []
-        incrementalAudio.reserveCapacity(estimatedSamples)
-        for range in incrementalRanges {
-            try Task.checkCancellation()
-            let count = range.endExclusive - range.start
-            guard count > 0 else { continue }
-            let (flatCount, flatOverflow) = count.multipliedReportingOverflow(by: width)
-            guard !flatOverflow else {
-                throw VocelloQwen3EngineError.invalidCodecRoundTripInput
-            }
-            var flat: [Int32] = []
-            flat.reserveCapacity(flatCount)
-            for idx in range.start ..< range.endExclusive {
-                flat.append(contentsOf: frames[idx])
-            }
-            let chunk = try mimiDecoder.streamingStep(codes: flat, frameCount: count)
-            incrementalAudio.append(contentsOf: chunk)
-        }
-
-        try Task.checkCancellation()
-        let fullAudio = try decodeProductionNonStreaming25Frame(
-            mimiDecoder: mimiDecoder,
-            frames: frames
-        )
         return StartupReliabilityCodecReplayResult(
-            incrementalAudio: incrementalAudio,
-            fullAudio: fullAudio,
+            incrementalAudio: try synth.decode(
+                steps: incrementalRanges.map { Array(frames[$0.start ..< $0.endExclusive]) }
+            ),
+            fullAudio: try synth.decode(steps: Self.wholeSteps(frames)),
             sampleRate: synth.config.sampleRate
         )
     }
 
-    private func decodeProductionNonStreaming25Frame(
-        mimiDecoder: Metal4MimiDecoder,
-        frames: [[Int32]]
-    ) throws -> [Float] {
-        guard let width = frames.first?.count, width > 0 else { return [] }
-        let totalUpsample = max(1, mimiDecoder.configuration.totalUpsample)
-        let maxSamples = 24_000 * 60
-        let (estimatedSamples, sampleOverflow) = frames.count.multipliedReportingOverflow(by: totalUpsample)
-        guard !sampleOverflow, estimatedSamples <= maxSamples else {
-            throw VocelloQwen3EngineError.invalidCodecRoundTripInput
-        }
-        mimiDecoder.resetStreamingState()
-        defer { mimiDecoder.resetStreamingState() }
-        var audio: [Float] = []
-        audio.reserveCapacity(estimatedSamples)
-        let chunkFrames = 25
-        var offset = 0
-        while offset < frames.count {
-            try Task.checkCancellation()
-            let end = min(frames.count, offset + chunkFrames)
-            let count = end - offset
-            let (flatCount, flatOverflow) = count.multipliedReportingOverflow(by: width)
-            guard !flatOverflow else {
-                throw VocelloQwen3EngineError.invalidCodecRoundTripInput
-            }
-            var flat: [Int32] = []
-            flat.reserveCapacity(flatCount)
-            for idx in offset ..< end {
-                flat.append(contentsOf: frames[idx])
-            }
-            let decoded = try mimiDecoder.streamingStep(codes: flat, frameCount: count)
-            audio.append(contentsOf: decoded)
-            offset = end
-        }
-        return audio
+    /// The steps of a take that does not stream.
+    private static func wholeSteps(_ frames: [[Int32]]) -> [[[Int32]]] {
+        stride(from: 0, to: frames.count, by: 25).map { Array(frames[$0 ..< min($0 + 25, frames.count)]) }
     }
     #endif
 

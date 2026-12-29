@@ -29,6 +29,8 @@ LIBRARY = ROOT / "scripts/lib/release_signing.sh"
 # A 64-bit arm64 executable's Mach-O header; `file` reports it as Mach-O.
 MACHO = bytes.fromhex("cffaedfe0c000001000000000200000000000000000000000000000000000000")
 TEAM = "TEAM123456"
+SHADER_BUNDLES = ("VocelloMetal4Shaders.bundle", "VocelloExactShaders.bundle",
+                  "VocelloExactAcceleratorShaders.bundle")
 
 
 def file_reports_macho() -> bool:
@@ -200,6 +202,7 @@ class VerifyReleaseBundleNestedCodeTests(unittest.TestCase):
             "scripts/lib/shared.sh": None,
             "scripts/lib/release_signing.sh": None,
             "config/apple-platform-capability-matrix.json": None,
+            "Sources/Resources/third_party_attributions.json": None,
         })
         self.sandbox.executable("scripts/check_backend_resource_contract.sh")
         # The allowlist check fails for any path listed in `entitled`.
@@ -229,9 +232,12 @@ class VerifyReleaseBundleNestedCodeTests(unittest.TestCase):
         self.app = self.sandbox.path / "dist/Vocello.app"
         contents = self.app / "Contents"
         (contents / "Resources").mkdir(parents=True)
-        shader_resources = contents / "Resources/VocelloMetal4Shaders.bundle/Contents/Resources"
-        shader_resources.mkdir(parents=True)
-        (shader_resources / "default.metallib").write_bytes(b"MTLBfixture")
+        self.notices = contents / "Resources/third_party_attributions.json"
+        shutil.copyfile(ROOT / "Sources/Resources/third_party_attributions.json", self.notices)
+        for bundle in SHADER_BUNDLES:
+            shader_resources = contents / f"Resources/{bundle}/Contents/Resources"
+            shader_resources.mkdir(parents=True)
+            (shader_resources / "default.metallib").write_bytes(b"MTLBfixture")
         macho(contents / "MacOS/Vocello")
         (contents / "Info.plist").write_bytes(plistlib.dumps({
             "CFBundleExecutable": "Vocello", "CFBundleIdentifier": "com.qwenvoice.app",
@@ -364,19 +370,42 @@ class VerifyReleaseBundleNestedCodeTests(unittest.TestCase):
         self.assertEqual(checked, [self.core, self.core / "Versions/A/QwenVoiceCore"])
 
     def test_missing_metal4_metallib_or_leaked_metal_source_fails(self) -> None:
-        metallib = self.app / "Contents/Resources/VocelloMetal4Shaders.bundle/Contents/Resources/default.metallib"
-        original = metallib.read_bytes()
-        metallib.unlink()
-        completed = self.verify(signed=False)
-        self.assertEqual(completed.returncode, 1)
-        self.assertIn("Required AOT Metal 4 shader library is missing or empty", completed.stderr)
-        metallib.write_bytes(original)
+        # As long as a real library: a reader that stops at the match ends `strings` with SIGPIPE.
+        rest = b"\nvocello_kernel_name" * 40_000
+        for bundle in SHADER_BUNDLES:
+            metallib = self.app / f"Contents/Resources/{bundle}/Contents/Resources/default.metallib"
+            original = metallib.read_bytes()
+            for broken, message in (
+                (b"", f"shader library is missing or empty: {bundle}"),
+                (b"MTLB /Users/example/kernel" + rest, f"leaks local build paths: {bundle}"),
+                (b"MTLB" + rest + b"\n/private/var/folders/aa/kernel", f"leaks local build paths: {bundle}"),
+            ):
+                with self.subTest(bundle=bundle, message=message):
+                    metallib.write_bytes(broken)
+                    completed = self.verify(signed=False)
+                    self.assertEqual(completed.returncode, 1)
+                    self.assertIn(message, completed.stderr)
+            metallib.write_bytes(original)
 
-        leaked = self.app / "Contents/Resources/VocelloMetal4Shaders.bundle/Contents/Resources/TalkerKernels.metal"
-        leaked.write_text("kernel void leak() {}", encoding="utf-8")
+        for name in ("TalkerKernels.metal", "quantized.h"):
+            leaked = self.app / f"Contents/Resources/VocelloExactShaders.bundle/Contents/Resources/{name}"
+            leaked.write_text("kernel void leak() {}", encoding="utf-8")
+            with self.subTest(name=name):
+                completed = self.verify(signed=False)
+                self.assertEqual(completed.returncode, 1)
+                self.assertIn("Raw Metal shader sources must not be packaged", completed.stderr)
+            leaked.unlink()
         completed = self.verify(signed=False)
-        self.assertEqual(completed.returncode, 1)
-        self.assertIn("Raw .metal shader sources must not be packaged", completed.stderr)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+
+    def test_missing_or_changed_notices_fail(self) -> None:
+        self.notices.write_text("{}", encoding="utf-8")
+        for state in ("changed", "missing"):
+            with self.subTest(state=state):
+                completed = self.verify(signed=False)
+                self.assertEqual(completed.returncode, 1)
+                self.assertIn("third_party_attributions.json is missing from the app or differs", completed.stderr)
+            self.notices.unlink(missing_ok=True)
 
 
 ISSUER = "12345678-abcd-4def-8abc-1234567890ab"

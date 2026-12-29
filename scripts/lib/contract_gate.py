@@ -79,6 +79,7 @@ JSONIO = ("scripts/lib/jsonio.py",)
 LANGUAGE = ("scripts/lib/language_metrics.py", "config/language-normalization/")
 SWIFT_LOCK = "QwenVoice.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
 SPEAKER_CONTRACT = "Sources/Resources/qwenvoice_contract.json"
+MLX_KERNELS = "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/ExactKernels/Upstream/"
 # benchmark_history.py and everything it imports or loads, plus the records it checks.
 BENCHMARK_HISTORY = (
     "scripts/benchmark_history.py", "scripts/benchmark_memory.py", "scripts/build_output_policy.py",
@@ -95,6 +96,8 @@ ATTRIBUTION = (
     "Packages/VocelloQwen3Core/ORIGINS.md", "Packages/VocelloQwen3Core/Package.swift", SWIFT_LOCK,
     "Sources/Resources/qwenvoice_production_model_catalog.json",
     "Sources/Resources/third_party_attributions.json",
+    # Each checked against their manifest.
+    MLX_KERNELS,
 )
 MODEL_CATALOG = (
     "scripts/model_catalog_contract.py", *JSONIO, SPEAKER_CONTRACT,
@@ -147,6 +150,8 @@ VALIDATORS: tuple[Validator, ...] = (
         "docs/screenshots/", "docs/readme/")),
     _reads(PYTHON, "scripts/attribution_manifest.py", "rebuild", "--check", inputs=ATTRIBUTION),
     _reads(PYTHON, "scripts/attribution_manifest.py", "validate", inputs=ATTRIBUTION),
+    # The attributions cover the MLX files their manifest names. This one finds a file it does not name.
+    _reads(PYTHON, "scripts/vendor_mlx_kernels.py", "--check", inputs=("scripts/vendor_mlx_kernels.py", MLX_KERNELS)),
 
     # Runtime, concurrency and backend contracts.
     _always(PYTHON, "scripts/runtime_security_contract.py",

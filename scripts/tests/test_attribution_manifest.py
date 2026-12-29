@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -35,12 +36,16 @@ FILES = (
 )
 
 
+UPSTREAM = Path("Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/ExactKernels/Upstream")
+
+
 class AttributionManifestTests(unittest.TestCase):
     def fixture(self, root: Path) -> None:
         for relative in FILES:
             target = root / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / relative, target)
+        shutil.copytree(ROOT / UPSTREAM, root / UPSTREAM)
 
     def run_checker(self, root: Path, command: str = "validate") -> subprocess.CompletedProcess[str]:
         return subprocess.run(
@@ -80,6 +85,9 @@ class AttributionManifestTests(unittest.TestCase):
             # Compiled-in Unicode-3.0 data must be the bytes its manifest attributes.
             "data": lambda root: (root / "config/language-normalization/hant-hans-v1.txt").write_text(
                 "6C23 6C14\n", encoding="utf-8"),
+            # So must the MLX kernels that the shader bundles are compiled from.
+            "source": lambda root: (root / UPSTREAM / "rms_norm.metal").write_text("changed", encoding="utf-8"),
+            "source license": lambda root: (root / UPSTREAM / "LICENSE").write_text("changed", encoding="utf-8"),
         }
         for label, mutate in mutations.items():
             with self.subTest(label=label), tempfile.TemporaryDirectory() as directory:
@@ -107,6 +115,45 @@ class AttributionManifestTests(unittest.TestCase):
         self.assertEqual(value["summary"]["pendingContentRightsCount"], 0)
         sparkle = next(row for row in value["components"] if row["id"] == "sparkle")
         self.assertEqual(sparkle.get("platforms"), ["macOS"])
+        # The MIT notice that MLX's kernels need, wherever the exact shader bundles ship.
+        mlx = next(row for row in value["components"] if row["id"] == "mlx")
+        self.assertEqual((mlx["licenseID"], mlx["platforms"]), ("MIT", ["macOS"]))
+        self.assertEqual(mlx["copyrightNotice"], "Copyright © 2023 Apple Inc.")
+        self.assertIn(mlx["copyrightNotice"], (ROOT / UPSTREAM / "LICENSE").read_text(encoding="utf-8"))
+        # Two of its files have other authors, whose licences ask for their notices as well.
+        for words in ("Norbert Juffa", "Redistributions in binary form must reproduce the above copyright",
+                      "IS PROVIDED BY THE COPYRIGHT HOLDERS", "NVIDIA Corporation", "Filipe RNC Maia"):
+            self.assertIn(words, mlx["notice"])
+
+    def test_another_author_in_vendored_source_is_named_or_refused(self) -> None:
+        def rebuilt(source: str) -> tuple[subprocess.CompletedProcess[str], str]:
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.fixture(root)
+                (root / UPSTREAM / "another.h").write_text(source, encoding="utf-8")
+                manifest = root / UPSTREAM / "MANIFEST.json"
+                value = json.loads(manifest.read_text(encoding="utf-8"))
+                value["files"]["another.h"] = hashlib.sha256(source.encode()).hexdigest()
+                manifest.write_text(json.dumps(value), encoding="utf-8")
+                stale, result = self.run_checker(root), self.run_checker(root, "rebuild")
+                built = json.loads((root / "Sources/Resources/third_party_attributions.json").read_text(encoding="utf-8"))
+            if "Another Author" in source:
+                self.assertNotEqual(stale.returncode, 0)
+            return result, next(row["notice"] for row in built["components"] if row["id"] == "mlx")
+
+        for line in ("Copyright (c) 2031 Another Author", "Copyright 2031 Another Author", "COPYRIGHT © 2030-31, Another Author"):
+            with self.subTest(line=line):
+                result, notice = rebuilt(f"#pragma once\n\n// {line}\n//\n//  Terms.\nint x;\n// Not a notice.\n")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(notice.startswith("The shader bundles"))
+                self.assertIn(f"another.h:\n\n{line}\n\n Terms.\n\n", notice)
+                self.assertNotIn("Not a notice", notice)
+                result, _ = rebuilt(f"/*\n * {line}\n */\nint x;\n")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("another.h names another copyright holder", result.stderr)
+        result, notice = rebuilt("/* Copyright © 2031 Apple Inc. */\nint x;\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("another.h", notice)
 
     def test_every_model_names_each_base_it_was_built_from(self) -> None:
         """A hybrid takes tensors from two conversions; the manifest names both plus Meta AudioSeal (RF-61 / RF-73)."""
@@ -175,6 +222,12 @@ class AttributionManifestTests(unittest.TestCase):
             value["packages"][0]["platforms"] = ["visionOS"]
             path.write_text(json.dumps(value), encoding="utf-8")
 
+        def bad_source_platform(root: Path) -> None:
+            path = root / "config/third-party-attribution-policy.json"
+            value = json.loads(path.read_text())
+            value["sourceComponents"][0]["platforms"] = []
+            path.write_text(json.dumps(value), encoding="utf-8")
+
         def missing_aux_file(root: Path) -> None:
             path = root / "Sources/Resources/qwenvoice_production_model_catalog.json"
             value = json.loads(path.read_text())
@@ -194,6 +247,7 @@ class AttributionManifestTests(unittest.TestCase):
 
         for label, mutate, expected in [
             ("bad-platform", bad_platform, "platforms"),
+            ("bad-source-platform", bad_source_platform, "platforms"),
             ("missing-aux", missing_aux_file, "missing from catalog artifact"),
             ("mismatched-aux", mismatched_aux_digest, "digest differs across catalog artifacts"),
         ]:

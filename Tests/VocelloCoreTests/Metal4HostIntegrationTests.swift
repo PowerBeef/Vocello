@@ -624,8 +624,9 @@ for index, row in enumerate(rows):
         let feedback = profile("feedback", debug: "1")
         let counters = profile("counters", debug: "1")
         if RuntimeDebugGate.internalDiagnosticsAvailable {
+            // One submission makes a frame of the Mac's engine, so there is nothing to sample inside it.
             XCTAssertEqual(feedback?.snapshot().requestedTimestampHeap, false)
-            XCTAssertEqual(counters?.snapshot().requestedTimestampHeap, true)
+            XCTAssertEqual(counters?.snapshot().requestedTimestampHeap, false)
         } else {
             XCTAssertNil(feedback)
             XCTAssertNil(counters)
@@ -1050,6 +1051,8 @@ for index, row in enumerate(rows):
         )
         XCTAssertEqual(customIdent.quantization, "hybrid")
         XCTAssertNil(customIdent.fixtureDigest)
+        // The Mac app and the CLI speak as 3.2.1 did. The iPhone app has another engine.
+        XCTAssertEqual(customIdent.runtimeProfileSignature, "metal4-exact")
 
         // Synthetic non-hybrid descriptor reads config.json quantization bits into canonical "4-bit".
         let fourBitDir = tempDir.appendingPathComponent("synthetic-4bit", isDirectory: true)
@@ -1782,100 +1785,6 @@ for index, row in enumerate(rows):
         }
     }
 
-    #if os(macOS)
-    func testReleaseOfPackedMarkerRequiresDrainedCloneWork() {
-        func key(clone: Bool) -> Metal4SpeechEngineActor.LoadKey {
-            .init(
-                modelID: "fixture", modelDirectory: FileManager.default.temporaryDirectory,
-                loadsCloneEncoders: clone, slidingWindow: nil, splitHalfRotary: true,
-                mimiDecoderWeightPrecision: .fp32
-            )
-        }
-        XCTAssertFalse(key(clone: false).shouldReleaseIdleMarker(drained: false))
-        XCTAssertFalse(key(clone: false).shouldReleaseIdleMarker(drained: true))
-        XCTAssertFalse(key(clone: true).shouldReleaseIdleMarker(drained: false))
-        XCTAssertTrue(key(clone: true).shouldReleaseIdleMarker(drained: true))
-    }
-
-    /// Exercise the actor's real cache without exposing Metal ownership in the product.
-    func testMetal4CloneMarkerLifetimeWithLocalFixture() async throws {
-        let environment = ProcessInfo.processInfo.environment
-        guard let path = environment["VOCELLO_TEST_BENCH_FIXTURE"] else {
-            throw XCTSkip("Requires a fresh, lead-only local model fixture")
-        }
-        guard environment["QVOICE_LEAD_ONLY"] == "1", RuntimeDebugGate.isEnabled() else {
-            return XCTFail("Use the isolated fixture lane")
-        }
-
-        let root = URL(fileURLWithPath: path, isDirectory: true)
-        let cache = root.appendingPathComponent("marker-cache", isDirectory: true)
-        let files = FileManager.default
-        try files.createDirectory(at: cache, withIntermediateDirectories: false)
-        let engine = Metal4SpeechEngineActor()
-        func model(_ name: String) -> URL {
-            root.appendingPathComponent("models/Qwen3-TTS-12Hz-1.7B-\(name)-hybrid-attn")
-        }
-        func load(clone: Bool, cold: Bool) async throws {
-            let name = clone ? "Base" : "CustomVoice"
-            let opened = try await engine.ensureLoaded(
-                modelID: name, modelDirectory: model(name), loadsCloneEncoders: clone,
-                hubCacheDirectory: cache, slidingWindow: nil, splitHalfRotary: false,
-                mimiDecoderWeightPrecision: .derivedFP16Cache(directoryURL: cache.appendingPathComponent("mimi"))
-            )
-            XCTAssertEqual(opened, cold)
-        }
-
-        // Use one URL and fixed-length synthetic PCM throughout. Changing
-        // either could require new buffers even with the same cached marker.
-        let weights = model("Base").appendingPathComponent("marking/audioseal_wm16_generator_fp16.safetensors")
-        let signal = (0..<24_000).map { 0.1 * sin(Float($0) * 0.05) }
-        var reference: [UInt32]?
-        func mark(expectingAllocation: Bool) async throws {
-            let created = Mutex(false)
-            let out = try await engine.markPCM(signal, weightsURL: weights) { event, _ in
-                if case .created = event { created.withLock { $0 = true } }
-            }
-            XCTAssertEqual(created.withLock { $0 }, expectingAllocation)
-            XCTAssertEqual(out.count, signal.count)
-            XCTAssertTrue(out != signal && out.allSatisfy(\.isFinite))
-            if let reference {
-                XCTAssertTrue(reference == out.map(\.bitPattern))
-            } else {
-                reference = out.map(\.bitPattern)
-            }
-        }
-
-        try await load(clone: false, cold: true)
-        try await mark(expectingAllocation: true)
-        _ = try await engine.synthesizeSingle(.init(
-            text: "One two three.", language: "english", mode: .customVoice(speaker: "ryan"),
-            maxNewTokens: 4, minimumFramesBeforeEOS: 4
-        ), isCancelled: { false })
-        try await mark(expectingAllocation: false)
-
-        try await load(clone: true, cold: true)
-        try await mark(expectingAllocation: false)
-        let entry = try await engine.extractClonePrompt(
-            referenceAudio24kHz: signal, refText: nil, iclMode: false, conditioningDigest: "synthetic",
-            trimAndFadeEdges: false, trailingSilenceSamples: 0
-        )
-        try await mark(expectingAllocation: true)
-        try await load(clone: true, cold: false)
-        try await mark(expectingAllocation: false)
-        let request = Metal4Qwen3Synthesizer.SynthesisRequest(
-            text: "One two three.", language: "english", mode: .voiceClone(entry.prompt),
-            maxNewTokens: 4, minimumFramesBeforeEOS: 4
-        )
-        _ = try await engine.synthesizeSingle(request, isCancelled: { false })
-        try await mark(expectingAllocation: true)
-        let batch = try await engine.synthesizeBatch([request, request], batchSize: 2, isCancelled: { false })
-        XCTAssertEqual(batch.count, 2)
-        try await mark(expectingAllocation: true)
-        try await mark(expectingAllocation: false)
-        await engine.unload()
-    }
-    #endif
-
     /// The ordinary CLI cold cell deliberately unloads first. Keep a separate
     /// opt-in control for adjacent loads through the real model actor.
     func testMetal4TokenizerModelTransitionsWithLocalFixture() async throws {
@@ -1922,7 +1831,8 @@ for index, row in enumerate(rows):
             let result = try await engine.synthesizeSingle(.init(
                 text: "One two three.", language: "english",
                 mode: design ? .voiceDesign(voiceDescription: "A clear adult voice.") : .customVoice(speaker: "ryan"),
-                maxNewTokens: 4, minimumFramesBeforeEOS: 4, streaming: true, firstChunkFrames: 4
+                talkerSampling: .init(repetitionPenalty: 1.05, seed: 1), subtalkerSampling: .init(seed: 1),
+                maxNewTokens: 4, streaming: true, firstChunkFrames: 4, laterChunkFrames: design ? 8 : 4
             ), timing: profile, isCancelled: { false })
             XCTAssertEqual(result.codes.count, 4)
             XCTAssertFalse(result.audio.isEmpty)
@@ -2036,152 +1946,6 @@ for index, row in enumerate(rows):
         XCTAssertGreaterThan(lines.count, 100_000)
         XCTAssertTrue(lines.elementsEqual(expected) { $0.utf8.elementsEqual($1.utf8) })
         XCTAssertTrue(lines.allSatisfy { Metal4TokenizerLoader.validLegacyMerge($0) == splitLegacyMerge($0) })
-    }
-
-    /// Opt-in Mac fixture. Compare completed speech from the public batch entry
-    /// point with independent single requests using the same tokenizer and weights.
-    func testMetal4BatchRowsWithLocalFixture() async throws {
-        let environment = ProcessInfo.processInfo.environment
-        guard let path = environment["VOCELLO_TEST_BENCH_FIXTURE"] else {
-            throw XCTSkip("Requires a fresh, lead-only local model fixture")
-        }
-        guard environment["QVOICE_LEAD_ONLY"] == "1", RuntimeDebugGate.isEnabled() else {
-            return XCTFail("Use the isolated fixture lane")
-        }
-        struct Plan: Decodable {
-            struct Take: Decodable {
-                let mode: String
-                let speaker: String?
-                let text: String
-                let language: String
-                let seed: UInt64
-            }
-            let screen: String
-            let seedSet: Int
-            let takes: [Take]
-        }
-        struct Fingerprint: Codable, Equatable {
-            let complete: Bool
-            let finish: String
-            let frames: Int
-            let samples: Int
-            let promptRows: Int
-            let codes: Data
-            let decoder: Data
-            let entropy: Data
-            let eos: Data
-
-            init(_ result: Metal4Qwen3Synthesizer.SynthesisResult) {
-                func digest<T: BitwiseCopyable>(_ values: [T]) -> Data {
-                    var hash = SHA256()
-                    values.withBufferPointer { buffer in
-                        unsafe hash.update(bufferPointer: UnsafeRawBufferPointer(buffer))
-                    }
-                    return Data(hash.finalize())
-                }
-                finish = result.finishReason.rawValue
-                let frames = result.codes.count
-                let samples = result.audio.count
-                self.frames = frames
-                self.samples = samples
-                promptRows = result.prefillSeqLen
-                complete = result.finishReason == .endOfSequence && frames > 0 && result.prefillSeqLen > 0 &&
-                    result.codes.allSatisfy { $0.count == 16 } &&
-                    result.entropies.count == frames + 1 && result.entropies.allSatisfy(\.isFinite) &&
-                    result.eosProbabilities.count == frames + 1 &&
-                    result.eosProbabilities.allSatisfy { $0.isFinite && (0 ... 1).contains($0) } &&
-                    samples == result.decodedSampleCount && samples > 0 &&
-                    result.sampleRate == 24_000 && result.audio.allSatisfy(\.isFinite)
-                codes = digest(result.codes.flatMap { $0 })
-                decoder = digest(result.audio)
-                entropy = digest(result.entropies)
-                eos = digest(result.eosProbabilities)
-            }
-        }
-        struct Result: Encodable {
-            let fixtureSHA256: Data
-            let indices: [Int]
-            let previewMS: Double
-            let leadMS: Double
-            let totalMS: Double
-            let order: [Int]
-            let batch: [Fingerprint]
-            let single: [Fingerprint]
-        }
-        let root = URL(fileURLWithPath: path, isDirectory: true)
-        let raw = try Data(contentsOf: root.appendingPathComponent("plan.json"))
-        let digest = Data(SHA256.hash(data: raw))
-        let plan = try JSONDecoder().decode(Plan.self, from: raw)
-        let custom = plan.takes.indices.filter { plan.takes[$0].mode == "custom" }
-        let groups = Dictionary(grouping: custom) { plan.takes[$0].speaker ?? "" }
-        guard plan.screen == "metal4-parity-single-ends", plan.seedSet == 40,
-              plan.takes.count == 144, custom.count == 120, groups[""] == nil,
-              groups.values.allSatisfy({ $0.count.isMultiple(of: 4) }) else {
-            return XCTFail("Expected the full seed-40 plan with complete four-row groups")
-        }
-        let cache = root.appendingPathComponent("batch-cache", isDirectory: true)
-        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: false)
-        let engine = Metal4SpeechEngineActor()
-        let model = root.appendingPathComponent("models/Qwen3-TTS-12Hz-1.7B-CustomVoice-hybrid-attn")
-        _ = try await engine.ensureLoaded(
-            modelID: "CustomVoice", modelDirectory: model, loadsCloneEncoders: false,
-            hubCacheDirectory: cache, slidingWindow: nil, splitHalfRotary: false,
-            mimiDecoderWeightPrecision: .derivedFP16Cache(directoryURL: cache.appendingPathComponent("mimi"))
-        )
-        var rows: [Result] = []
-        for speaker in groups.keys.sorted() {
-            let indices = try XCTUnwrap(groups[speaker])
-            for offset in stride(from: 0, to: indices.count, by: 4) {
-                let ids = Array(indices[offset ..< (offset + 4)])
-                let requests = ids.map { index in
-                    let take = plan.takes[index]
-                    return Metal4Qwen3Synthesizer.SynthesisRequest(
-                        text: take.text, language: take.language, mode: .customVoice(speaker: speaker),
-                        talkerSampling: .init(repetitionPenalty: 1.05, seed: take.seed),
-                        subtalkerSampling: .init(seed: take.seed &+ 0x9E37_79B9_7F4A_7C15), streaming: true
-                    )
-                }
-                var single: [Fingerprint] = []
-                for request in requests {
-                    let output = try await engine.synthesizeSingle(request, isCancelled: { false })
-                    single.append(Fingerprint(output))
-                }
-                let marks = Mutex<(preview: Double?, lead: Double?, order: [Int])>((nil, nil, []))
-                let start = ProcessInfo.processInfo.systemUptime
-                let results = try await engine.synthesizeBatch(
-                    requests, batchSize: 4,
-                    onSegment0AudioChunk: { chunk in
-                        guard !chunk.isEmpty else { return }
-                        marks.withLock { if $0.preview == nil { $0.preview = ProcessInfo.processInfo.systemUptime } }
-                    },
-                    onSegmentCompleted: { index, _ in
-                        marks.withLock {
-                            if index == 0 { $0.lead = ProcessInfo.processInfo.systemUptime }
-                            $0.order.append(index)
-                        }
-                    },
-                    isCancelled: { false }
-                )
-                let end = ProcessInfo.processInfo.systemUptime
-                let (first, lead, order) = marks.withLock { ($0.preview, $0.lead, $0.order) }
-                let preview = try XCTUnwrap(first)
-                let finished = try XCTUnwrap(lead)
-                let batch = results.map(Fingerprint.init)
-                rows.append(Result(
-                    fixtureSHA256: digest, indices: ids, previewMS: (preview - start) * 1_000,
-                    leadMS: (finished - start) * 1_000, totalMS: (end - start) * 1_000,
-                    order: order, batch: batch, single: single
-                ))
-                try JSONEncoder().encode(rows).write(to: root.appendingPathComponent("batch-rows.json"), options: .atomic)
-                XCTAssertEqual(order.sorted(), [0, 1, 2, 3])
-                XCTAssertTrue(start < preview && preview <= finished && finished <= end)
-                XCTAssertEqual(batch.count, 4)
-                XCTAssertTrue(single.allSatisfy(\.complete))
-                XCTAssertTrue(batch.allSatisfy(\.complete))
-                XCTAssertEqual(batch, single, "Different codes, sampling diagnostics or PCM in group \(rows.count)")
-            }
-        }
-        XCTAssertEqual(rows.count, 30)
     }
 
     func testMetal4TokenizerLoaderSynthesizesCacheWithoutTouchingModelDirectory() async throws {
@@ -2378,6 +2142,39 @@ for index, row in enumerate(rows):
         XCTAssertThrowsError(try Metal4TokenizerLoader.withVerifiedSnapshot(
             file: file, checksum: digest, config: Data(contentsOf: config)
         ) { _, _ in XCTFail("Changed bytes must not be parsed under a prior digest") })
+    }
+
+    func testARefusedVoiceSampleIsReportedAsAProblemOfTheClip() throws {
+        let error = Metal4GenerationBridge.voiceSampleError(Metal4Error.unusableVoiceSample("Too short."))
+        XCTAssertEqual(error.localizedDescription, "Too short.")
+        XCTAssertEqual(GenerationFailurePresentationReason(error), .referenceAudioUnreadable)
+        // Everything else keeps its type. The host resets the engine after some of these, and a model
+        // without encoders is not the clip's fault.
+        guard case Metal4Error.gpuExecutionTimeout(eventValue: 7) =
+            Metal4GenerationBridge.voiceSampleError(Metal4Error.gpuExecutionTimeout(eventValue: 7)),
+            case Metal4Error.invalidInput("No encoder.") =
+            Metal4GenerationBridge.voiceSampleError(Metal4Error.invalidInput("No encoder.")) else {
+            return XCTFail("The error lost its type")
+        }
+        XCTAssertTrue(Metal4GenerationBridge.voiceSampleError(CancellationError()) is CancellationError)
+    }
+
+    /// As in 3.2.1, the script comes after the first frame only in a take that streams.
+    func testATakeWithoutStreamingHasItsWholeTextUpFront() throws {
+        func layout(_ wholeText: Bool, streams: Bool, float32: Bool = true) throws -> Metal4Qwen3TextConditioningMode {
+            try Metal4GenerationBridge.textConditioning(
+                VocelloQwen3ReferenceParity(fullTextConditioning: wholeText, filtersEOS: true, float32Sampling: float32),
+                streams: streams
+            )
+        }
+        XCTAssertEqual(try layout(true, streams: true), .fullTextNonStreaming)
+        XCTAssertEqual(try layout(true, streams: false), .fullTextNonStreaming)
+        XCTAssertEqual(try layout(false, streams: true), .streamingTrailingText)
+        XCTAssertEqual(try layout(false, streams: false), .fullTextNonStreaming)
+        // Nothing draws from the model's own precision any more, so asking for it must not pass unnoticed.
+        XCTAssertThrowsError(try layout(true, streams: true, float32: false)) { error in
+            guard case MLXTTSEngineError.unsupportedRequest = error else { return XCTFail("\(error)") }
+        }
     }
 
     func testMetal4GenerationBridgeValidatesCloneCapabilityAndCodecBudget() throws {
@@ -2906,27 +2703,30 @@ for index, row in enumerate(rows):
     }
 
     func testMetal4RuntimeLoadsAOTPrecompiledMetallibWithoutRawMetalSources() throws {
+        // The engine's own kernels, then those that shipped 3.2.1 ran.
         let testBundle = Bundle(for: Self.self)
-        let shaderBundleURL = try XCTUnwrap(
-            testBundle.url(forResource: "VocelloMetal4Shaders", withExtension: "bundle"),
-            "VocelloMetal4Shaders.bundle must be embedded in the Xcode build output."
-        )
-        let shaderBundle = try XCTUnwrap(Bundle(url: shaderBundleURL))
-        let metallibURL = try XCTUnwrap(
-            shaderBundle.url(forResource: "default", withExtension: "metallib"),
-            "VocelloMetal4Shaders.bundle must ship AOT-compiled default.metallib."
-        )
-        let attrs = try FileManager.default.attributesOfItem(atPath: metallibURL.path)
-        let fileSize = (attrs[.size] as? NSNumber)?.intValue ?? 0
-        XCTAssertGreaterThan(fileSize, 64_000, "Compiled default.metallib must be non-empty.")
-
-        let enumerator = FileManager.default.enumerator(at: shaderBundleURL, includingPropertiesForKeys: nil)
-        while let fileURL = enumerator?.nextObject() as? URL {
-            XCTAssertNotEqual(
-                fileURL.pathExtension.lowercased(),
-                "metal",
-                "Shipped VocelloMetal4Shaders.bundle must not contain raw .metal source files."
+        for name in ["VocelloMetal4Shaders", "VocelloExactShaders", "VocelloExactAcceleratorShaders"] {
+            let shaderBundleURL = try XCTUnwrap(
+                testBundle.url(forResource: name, withExtension: "bundle"),
+                "\(name).bundle must be embedded in the Xcode build output."
             )
+            let shaderBundle = try XCTUnwrap(Bundle(url: shaderBundleURL))
+            let metallibURL = try XCTUnwrap(
+                shaderBundle.url(forResource: "default", withExtension: "metallib"),
+                "\(name).bundle must ship AOT-compiled default.metallib."
+            )
+            let attrs = try FileManager.default.attributesOfItem(atPath: metallibURL.path)
+            let fileSize = (attrs[.size] as? NSNumber)?.intValue ?? 0
+            XCTAssertGreaterThan(fileSize, 64_000, "Compiled default.metallib must be non-empty.")
+
+            let enumerator = FileManager.default.enumerator(at: shaderBundleURL, includingPropertiesForKeys: nil)
+            while let fileURL = enumerator?.nextObject() as? URL {
+                XCTAssertNotEqual(
+                    fileURL.pathExtension.lowercased(),
+                    "metal",
+                    "Shipped \(name).bundle must not contain raw .metal source files."
+                )
+            }
         }
 
         try NativeHelperProcess.skipUnderThreadSanitizer()

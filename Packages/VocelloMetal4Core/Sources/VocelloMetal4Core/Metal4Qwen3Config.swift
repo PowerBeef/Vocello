@@ -243,3 +243,30 @@ public struct Metal4Qwen3Config: Decodable, Sendable, Equatable {
         }
     }
 }
+
+extension Metal4Qwen3Config {
+    /// The codec token of a language, or nil when the model decides. A Built-in Voice with a
+    /// dialect speaks it, unless the request names a language other than Chinese.
+    func languageToken(_ language: String, speaker: String? = nil) -> Int? {
+        func normalized(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        let language = normalized(language)
+        if language == "auto" || language == "chinese",
+           let speaker, let dialect = talkerConfig.spkIsDialect[normalized(speaker)],
+           let token = talkerConfig.codecLanguageId[dialect] {
+            return token
+        }
+        return language == "auto" ? nil : talkerConfig.codecLanguageId[language]
+    }
+
+    /// The codec tokens of a Built-in Voice.
+    func speakerTokens(_ speaker: String) throws -> [Int] {
+        let normalized = speaker.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !normalized.isEmpty else {
+            throw Metal4Error.invalidInput("Qwen3 Custom Voice requires a non-empty speaker.")
+        }
+        guard let tokens = talkerConfig.spkId[normalized], !tokens.isEmpty else {
+            throw Metal4Error.invalidInput("Unsupported Qwen3 speaker '\(speaker)'.")
+        }
+        return tokens
+    }
+}

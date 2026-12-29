@@ -298,32 +298,11 @@ public final class Metal4Qwen3PromptAssembler {
     }
 
     public func resolvedLanguageIdentifier(language: String, speaker: String? = nil) -> Int? {
-        let tc = config.talkerConfig
-        let normalizedLanguage = language.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let normalizedSpeaker = speaker?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-
-        if (normalizedLanguage == "auto" || normalizedLanguage == "chinese"),
-           let normalizedSpeaker,
-           let dialect = tc.spkIsDialect[normalizedSpeaker],
-           let dialectLanguageID = tc.codecLanguageId[dialect] {
-            return dialectLanguageID
-        }
-
-        guard normalizedLanguage != "auto" else {
-            return nil
-        }
-        return tc.codecLanguageId[normalizedLanguage]
+        config.languageToken(language, speaker: speaker)
     }
 
     public func speakerTokenIDs(for speaker: String) throws -> [Int] {
-        let normalized = speaker.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !normalized.isEmpty else {
-            throw Metal4Error.invalidInput("Qwen3 Custom Voice requires a non-empty speaker.")
-        }
-        guard let ids = config.talkerConfig.spkId[normalized], !ids.isEmpty else {
-            throw Metal4Error.invalidInput("Unsupported Qwen3 speaker '\(speaker)'.")
-        }
-        return ids
+        try config.speakerTokens(speaker)
     }
 
     public func assembleCustomVoice(

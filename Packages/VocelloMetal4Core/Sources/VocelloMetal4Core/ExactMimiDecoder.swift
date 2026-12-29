@@ -7,8 +7,6 @@ import Metal
 /// The number of frames in a step selects MLX's kernels, so the same codes in
 /// other steps can round differently. `referenceSteps` and `takeSteps` give the
 /// steps of 3.2.1.
-///
-/// Not a product path yet. The engine does not call it.
 final class ExactMimiDecoder {
     static let samplesPerFrame = 1_920
     static let codebooks = 16
@@ -19,10 +17,12 @@ final class ExactMimiDecoder {
     /// and everything when it did not stream.
     static func referenceSteps(_ frames: Int) -> [Int] { steps(frames, first: largestStep, later: largestStep) }
 
-    /// Frames in the first step of a streamed take in 3.2.1, which depend on the device.
+    /// Frames in the first step of a streamed take in 3.2.1, which depend on the device and the request.
     enum FirstStep: Int {
-        /// Macs with more than 10 GB of memory.
+        /// Macs with more than 10 GB of memory, when the request names the interval of the app.
         case usual = 4
+        /// The same Macs when it names no interval. Only the benchmark command leaves it out.
+        case unnamed = 5
         /// iPhones, iPads and smaller Macs.
         case constrained = 7
     }
@@ -133,12 +133,12 @@ final class ExactMimiDecoder {
     /// Starts a Clone with the codes of its voice sample. Like 3.2.1 it keeps the state
     /// they leave, so the next take of a recent voice does not decode them again. After an
     /// error the decoder has decoded nothing.
-    func start(voice codes: [[UInt32]]) throws {
+    func start(voice codes: [[UInt32]], progress: ExactProgress? = nil) throws {
         reset()
         guard !codes.isEmpty else { return }
         do {
             if let known = voices.firstIndex(where: { $0.codes == codes }) {
-                try Task.checkCancellation()
+                try check(progress)
                 try runtime.requireNotPoisoned()
                 let isThere = try autoreleasepool { try restore(voices[known]) }
                 let voice = voices.remove(at: known)
@@ -148,7 +148,7 @@ final class ExactMimiDecoder {
                 }
             }
             for count in Self.referenceSteps(codes.count) {
-                try Task.checkCancellation()
+                try check(progress)
                 _ = try decode(Array(codes[offset ..< offset + count]))
             }
         } catch {
@@ -170,7 +170,7 @@ final class ExactMimiDecoder {
     /// and the start of the other, and the state of a recent voice is of no use. A Clone
     /// without a transcript has no voice codes. Returns the samples of the take, and leaves
     /// the decoder as it was after `reset`.
-    func decodeWhole(_ take: [[UInt32]], voice: [[UInt32]] = []) throws -> [Float] {
+    func decodeWhole(_ take: [[UInt32]], voice: [[UInt32]] = [], progress: ExactProgress? = nil) throws -> [Float] {
         reset()
         guard !take.isEmpty else { return [] }
         defer { reset() }
@@ -180,16 +180,28 @@ final class ExactMimiDecoder {
         var samples: [Float] = []
         samples.reserveCapacity(take.count * Self.samplesPerFrame)
         for count in Self.referenceSteps(codes.count) {
-            try Task.checkCancellation()
+            try check(progress)
             let ofVoice = min(count, max(0, voice.count - offset))
-            let step = try decode(Array(codes[offset ..< offset + count]))
-            samples += step.dropFirst(ofVoice * Self.samplesPerFrame)
+            let step = try decode(Array(codes[offset ..< offset + count])).dropFirst(ofVoice * Self.samplesPerFrame)
+            samples += step
+            progress?.decoded(step.count)
         }
+        progress?.end(cacheRows: cache.capacity)
         return samples
     }
 
-    /// Gives the memory of recent voices back.
-    func forgetVoices() { voices = [] }
+    private func check(_ progress: ExactProgress?) throws {
+        if let progress { try progress.check() } else { try Task.checkCancellation() }
+    }
+
+    /// Gives back what only makes the next take start sooner.
+    func trim() {
+        voices = []
+        if running == nil { workspace = nil }
+    }
+
+    /// Frames that the cache has room for.
+    var cacheRows: Int { cache.capacity }
 
     private func currentState(_ codes: [[UInt32]]) throws -> Voice {
         let rows = cache.byteCount(rows: offset), history = network.history
@@ -267,7 +279,7 @@ final class ExactMimiDecoder {
         let parameters = try ExactParameters(runtime, capacity: 65_536)
         let ticket = try runtime.submitAsync(
             temporaryBuffers: work.buffers + [codes, parameters.buffer] + (mask.map { [$0] } ?? []),
-            retainedBuffers: fixed + cache.keys + cache.values
+            retainedBuffers: fixed + cache.keys + cache.values, phase: .mimi
         ) { encoder, table in
             let step = Step(
                 decoder: self, work: work, pass: ExactPass(encoder: encoder, table: table),

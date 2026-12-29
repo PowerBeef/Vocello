@@ -104,7 +104,7 @@ Its digests are pinned on `applegpu_g18g` only, and other GPUs run the remaining
 shows that the arithmetic did not change. It does not compare with 3.2.1.
 
 The full local synthetic lane requires every test to pass. The independent
-`config/metal4-synthetic-tests.json` roster currently lists 29 CPU and 117
+`config/metal4-synthetic-tests.json` roster currently lists 29 CPU and 125
 hardware-dependent cases. Review it whenever tests move, change names or gain a
 hardware requirement. Full results and replacement receipts must match the entire
 roster. No CPU skip qualifies for hardware fallback. Focused methods must appear

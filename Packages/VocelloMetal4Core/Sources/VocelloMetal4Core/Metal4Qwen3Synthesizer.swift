@@ -21,7 +21,7 @@ struct CloneStorage {
     }
 }
 
-private enum Metal4Qwen3Signposts {
+enum Metal4Qwen3Signposts {
     static let subsystem = "com.qwenvoice.engine.qwen3"
     static let category = "generation"
 
@@ -130,8 +130,6 @@ public final class Metal4Qwen3Synthesizer {
         public let textConditioningMode: Metal4Qwen3TextConditioningMode
         public let talkerSampling: Metal4TalkerEngine.SamplingConfig
         public let subtalkerSampling: Metal4TalkerEngine.SamplingConfig
-        /// Use a shared 3.2.1 key sequence for the Talker and all 15 predictor passes.
-        public let useMLX321Draws: Bool
         public let maxNewTokens: Int
         public let minimumFramesBeforeEOS: Int
         /// Diagnostics-only post-first-EOS watch-and-hold window (`nil` in production).
@@ -153,7 +151,6 @@ public final class Metal4Qwen3Synthesizer {
             textConditioningMode: Metal4Qwen3TextConditioningMode = .fullTextNonStreaming,
             talkerSampling: Metal4TalkerEngine.SamplingConfig = .greedy(),
             subtalkerSampling: Metal4TalkerEngine.SamplingConfig = .greedy(),
-            useMLX321Draws: Bool = false,
             maxNewTokens: Int = 2_048,
             minimumFramesBeforeEOS: Int = 2,
             eosSuppressionFrames: Int? = nil,
@@ -171,7 +168,6 @@ public final class Metal4Qwen3Synthesizer {
             self.textConditioningMode = textConditioningMode
             self.talkerSampling = talkerSampling
             self.subtalkerSampling = subtalkerSampling
-            self.useMLX321Draws = useMLX321Draws
             self.maxNewTokens = maxNewTokens
             self.minimumFramesBeforeEOS = minimumFramesBeforeEOS
             self.eosSuppressionFrames = eosSuppressionFrames
@@ -369,17 +365,8 @@ public final class Metal4Qwen3Synthesizer {
         }
 
         let tc = config.talkerConfig
-        let codecVocabSize = tc.vocabSize > 1_024 ? tc.vocabSize - 1_024 : tc.vocabSize
         let talker = try Metal4TalkerEngine(
-            mapped: talkerMapped,
-            runtime: rt,
-            rmsNormEps: tc.rmsNormEps,
-            ropeTheta: tc.ropeTheta,
-            mropeSection: tc.mropeSection,
-            codecEosTokenId: tc.codecEosTokenId,
-            codecVocabSize: codecVocabSize,
-            maxPositionEmbeddings: tc.maxPositionEmbeddings,
-            kvCachePrecision: options.kvCachePrecision
+            mapped: talkerMapped, runtime: rt, config: config, kvCachePrecision: options.kvCachePrecision
         )
         let mimiDecoder = try Metal4MimiDecoder(
             source: decoderSource,
@@ -498,6 +485,13 @@ public final class Metal4Qwen3Synthesizer {
         }
         let retained = [talker.mapped.buffer] + mimiDecoder.residencyRetainedBuffers
         try runtime.submitAndWait(retainedBuffers: retained) { _, _ in }
+    }
+
+    /// Clears transient Clone caches and idle prefill and decoder scratch while the weights stay mapped.
+    public func clearTransientCaches() {
+        promptAssembler.clearPrefixCache()
+        clearPrimedDecoderCache()
+        trimIdleScratch()
     }
 
     public func clearPrimedDecoderCache() {
@@ -640,7 +634,7 @@ public final class Metal4Qwen3Synthesizer {
             self.onDecode = onDecode
         }
 
-        fileprivate func generated(_ group: [Int32], at index: Int) {
+        func generated(_ group: [Int32], at index: Int) {
             if index == 0 || allCodeGroups { onCodeGroup(group) }
         }
     }
@@ -754,7 +748,6 @@ public final class Metal4Qwen3Synthesizer {
         var decodeDuration = Duration.zero
         var finishReason: FinishReason = .maximumTokens
         var eosSuppression = request.eosSuppressionFrames.map(EOSSuppressionWindow.init(frames:))
-        var drawStream = request.useMLX321Draws ? MLX321DrawStream(seed: request.talkerSampling.seed) : nil
 
         func finalizePendingMimiIfNeeded() throws {
             guard let pending = pendingMimi else { return }
@@ -777,7 +770,6 @@ public final class Metal4Qwen3Synthesizer {
             ) ?? (codes.count >= request.minimumFramesBeforeEOS)
             let watchesForFirstEOS = eosSuppression?.watchesForFirstEOS(allowsEOS: allowsEOS) ?? false
             let stepStart = ContinuousClock.now
-            let draws = drawStream?.nextFrame()
             let frame: Metal4TalkerEngine.FrameResult
             if step == 0 {
                 runtime.markStartup(.prefillBegin)
@@ -790,7 +782,7 @@ public final class Metal4Qwen3Synthesizer {
                         subtalkerSampling: request.subtalkerSampling,
                         stepIndex: 0,
                         allowsEOS: allowsEOS,
-                        suppressFirstEOS: watchesForFirstEOS, mlx321Frame: draws
+                        suppressFirstEOS: watchesForFirstEOS
                     )
                 }
                 prefillDuration = stepStart.elapsed
@@ -802,7 +794,7 @@ public final class Metal4Qwen3Synthesizer {
                         subtalkerSampling: request.subtalkerSampling,
                         stepIndex: step,
                         allowsEOS: allowsEOS,
-                        suppressFirstEOS: watchesForFirstEOS, mlx321Frame: draws
+                        suppressFirstEOS: watchesForFirstEOS
                     )
                 }
                 decodeDuration += stepStart.elapsed
@@ -960,7 +952,7 @@ public final class Metal4Qwen3Synthesizer {
         let effectiveBatch = min(batchSize, requests.count)
         let anyRotating = requests.contains { $0.kvWindow != nil }
         let anyEOSSuppression = requests.contains { ($0.eosSuppressionFrames ?? 0) > 0 }
-        if effectiveBatch == 1 || anyRotating || anyEOSSuppression || requests.contains(where: \.useMLX321Draws) {
+        if effectiveBatch == 1 || anyRotating || anyEOSSuppression {
             var results: [SynthesisResult] = []
             results.reserveCapacity(requests.count)
             for (idx, req) in requests.enumerated() {
@@ -1309,12 +1301,6 @@ public final class Metal4Qwen3Synthesizer {
     // MARK: - Internal Helpers
 
     private func validateRequest(_ request: SynthesisRequest) throws {
-        if request.useMLX321Draws {
-            guard request.talkerSampling.temperature > 0, request.subtalkerSampling.temperature > 0,
-                  request.eosSuppressionFrames == nil else {
-                throw Metal4Error.invalidInput("3.2.1 draws require stochastic sampling without EOS redraw.")
-            }
-        }
         guard request.maxNewTokens > 0 else {
             throw Metal4Error.invalidInput("SynthesisRequest.maxNewTokens must be > 0.")
         }
@@ -1479,6 +1465,19 @@ public final class Metal4Qwen3Synthesizer {
         }
     }
 
+    /// Decodes codes from a fresh state in the given steps. Only for diagnostics.
+    public func decode(steps: [[[Int32]]]) throws -> [Float] {
+        if isHibernated { wake() }
+        mimiDecoder.resetStreamingState()
+        defer { mimiDecoder.resetStreamingState() }
+        var audio: [Float] = []
+        for step in steps where !step.isEmpty {
+            try Task.checkCancellation()
+            audio += try mimiDecoder.streamingStep(codes: step.flatMap(\.self), frameCount: step.count)
+        }
+        return audio
+    }
+
     private func decodeMatchingStreamingSchedule(
         codes: [[Int32]],
         firstChunkFrames: Int,
@@ -1593,13 +1592,33 @@ public final class Metal4Qwen3Synthesizer {
         return out
     }
 
-    private static func ms(_ duration: Duration) -> Double {
+    static func ms(_ duration: Duration) -> Double {
         let c = duration.components
         return Double(c.seconds) * 1_000.0 + Double(c.attoseconds) * 1e-15
     }
 }
 
-private extension ContinuousClock.Instant {
+extension Metal4TalkerEngine {
+    /// The Talker of a model directory.
+    convenience init(
+        mapped: MappedSafetensors, runtime: Metal4Runtime, config: Metal4Qwen3Config, kvCachePrecision: KVCachePrecision = .fp16
+    ) throws {
+        let talker = config.talkerConfig
+        try self.init(
+            mapped: mapped,
+            runtime: runtime,
+            rmsNormEps: talker.rmsNormEps,
+            ropeTheta: talker.ropeTheta,
+            mropeSection: talker.mropeSection,
+            codecEosTokenId: talker.codecEosTokenId,
+            codecVocabSize: talker.vocabSize > 1_024 ? talker.vocabSize - 1_024 : talker.vocabSize,
+            maxPositionEmbeddings: talker.maxPositionEmbeddings,
+            kvCachePrecision: kvCachePrecision
+        )
+    }
+}
+
+extension ContinuousClock.Instant {
     var elapsed: Duration {
         duration(to: .now)
     }

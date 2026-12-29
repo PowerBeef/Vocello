@@ -234,9 +234,10 @@ adherence. Never substitute an aggregate WER for local omissions or listening.
 ## What the findings mean for exact reproduction
 
 The [roadmap](../ROADMAP.md) sets shipped 3.2.1 audio as the reference.
-The two engines currently [draw different random numbers](metal4-mlx-audio-comparison.md#why-the-audio-codes-diverged)
-for the same seed on the product path. Identical model files alone cannot deliver that goal.
-The [exact path](../ARCHITECTURE.md#exact-321-path) uses 3.2.1's draws and arithmetic and is not connected yet.
+Identical model files alone cannot deliver that goal, because the first Metal 4 path
+[draws different random numbers](metal4-mlx-audio-comparison.md#why-the-audio-codes-diverged)
+for the same seed. The Mac app and the CLI now run the [exact path](../ARCHITECTURE.md#exact-321-path)
+with 3.2.1's draws and arithmetic. The iPhone app does not yet.
 A change in a code or final sample also cannot establish that listeners
 would prefer one take.
 

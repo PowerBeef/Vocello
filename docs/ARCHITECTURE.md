@@ -19,6 +19,8 @@ sourceOfTruth:
   - Sources/QwenVoiceCore/WAVProvenanceChunk.swift
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4AudioSealGenerator.swift
+  - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/ExactSynthesizer.swift
+  - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/ExactAudioSeal.swift
   - Sources/QwenVoiceCore/NativeCloneSupport.swift
   - Packages/VocelloQwen3Core/Sources/VocelloQwen3Core/Engine.swift
 ---
@@ -43,6 +45,8 @@ synthesizes speech **on-device** with **Qwen3-TTS** models accelerated directly 
 `VocelloMetal4Shaders.bundle/default.metallib`) — pure Swift 6 packages, no MLX/C++ runtime, no
 Python runtime, no bundled weights, no cloud generation. Models download on demand from Hugging Face
 after install (`PowerBeef02/*-hybrid-attn`, shared unchanged across `3.1`, `3.2.x`, and `4.0`).
+The Mac app and the CLI run the [exact 3.2.1 path](#exact-321-path), whose kernels come in two more
+bundles. The iPhone app still runs the first Metal 4 path.
 
 One engine core (`QwenVoiceCore` / `MLXTTSEngine` driving `Metal4GenerationBridge` and
 `Metal4SpeechEngineActor`) is hosted three ways:
@@ -80,7 +84,9 @@ The Xcode project is generated from [`project.yml`](../project.yml) (XcodeGen
 Since 2026-11-21 (`deca64ee`), `VocelloiOSPolicies` isolates pure iOS-only policies into a static
 framework linked only by `VocelloiOS`, `VocelloCoreTests` and `VocelloiOSLogicTests`; since
 2026-12-10 (`R400-06`/`R400-07`), `VocelloMetal4Shaders` compiles all Metal 4 `.metal` kernels ahead
-of time into `VocelloMetal4Shaders.bundle/default.metallib` for macOS, iOS, CLI, and tests.
+of time into `VocelloMetal4Shaders.bundle/default.metallib` for macOS, iOS, CLI, and tests. Since
+2026-12-28 (`R400-10`) the macOS app, the CLI and `VocelloCoreTests` also carry
+`VocelloExactShaders` and `VocelloExactAcceleratorShaders`.
 
 ```mermaid
 graph TD
@@ -96,6 +102,7 @@ graph TD
     QwenVoiceCore["QwenVoiceCore<br/>(engine core · iOS+macOS)"]:::fw
     QwenVoiceBackendCore["QwenVoiceBackendCore<br/>(provenance + policy vocabulary · iOS+macOS)"]:::fw
     VocelloMetal4Shaders["VocelloMetal4Shaders<br/>(AOT default.metallib bundle · iOS+macOS)"]:::fw
+    VocelloExactShaders["VocelloExactShaders +<br/>VocelloExactAcceleratorShaders<br/>(3.2.1's kernels, AOT · macOS)"]:::macfw
     VocelloSharedPolicies["VocelloSharedPolicies<br/>(runtime/Studio policies · iOS+macOS)"]:::fw
     VocelloiOSPolicies["VocelloiOSPolicies<br/>(pure iOS policies · iOS+macOS host tests)"]:::fw
     VocelloCLICore["VocelloCLICore<br/>(CLI runtime + parsing · macOS)"]:::macfw
@@ -111,6 +118,7 @@ graph TD
     QwenVoice --> QwenVoiceCore
     QwenVoice --> VocelloSharedPolicies
     QwenVoice --> VocelloMetal4Shaders
+    QwenVoice --> VocelloExactShaders
     QwenVoice --> GRDB
 
     VocelloiOS --> QwenVoiceCore
@@ -122,6 +130,7 @@ graph TD
     VocelloCLI --> VocelloCLICore
     VocelloCLI --> QwenVoiceCore
     VocelloCLI --> VocelloMetal4Shaders
+    VocelloCLI --> VocelloExactShaders
     VocelloCLICore --> VocelloDesktopCore
     VocelloCLICore --> QwenVoiceCore
     VocelloDesktopCore --> QwenVoiceCore
@@ -132,6 +141,7 @@ graph TD
     VocelloCoreTests --> VocelloSharedPolicies
     VocelloCoreTests --> VocelloiOSPolicies
     VocelloCoreTests --> VocelloMetal4Shaders
+    VocelloCoreTests --> VocelloExactShaders
     VocelloCoreTests -.->|"@testable import"| VocelloCLICore
 
     VocelloiOSPolicies --> QwenVoiceCore
@@ -161,8 +171,8 @@ for the exact link graph.)
 | `QwenVoiceCore` | framework.static | iOS + macOS | `QwenVoiceCore` | `com.qwenvoice.core` | **Engine core**: `TTSEngine` protocol, `MLXTTSEngine` host coordinator, `Metal4GenerationBridge`, `Metal4SpeechEngineActor`, `Metal4TokenizerLoader`, generation semantics, memory policy, telemetry. |
 | `QwenVoiceBackendCore` | framework.static | iOS + macOS | `QwenVoiceBackendCore` | `com.qwenvoice.backend-core` | Backend provenance, generation defaults and policy vocabulary, finish reason, and the minimal synthesis abstraction. Metal 4 loading, synthesis, and codecs live in `QwenVoiceCore` and `VocelloMetal4Core`. |
 | `VocelloMetal4Shaders` | bundle | iOS + macOS | `VocelloMetal4Shaders` | `com.qwenvoice.metal4.shaders` | Ahead-of-time compiled Metal 4 shader library (`VocelloMetal4Shaders.bundle/default.metallib`) built from `Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Shaders/*.metal`; ships zero raw `.metal` source files in release bundles (Guideline 2.5.19). |
-| `VocelloExactShaders` | bundle | macOS | `VocelloExactShaders` | `com.qwenvoice.exact-shaders` | MLX's own kernels for the [exact 3.2.1 path](#exact-321-path), compiled ahead of time from `ExactKernels/Base` for 26.0. Built beside the development CLI only. |
-| `VocelloExactAcceleratorShaders` | bundle | macOS | `VocelloExactAcceleratorShaders` | `com.qwenvoice.exact-accelerator-shaders` | The neural accelerator kernels of that path, from `ExactKernels/Accelerator`, built for 26.2. Built beside the development CLI only. |
+| `VocelloExactShaders` | bundle | macOS | `VocelloExactShaders` | `com.qwenvoice.exact-shaders` | MLX's own kernels for the [exact 3.2.1 path](#exact-321-path), compiled ahead of time from `ExactKernels/Base` for 26.0. In the macOS app, the CLI and `VocelloCoreTests`. |
+| `VocelloExactAcceleratorShaders` | bundle | macOS | `VocelloExactAcceleratorShaders` | `com.qwenvoice.exact-accelerator-shaders` | The neural accelerator kernels of that path, from `ExactKernels/Accelerator`, built for 26.2. In the same products. The engine opens it only on a GPU and system where 3.2.1 used the accelerators. |
 | `VocelloSharedPolicies` | framework.static | iOS + macOS | `VocelloSharedPolicies` | `com.qwenvoice.shared-policies` | Pure platform-neutral runtime-release, generation-ownership, Studio attempt-authority, foreground-exit, retry-policy, handoff and notification types compiled once instead of 4-5x by path across `QwenVoice`, `VocelloiOS`, `VocelloDesktopCore`, `VocelloCoreTests` and `VocelloiOSLogicTests` (P2-3 / DW-03). |
 | `VocelloiOSPolicies` | framework.static | iOS + macOS | `VocelloiOSPolicies` | `com.qwenvoice.ios-policies` | Thirteen pure iOS-only policy files (startup recovery/reliability, download admission/cancellation/progress mapping, storage protection, device eligibility, export access/purchase state, audio session, Studio draft persistence, leftover-audio analysis, attribution manifest) linked only by `VocelloiOS`, `VocelloCoreTests` and `VocelloiOSLogicTests` with zero link on `QwenVoice` or `VocelloCLI` (Wave 4 / DW-03). |
 | `VocelloCoreTests` | bundle.unit-test | macOS | `VocelloCoreTests` | `com.qwenvoice.core.tests` | Core semantics, typed telemetry compatibility, atomic/readable output contracts, the host-runnable iOS policy assertions from `Tests/VocelloiOSLogicTests`, which this target also compiles, and the shared orchestrators compiled by path (engine store over a fake engine, Studio coordinator, History database service, export gate, iPhone model inventory, long-form coordinator and runner). |
@@ -249,7 +259,7 @@ Resolved versions (`QwenVoice.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
 
 | Package | Version | Role |
 | --- | --- | --- |
-| **VocelloMetal4Core** | owned local package (`Packages/VocelloMetal4Core`) | Pure Swift 6 + Metal 4 Qwen3-TTS engine: 28-layer hybrid Q8/Q4 Talker, 5-layer 15-pass Code Predictor, 12 Hz Mimi speech codec, ECAPA-TDNN speaker encoder, AudioSeal `0x56C0` watermark generator, `MAP_SHARED` `MappedSafetensors` residency, deterministic GPU Philox4x32-10 sampling, and `B = 1..4` Talker batching. Zero external dependencies. |
+| **VocelloMetal4Core** | owned local package (`Packages/VocelloMetal4Core`) | Pure Swift 6 + Metal 4 Qwen3-TTS engine: 28-layer hybrid Q8/Q4 Talker, 5-layer 15-pass Code Predictor, 12 Hz Mimi speech codec, ECAPA-TDNN speaker encoder, AudioSeal `0x56C0` watermark generator, `MAP_SHARED` `MappedSafetensors` residency, deterministic GPU Philox4x32-10 sampling, and `B = 1..4` Talker batching. On macOS the [exact path](#exact-321-path) replaces these with 3.2.1's kernels, BF16 cache and Threefry draws. Zero external dependencies. |
 | **VocelloQwen3Core** | owned local package (`Packages/VocelloQwen3Core`, derived from `mlx-audio-swift` `v0.1.2`) | Zero-MLX first-party Qwen3 facade for model-bundle, capability, sampling, memory, engine-lease, classified session, clone-prompt manifest, audio-marking, terminal, cancellation, and diagnostic contracts (`scripts/qwen3_core_contract.py`). |
 | **GRDB.swift** | `7.10.0` | SQLite for local `history.sqlite`. |
 | **Sparkle** | `2.10.0` | The macOS app's updater (RF-23); only the macOS app links it, thinned to arm64 without its XPC services. |
@@ -341,7 +351,7 @@ actors and coordinators that own the isolated work:
 
 | Type | File | Role |
 | --- | --- | --- |
-| `Metal4SpeechEngineActor` | `Metal4SpeechEngineActor.swift` | Single-owner Swift 6 actor bound to a dedicated serial `DispatchSerialQueue` (`com.vocello.metal4.speech-engine`) off `MainActor` and off the cooperative pool; owns `Metal4Runtime`, `Metal4Qwen3Synthesizer`, `MTLResidencySet` hibernation/wake, bounded LRU clone-prompt cache, and `Metal4AudioSealGenerator`. |
+| `Metal4SpeechEngineActor` | `Metal4SpeechEngineActor.swift` | Single-owner Swift 6 actor bound to a dedicated serial `DispatchSerialQueue` (`com.vocello.metal4.speech-engine`) off `MainActor` and off the cooperative pool; owns `Metal4Runtime`, the synthesizer (`ExactSynthesizer` on macOS, `Metal4Qwen3Synthesizer` on iOS), `MTLResidencySet` hibernation/wake, bounded LRU clone-prompt cache, and the watermark generator (`ExactAudioSeal` or `Metal4AudioSealGenerator`). Its `engineName`, `metal4-exact` or `metal4-native`, marks every receipt. |
 | `Metal4GenerationBridge` | `Metal4GenerationBridge.swift` | Prepares requests and clone inputs, drives single and batch synthesis, stages PCM, marks and checks the WAV, publishes atomically and records telemetry. |
 | `Metal4TokenizerLoader` | `Metal4TokenizerSupport.swift` | Opens a local tokenizer or derives and verifies the v1 BPE cache. Reuses a loaded adapter only on a matching verified cache hit. |
 | `NativePreparedCloneConditioningCache` | `NativeCloneSupport.swift` | Supplies reference fingerprint, transcript resolution and normalization helpers. The Metal actor owns the live prompt cache. |
@@ -395,8 +405,8 @@ NativeRuntimeFactory.make
         ├── Metal4GenerationBridge (request, PCM, publication)
         └── Metal4SpeechEngineActor (dedicated serial executor)
               ├── Metal4TokenizerLoader
-              ├── Metal4Runtime + Metal4Qwen3Synthesizer
-              └── Metal4AudioSealGenerator (on demand)
+              ├── Metal4Runtime + ExactSynthesizer (macOS) or Metal4Qwen3Synthesizer (iOS)
+              └── ExactAudioSeal (macOS) or Metal4AudioSealGenerator (iOS), on demand
 ```
 
 `NativeRuntimePaths.rooted(at:)` defines `models/`, `cache/prepared_audio`,
@@ -444,23 +454,19 @@ flowchart TD
 
 `IncrementalPCM16WAVFileWriter`, defined in `GenerationOutputAdapter.swift`, finishes staging
 before the bridge reopens the WAV. `StreamingExecutionContext.judgePublication` preserves
-unmarked silence measurements. The actor marks PCM with `Metal4AudioSealGenerator` using weights
-from the generating model. Each decoder window must change at least one finite sample.
-An isolated nonfinite delta leaves its sample unchanged and counts in `MarkingStatistics`.
-The generator rejects nonfinite input, short decoder output and wholly ineffective windows.
+unmarked silence measurements. The actor marks PCM with weights from the generating model, in
+`ExactAudioSeal` on macOS and `Metal4AudioSealGenerator` on iOS. An isolated nonfinite delta leaves
+its sample unchanged. Both generators reject nonfinite input. The iOS one also counts such deltas in
+`MarkingStatistics` and rejects short decoder output and windows without any changed sample.
 `AudioPublicationMarker.markStagedWAV` verifies finite, equal-length audio and a changed
 PCM16 sample in each core window, including any partial tail, before writing the fixed `0x56C0` mark and `LIST`/`INFO` provenance.
 These embedding checks cannot establish detection or payload recovery. A marking error or
 failing Fast QC blocks publication. The diagnostic marking override requires the internal capability and master
 gate. Long-form assembly keeps each segment's watermark and appends provenance to the stitched file.
 
-**Watermark memory between takes.** Hibernating the generator removes its GPU residency
-but keeps packed weights for consecutive marks from the same model. On macOS, when
-the loaded model includes Clone encoders and GPU submissions have drained, the actor
-releases the hibernated generator before extracting an uncached prompt or starting
-synthesis, including a batch. A model load or prompt cache hit alone does not trigger this release.
-The next mark repacks the weights. This [memory and timing tradeoff](reference/qwen3-tts-guide.md#mac-clone-memory-between-takes)
-is specific to macOS. See the [lifetime test](reference/telemetry-and-benchmarking.md#mac-clone-watermark-memory).
+**Watermark memory between takes.** Hibernating the generator removes its GPU residency.
+`ExactAudioSeal` reads its weights from the mapped model file and keeps nothing else between
+two marks. On iOS the generator keeps its packed weights for consecutive marks from the same model.
 
 **Reading the mark (measured 2026-11-11, RF-44).** The mark is embedded at 24 kHz with no
 resampling, on a 320-sample frame counted from the take's first sample
@@ -474,15 +480,11 @@ where it was marked. Assembly v4 keeps that placement and measures adjacent PCM1
 sides of inserted silence for the [continuity advisory](reference/long-form-generation.md#planning-and-execution-on-main).
 
 **Sampling and validation.** The bridge translates the resolved Qwen sampling configuration
-to separate Talker and Code Predictor parameters, with a request-local effective seed and a
-distinct derived predictor seed. The GPU uses Philox4x32-10. Each batch row has independent
-state. The text layout depends on `fullTextConditioning`, independently of the preview toggle.
-The opt-in macOS [3.2.1 draw experiment](reference/telemetry-and-benchmarking.md#runtime-knobs)
-uses a request-local Swift Threefry2x32 stream. Each frame fills the existing
-sampler parameters with one Talker draw and 15 predictor draws before submission.
-Both GPU selection kernels consume them in codebook order. The experiment
-uses sequential synthesis and rejects greedy decoding and EOS redraws.
-Production keeps Philox and the package has no MLX dependency.
+to separate Talker and Code Predictor parameters, with a request-local effective seed. On macOS
+one Threefry key, split from that seed, serves both stages in the order of 3.2.1. On iOS the GPU
+uses Philox4x32-10 with a derived seed for the predictor. Each request has independent state.
+The text layout depends on `fullTextConditioning`, independently of the preview toggle.
+The package has no MLX dependency.
 See [Qwen3 generation](reference/qwen3-tts-guide.md) for the current source map.
 `GenerationSemantics` and `Qwen3TTSRuntimeProfile` check Built-in Voice delivery instructions
 and Voice Design conditioning for prohibited imitation intent. `.disallowedVoiceImitation`
@@ -490,17 +492,26 @@ is a typed request refusal.
 
 #### Exact 3.2.1 path
 
-`VocelloMetal4Core` holds a second path that reproduces 3.2.1's arithmetic for
-[R400-10](ROADMAP.md). `ExactGenerator` builds the prompt of any mode with `ExactPrompt`, then runs
+The Mac app and the CLI speak through a path that reproduces 3.2.1's arithmetic for
+[R400-10](ROADMAP.md): the same request and seed give the samples of 3.2.1 on the same kind of chip.
+[One reference for every chip](reference/claude-takeover-plan.md#one-reference-for-every-chip) is decided and not built yet.
+`ExactSynthesizer` takes the requests of `Metal4Qwen3Synthesizer` and gives its results, so the actor
+and the bridge are shared with iOS. `ExactGenerator` builds the prompt of any mode with `ExactPrompt`, then runs
 `ExactTalker`, `ExactPredictor` and `ExactSampler` until the end token. It keeps BF16 activations and
 cache, draws with Threefry and picks each kernel as MLX did (`ExactKernelRules`). It shares the mapped
-weights, runtime and submission rules of the current engine.
+weights, runtime and submission rules of the first path.
 
 `ExactSpeakerEncoder` and `ExactMimiEncoder` analyse a new voice sample in FP32.
 `ExactMimiDecoder` decodes the codes in FP32, in the steps that 3.2.1 used, and `ExactAudioSeal` adds the
 watermark. `ExactSpeech` streams a take: it runs the decoding steps beside the frames that follow them.
-Silence trimming and the limiter are the product's own code, which has not changed since 3.2.1.
-No host, app or CLI command calls this path, and its bundles are not in any shipped package. The [package guide](../Packages/VocelloMetal4Core/README.md#exact-321-kernels)
+Text planning, silence trimming, the limiter and Fast QC are the product's own code, which has not
+changed its rules since 3.2.1.
+
+The engine refuses what 3.2.1 never did or did in a way that is not ported: greedy decoding, top-p, min-p,
+a redrawn end token, a limited context and other decoder steps. The products send none of these. It takes the
+voice samples that 3.2.1 took, 1,280 samples to 2 minutes, and the bridge reports any other as a problem of
+the clip. Results carry no entropy or end probability, because this path does not compute them.
+The [package guide](../Packages/VocelloMetal4Core/README.md#exact-321-kernels)
 explains the kernels and the [parity plan](reference/claude-takeover-plan.md) lists what remains.
 
 **Compatibility boundary.** The typed lease, reservation, classified channel and finalization
@@ -587,8 +598,8 @@ healthy synthesizer for the same model ID, standardized directory, sliding windo
 and weight precision when its encoder capabilities cover the request. A hibernated match wakes.
 
 On a miss, the actor loads the local tokenizer, rechecks its lifecycle epoch and cancellation,
-constructs `Metal4Qwen3Synthesizer` with FP16 KV and calls `warmResidency()` before installing
-the load key. Loading the model, priming clone conditioning and producing the first PCM chunk
+constructs `ExactSynthesizer` on macOS, or `Metal4Qwen3Synthesizer` with FP16 KV on iOS, and calls
+`warmResidency()` before installing the load key. Loading the model, priming clone conditioning and producing the first PCM chunk
 are different boundaries in the startup measurements.
 
 When the model omits `tokenizer.json`, the loader uses a versioned cache derived from the
@@ -1504,7 +1515,8 @@ Most-frequent imports across `Sources/**/*.swift`:
 | --- | --- |
 | `TTSEngine` | `@MainActor ObservableObject` protocol — the engine abstraction (`Sources/QwenVoiceCore/TTSEngine.swift`). |
 | `MLXTTSEngine` | The single concrete `TTSEngine` host coordinator (compatibility name kept), backed by `Metal4GenerationBridge` and `Metal4SpeechEngineActor`. |
-| `Metal4SpeechEngineActor` | Serial-GPU-queue Swift 6 actor owning `Metal4Runtime`, `Metal4Qwen3Synthesizer`, `MTLResidencySet` hibernation/wake, clone-prompt LRU, and `Metal4AudioSealGenerator`. |
+| `Metal4SpeechEngineActor` | Serial-GPU-queue Swift 6 actor owning `Metal4Runtime`, the synthesizer, `MTLResidencySet` hibernation/wake, clone-prompt LRU, and the watermark generator. |
+| `ExactSynthesizer` | The macOS engine, which gives the samples of shipped 3.2.1 ([exact path](#exact-321-path)). `Metal4Qwen3Synthesizer` is its iOS counterpart. |
 | `VocelloMetal4Core` | Zero-dependency Swift 6 + Metal 4 Qwen3-TTS package (`Packages/VocelloMetal4Core`) implementing Talker, Code Predictor, Mimi 12 Hz codec, ECAPA-TDNN speaker encoder, and AudioSeal watermarking. |
 | `TTSEngineStore` | Observable engine facade over the in-process engine (`Sources/iOS`, compiled into both apps). |
 | `NativeRuntimeFactory` | Builds the whole core (registry, asset store, audio prep, engine) from a contract + paths root. |

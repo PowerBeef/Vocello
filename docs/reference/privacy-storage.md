@@ -57,9 +57,9 @@ Maintained macOS subtrees and preferences:
   for a later pass, except the deleted model's own blobs, which its delete reclaims at once. The
   older prepared-model overlay in `cache/native_mlx/prepared_models/` can remain on an
   upgraded install. The 4.0 actor reads the verified model directory directly.
-- **Metal 4 derived weights.** Under the user Caches directory, `Vocello/DerivedWeights/`
-  stores a rebuildable, backup-excluded Mimi decoder cache. It holds model-derived weights.
-  The original model download and catalog receipts are unchanged. See [decoder precision](mimi-codec-guide.md#source-precision-and-derived-weights).
+- **Metal 4 derived weights.** The Mac app and the CLI no longer write any. Earlier 4.0 development builds left
+  a Mimi decoder cache in `Vocello/DerivedWeights/` under the user Caches directory. It holds model-derived weights
+  and can be deleted. See [decoder precision](mimi-codec-guide.md#source-precision-and-derived-weights).
 - `.qwenvoice-model-update.json` (RF-59) records which modes an earlier Vocello installed whose
   model still needs its update: per mode, the earlier folders found, when, and whether the user
   stopped the update. It holds no paths outside the models folder and no user content; it is

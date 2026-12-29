@@ -83,15 +83,20 @@ prepare_build_inputs() {
         dev QwenVoice Release "$DESTINATION"
 }
 
+# The engine's own kernels, then those that shipped 3.2.1 ran.
+SHADER_BUNDLES="VocelloMetal4Shaders VocelloExactShaders VocelloExactAcceleratorShaders"
+
 assert_metal4_metallibs() {
-    local app_bundle="$1"
-    local metal4_path="Contents/Resources/VocelloMetal4Shaders.bundle/Contents/Resources/default.metallib"
-    if [ ! -s "$app_bundle/$metal4_path" ]; then
-        echo "error: required AOT Metal 4 shader library is missing or empty: $app_bundle/$metal4_path" >&2
-        return 1
-    fi
-    if find "$app_bundle" -name '*.metal' -print -quit | grep -q .; then
-        echo "error: shipping app bundle must not contain raw .metal shader sources: $app_bundle" >&2
+    local app_bundle="$1" shader_bundle metal4_path
+    for shader_bundle in $SHADER_BUNDLES; do
+        metal4_path="Contents/Resources/$shader_bundle.bundle/Contents/Resources/default.metallib"
+        if [ ! -s "$app_bundle/$metal4_path" ]; then
+            echo "error: required AOT Metal 4 shader library is missing or empty: $app_bundle/$metal4_path" >&2
+            return 1
+        fi
+    done
+    if find "$app_bundle" \( -name '*.metal' -o -path '*Shaders.bundle/*.h' \) -print -quit | grep -q .; then
+        echo "error: shipping app bundle must not contain raw Metal shader sources: $app_bundle" >&2
         return 1
     fi
 }
@@ -374,9 +379,8 @@ build_cli() {
         echo "error: vocello binary not found at $CLI_BUILT" >&2
         exit 1
     fi
-    # The exact-kernel bundles hold what 3.2.1 ran. Only this CLI build has them.
     local shader_bundle cli_metal4_bundle
-    for shader_bundle in VocelloMetal4Shaders VocelloExactShaders VocelloExactAcceleratorShaders; do
+    for shader_bundle in $SHADER_BUNDLES; do
         cli_metal4_bundle="$DERIVED_DATA/Build/Products/Release/$shader_bundle.bundle"
         if [ ! -s "$cli_metal4_bundle/Contents/Resources/default.metallib" ]; then
             echo "error: required AOT Metal 4 shader library is missing or empty beside CLI: $cli_metal4_bundle/Contents/Resources/default.metallib" >&2

@@ -82,9 +82,11 @@ class BridgeTests(unittest.TestCase):
     def test_current_candidate_binds_receipt_without_replacing_historical_pins(self):
         with tempfile.TemporaryDirectory() as tmp:
             layout = store.Layout(Path(tmp))
-            cli, shader = bridge._products(layout)
-            shader.parent.mkdir(parents=True)
-            shader.write_bytes(b"shaders")
+            cli = bridge._candidate(layout)
+            shaders = [cli.parent / f"{name}.bundle/Contents/Resources/default.metallib" for name in bridge.SHADER_BUNDLES]
+            for shader in shaders:
+                shader.parent.mkdir(parents=True)
+            shaders[0].write_bytes(b"shaders")
             cli.write_bytes(b"metal")
             provenance = cli.with_name(cli.name + ".provenance.json")
             provenance.write_bytes(b"first")
@@ -96,6 +98,19 @@ class BridgeTests(unittest.TestCase):
                 self.assertEqual(result["artifacts"]["candidateCLI"], store.sha256_file(cli))
                 self.assertEqual(result["engines"]["candidate"]["buildReceiptSHA256"], store.sha256_file(provenance))
                 self.assertEqual(historical["artifacts"]["candidateCLI"], "old")
+                # An older build has one shader library. Each of the others changes what is bound, and both are needed.
+                bound = [result["artifacts"]["candidateShaders"]]
+                self.assertEqual(bound, [store.sha256_file(shaders[0])])
+                for alone in shaders[1:]:
+                    alone.write_bytes(b"exact")
+                    with self.assertRaisesRegex(ValueError, "one of the two exact shader libraries is missing"):
+                        bridge.current_contract(layout, historical, "new")
+                    alone.unlink()
+                shaders[1].write_bytes(b"base")
+                for shader, content in [(shaders[2], b"fast"), (shaders[2], b"other"), (shaders[1], b"changed")]:
+                    shader.write_bytes(content)
+                    bound.append(bridge.current_contract(layout, historical, "new")["artifacts"]["candidateShaders"])
+                self.assertEqual(len(set(bound)), 4)
                 provenance.write_bytes(b"replaced")
                 self.assertNotEqual(result, bridge.current_contract(layout, historical, "new"))
                 with self.assertRaisesRegex(ValueError, "distinct Metal candidate"):

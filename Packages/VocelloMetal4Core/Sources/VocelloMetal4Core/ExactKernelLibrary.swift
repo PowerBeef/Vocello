@@ -64,6 +64,15 @@ final class ExactKernelLibrary {
         )
     }
 
+    /// The library that everything on one runtime shares, so that each pipeline is built once. The
+    /// runtime does not keep it.
+    static func shared(by runtime: Metal4Runtime) throws -> ExactKernelLibrary {
+        if let library = runtime.exactLibrary { return library }
+        let library = try ExactKernelLibrary(runtime: runtime)
+        runtime.exactLibrary = library
+        return library
+    }
+
     /// Work goes through the engine's runtime, and only this one's argument table was checked.
     func requireRuntime(of engine: Metal4TalkerEngine) throws {
         guard engine.runtime === runtime else {

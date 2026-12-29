@@ -44,6 +44,17 @@ struct ExactSampler {
         var temperature: Float = 0.9
         var topK = 50
         var repetitionPenalty: Float = 1
+
+        /// Refuses a draw that 3.2.1 made in a way that is not ported.
+        func check(_ constants: Constants, vocabulary: Int) throws {
+            guard temperature > 0, temperature.isFinite, topK > 0, repetitionPenalty > 0, repetitionPenalty.isFinite else {
+                throw Metal4Error.invalidInput("Exact sampler requires a positive temperature, top-k and penalty.")
+            }
+            // It compiled no draw with a penalty, or from the whole vocabulary.
+            if case .source = constants, repetitionPenalty != 1 || topK >= vocabulary {
+                throw Metal4Error.invalidInput("Exact sampler has no reference for this compiled draw.")
+            }
+        }
     }
 
     /// Where MLX kept the constants of the draw.
@@ -82,14 +93,7 @@ struct ExactSampler {
         guard (1_025 ... 4_096).contains(vocabulary), vocabulary.isMultiple(of: 128) else {
             throw Metal4Error.invalidInput("Exact sampler does not support this vocabulary.")
         }
-        guard settings.temperature > 0, settings.temperature.isFinite, settings.topK > 0,
-              settings.repetitionPenalty > 0, settings.repetitionPenalty.isFinite else {
-            throw Metal4Error.invalidInput("Exact sampler requires a positive temperature, top-k and penalty.")
-        }
-        // 3.2.1 compiled no draw with a penalty, so its rounding is unknown.
-        if case .source = constants, settings.repetitionPenalty != 1 {
-            throw Metal4Error.invalidInput("Exact sampler has no reference for a compiled draw with a penalty.")
-        }
+        try settings.check(constants, vocabulary: vocabulary)
         self.vocabulary = vocabulary
         let range = constants.range
         let values = [

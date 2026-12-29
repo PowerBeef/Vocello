@@ -1686,7 +1686,7 @@ public struct GenerationRequest: Hashable, Codable, Sendable {
     /// Optional + synthesized `Codable` keeps the IPC wire back-compatible.
     public let generationID: UUID?
     /// Deterministic-sampling seed. When set, the engine creates a request-local
-    /// Philox stream before decoding, so the same request + sampling-policy
+    /// random stream before decoding, so the same request + sampling-policy
     /// version + seed reproduces the same take ("regenerate exactly";
     /// stabilizes batches). Unseeded requests receive a recorded effective seed.
     /// Optional + synthesized `Codable` keeps the IPC wire back-compatible.

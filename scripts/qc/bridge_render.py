@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import platform
@@ -21,14 +22,26 @@ def _check(command: list[str]) -> None:
         raise MultimodalError("bridge package or executable verification failed")
 
 
-def _products(layout: store.Layout) -> tuple[Path, Path]:
-    products = layout.root / "build/cache/xcode/macos-optimized/Build/Products/Release"
-    return products / "vocello", products / "VocelloMetal4Shaders.bundle/Contents/Resources/default.metallib"
+SHADER_BUNDLES = ("VocelloMetal4Shaders", "VocelloExactShaders", "VocelloExactAcceleratorShaders")
+
+
+def shader_digest(products: Path) -> str:
+    """One digest for the shader libraries beside a CLI. Builds from before the exact path have only the first."""
+    first, *others = (products / f"{name}.bundle/Contents/Resources/default.metallib" for name in SHADER_BUNDLES)
+    present = [path for path in others if path.exists()]
+    if present and present != others:
+        raise MultimodalError("one of the two exact shader libraries is missing beside the CLI")
+    digests = [screen.sha256_file(path) for path in (first, *present)]
+    return digests[0] if len(digests) == 1 else hashlib.sha256("".join(digests).encode()).hexdigest()
+
+
+def _candidate(layout: store.Layout) -> Path:
+    return layout.root / "build/cache/xcode/macos-optimized/Build/Products/Release/vocello"
 
 
 def current_contract(layout: store.Layout, historical: dict, head: str) -> dict:
     """Keep the released arm and workload immutable. Bind a separate optimized candidate."""
-    candidate, shader = _products(layout)
+    candidate = _candidate(layout)
     digest = screen.sha256_file(candidate)
     if digest == historical["artifacts"]["stableCLI"] or head == historical["stableCommit"]:
         raise MultimodalError("expected a distinct Metal candidate")
@@ -40,7 +53,7 @@ def current_contract(layout: store.Layout, historical: dict, head: str) -> dict:
                       "buildReceiptSHA256": screen.sha256_file(candidate.with_name(candidate.name + ".provenance.json"))},
     }
     return dict(historical, candidateCommit=head, engines=engines, artifacts=dict(
-        historical["artifacts"], candidateCLI=digest, candidateShaders=screen.sha256_file(shader)))
+        historical["artifacts"], candidateCLI=digest, candidateShaders=shader_digest(candidate.parent)))
 
 
 def binaries(layout: store.Layout, contract: dict, directory: Path) -> dict[str, Path]:
@@ -77,8 +90,8 @@ def binaries(layout: store.Layout, contract: dict, directory: Path) -> dict[str,
     if screen.sha256_file(stable) != pins["stableCLI"]:
         raise MultimodalError("unexpected stable executable")
     _check(["/usr/bin/codesign", "--verify", "--strict", str(stable)])
-    candidate, shader = _products(layout)
-    if screen.sha256_file(candidate) != pins["candidateCLI"] or screen.sha256_file(shader) != pins["candidateShaders"]:
+    candidate = _candidate(layout)
+    if screen.sha256_file(candidate) != pins["candidateCLI"] or shader_digest(candidate.parent) != pins["candidateShaders"]:
         raise MultimodalError("the frozen optimized build is unavailable")
     screen.require_screen_build(candidate, {"commit": contract["candidateCommit"], "dirtyPaths": 0,
                                             "executableSHA256": pins["candidateCLI"]})

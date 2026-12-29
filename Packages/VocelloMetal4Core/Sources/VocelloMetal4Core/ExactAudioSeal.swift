@@ -9,9 +9,7 @@ import Metal
 /// round differently.
 ///
 /// Between readings only the mapped weight file stays.
-///
-/// Not a product path yet. The engine does not call it.
-final class ExactAudioSeal {
+public final class ExactAudioSeal {
     /// The 16 bits that every published Vocello file carries.
     static let payload: UInt16 = 0x56C0
     static let samplesPerFrame = 320
@@ -38,6 +36,11 @@ final class ExactAudioSeal {
     private let runtime: Metal4Runtime
     private let file: MappedSafetensors
     private let residency: any MTLResidencySet
+    public private(set) var isHibernated = false
+
+    public convenience init(weightsURL: URL, runtime: Metal4Runtime) throws {
+        try self.init(weightsURL: weightsURL, library: .shared(by: runtime))
+    }
 
     init(weightsURL: URL, library: ExactKernelLibrary) throws {
         self.library = library
@@ -48,9 +51,34 @@ final class ExactAudioSeal {
         _ = try Decoder(Weights(file, .decoder, library.runtime))
         residency = try library.runtime.makeResidencySet(buffers: [file.buffer], label: "Exact.Watermark")
         runtime.attachResidencySet(residency)
+        file.retainResidency()
     }
 
     deinit { runtime.detachResidencySet(residency) }
+
+    public func wake() {
+        guard isHibernated else { return }
+        runtime.attachResidencySet(residency)
+        file.retainResidency()
+        isHibernated = false
+    }
+
+    /// Lets the system drop the pages of the weight file.
+    public func hibernate() {
+        guard !isHibernated else { return }
+        runtime.detachResidencySet(residency)
+        file.releaseResidency(canAdviseDontNeed: !runtime.hasInFlightSubmissions)
+        isHibernated = true
+    }
+
+    /// A finished 24 kHz reading with its watermark.
+    public func watermark(pcm: [Float]) throws -> [Float] {
+        guard pcm.allSatisfy(\.isFinite) else {
+            throw Metal4Error.invalidInput("Only finite samples can be marked.")
+        }
+        wake()
+        return try mark(pcm)
+    }
 
     /// The whole reading with its watermark. 3.2.1 read the samples back from its
     /// 16-bit file first, so they must already be rounded to that format.

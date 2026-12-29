@@ -352,16 +352,14 @@ and artifacts stand, and the run stays local.
 
 | Env | Effect |
 |---|---|
-| `QWENVOICE_METAL4_MLX321_DRAWS=1` | Internal Mac diagnostics only. Derives all 16 uniforms per frame from the Talker seed using the 3.2.1 split order. Forces sequential synthesis. Requires stochastic sampling with no EOS redraw. Check `metal4_draw_sequence=mlx321` in successful generation telemetry. Keep results private and separate from default comparisons and performance records. |
 | `QWENVOICE_SUPPRESS_WARMUP=1` | Skips proactive prewarm/clone-priming so the first generation records its own **cold** load (`MacGenerationWarmupCoordinator`); use it for accurate Custom/Design cold rows in UI runs. App-process only. |
-| `QWENVOICE_METAL4_TIMING=feedback` or `counters` | Internal, gated single-take analysis. Collects submission spans, with optional sampled frame timestamps ([§6.7](#67-per-chunk-timeline-chunktimeline-streaming-only)). Excluded from history. |
+| `QWENVOICE_METAL4_TIMING=feedback` or `counters` | Internal, gated single-take analysis. Collects submission spans, and on the iPhone `counters` adds sampled frame timestamps ([§6.7](#67-per-chunk-timeline-chunktimeline-streaming-only)). Excluded from history. |
 | `QWENVOICE_FORCE_MEMORY_CLASS=floor_8gb_mac` | Forces the device-memory tier (`NativeDeviceClassGate`), read in-process by whichever host runs the engine (the app or `vocello bench --force-class`), so constrained-tier code paths run for diagnostic comparison ([§7.6](#76-memory-and-pressure-interpretation)). Accepts the `NativeDeviceMemoryClass` raw values (`floor_8gb_mac`, `mid_16gb_mac`, `high_memory_mac`, `iphone_pro`) or the aliases `8gb`/`16gb`/`high`/`iphone`. Exploratory only. |
 | `QWENVOICE_SIMULATED_PHYSICAL_MEMORY_GB=8` | **Floor emulation on a larger Mac** (`NativeHostMemoryEmulation`, audit #11): the whole 8 GB machine (tier, footprint bands, Metal working set), not just the tier's policy. Exploratory only; see [§4.4](#44-floor-tier-forced-run). |
 | `QWENVOICE_BENCH_SEED_POLICY=cell-hash-v2` | **UI benchmark seed policy** (`BenchSeedPolicy`, audit #29; `cell-hash-v1` is the earlier derivation): every generation samples with the seed of the benchmark cell it measures (the first eight bytes of SHA-256 of `vocello-ui-bench-seed-v2`, or `-v1` under the earlier policy, NUL, the cell ID such as `custom/short/warm#1`), replacing a draft's pinned seed; the cell comes from `QWENVOICE_BENCH_SEED_CELLS` (a comma-separated launch schedule consumed one per generation, the iPhone lane) or else the benchmark's current-take file (macOS). Rows stamp `notes.samplingSeedPolicy`; the lane checkers and the history validator recompute each take's seed (`scripts/lib/bench_seed.py`) and the record names `run.seedPolicy`. `scripts/ui_test.sh <platform> benchmark` sets it by default (`--seed-policy generated` keeps random seeds). |
 | `QWENVOICE_MAC_WARM_GATE=off\|records\|enforce` | macOS warm-admission gate (`MacWarmupAdmissionPolicy`): defers **proactive** warms while the app-process kernel pressure level is soft/hardTrim on every Mac tier (the high-memory Mac since AUD-10). Default `enforce` (validated 2026-06-09); `records` logs verdicts without blocking; user generations are never gated. Events land in the app layer's `native-events.jsonl`. |
 | `QWENVOICE_MARKING=off` | Disables both publication marks only in a repository-built internal diagnostics binary with the master gate enabled. It exists for A/B isolation of the marking pass, is unavailable in distributed builds, and must never be set for canonical records. |
-| `QWENVOICE_MIMI_DECODER_WEIGHTS=fp32` | Internal Mac comparison with the default derived decoder cache. iOS uses the production settings. |
-| `QWENVOICE_DECODER_WINDOW=on` | Internal Mac comparison with a 72-frame decoder window. The host normally supplies no window override. See [the codec guide](mimi-codec-guide.md). |
+| `QWENVOICE_DECODER_WINDOW`, `QWENVOICE_ENCODER_ROTARY`, `QWENVOICE_REFERENCE_EDGES`, `QWENVOICE_REFERENCE_PADDING`, `QWENVOICE_CLONE_DECODER_HISTORY`, `QWENVOICE_ICL_TARGET_SPACE`, `QWENVOICE_TALKER_FILTER_EOS`, `QWENVOICE_SAMPLER_FLOAT32`, `QVOICE_TALKER_KV_WINDOW` | Internal comparisons made with MLX or the first Metal 4 path. The exact path only speaks as 3.2.1 did and refuses a request with any of them set to its other value. `QWENVOICE_MIMI_DECODER_WEIGHTS` has no effect on it. No engine can turn `QWENVOICE_SAMPLER_FLOAT32` off any more. |
 | `QVOICE_IOS_MEMORY_PROFILE=iphone15pro` | **Physical-device memory-profile diagnostic**: clamps the effective per-process limit inside `IOSMemorySnapshot.capture()` so bands/admission/clone-gate use the smaller-device budget (`iphone15pro` → 5,000 MB). Rows stamp `notes.memoryProfile` and `notes.simulatedProcessLimitMB`. GPU compute and thermals remain those of the connected device; this is not proof for a different device. Driven by `ios_device.sh bench --memory-profile` ([§4.7](#47-ios-on-device-bench)). |
 
 ---
@@ -739,56 +737,6 @@ cover malformed IDs, Unicode escapes and repair of a malformed cache with
 a matching checksum. See the [first-use comparison](qwen3-tts-guide.md#first-use-and-the-first-chunk).
 These measurements do not qualify performance or output quality for release.
 
-#### Mac Clone watermark memory
-
-Use a new ignored fixture under `build/private/qc/` with the verified
-CustomVoice and Base directories under `models/`. Export its absolute path
-as `VOCELLO_TEST_BENCH_FIXTURE`. Use the same quiet host, exclusive access
-and optimized receipt checks as for [tokenizer transitions](#mac-tokenizer-transitions).
-
-```sh
-QVOICE_LEAD_ONLY=1 QWENVOICE_DEBUG=1 scripts/dev.sh test --only Metal4HostIntegrationTests/testMetal4CloneMarkerLifetimeWithLocalFixture
-```
-
-The actor processes a synthetic signal with one unchanged AudioSeal file.
-The test records Metal buffer creation during each mark. A cold mark must
-allocate. A Built-in Voice take, model loading by itself and consecutive
-batch publications must preserve reuse. Clone prompt extraction, single
-and batched synthesis must each make the next mark allocate again.
-All marks must differ from the input and agree bit for bit with each other.
-This test requires no personal recording or playback.
-
-For [process footprint and timing](qwen3-tts-guide.md#mac-clone-memory-between-takes),
-run the ordinary private Mac memory lane separately. Compare the kernel
-high-water mark and the sampled peak, then compare time to the first chunk
-and the interval from `before_marking` to `after_marking`.
-Verify [retained outputs](#recheck-saved-mac-audio) on every candidate.
-
-#### Mac batch comparison
-
-Use a fresh ignored fixture with the
-verified CustomVoice model under `models/`. Confirm the same quiet host,
-lead-only ownership and optimized receipt. Export the fixture path in your
-shell before running these commands.
-
-```sh
-PY="$(python3 scripts/select_python.py)"
-"$PY" scripts/quality_screen.py plan --screen metal4-parity-single-ends --seed-set 40 --out "${VOCELLO_TEST_BENCH_FIXTURE:?}"
-"$PY" scripts/publish_benchmark_history.py snapshot --output "$VOCELLO_TEST_BENCH_FIXTURE/benchmark-source.json" --crash-scope macos
-QVOICE_LEAD_ONLY=1 QWENVOICE_DEBUG=1 scripts/dev.sh test --only Metal4HostIntegrationTests/testMetal4BatchRowsWithLocalFixture
-```
-
-The test groups the 120 built-in voice requests into consecutive quartets
-per speaker in plan order. Each group runs four individual controls, then
-a four-row batch on the same actor. `batch-rows.json` retains plan indices,
-digests of token codes, entropy, EOS probabilities and unmarked PCM, completion
-order and three times measured from batch submission. Check the fixture
-SHA-256, every result and the completion order across builds before comparing
-first audio, lead completion and total elapsed time. Separate the first
-batch, which opens lazy pipelines. The probe exercises the engine with
-natural stops and a real tokenizer. It bypasses host text preparation,
-file staging, watermarking and playback. Keep it separate from RF-57.
-
 #### Replay history capacity
 
 Use [the capacity report](../../scripts/qwen3_capacity.py) on a completed
@@ -811,7 +759,9 @@ PY="$(python3 scripts/select_python.py)"
   Refused takes remain in the attempt count.
 - `trace` projects from verified Japanese and Korean lengths. Preserve
   original project outcomes, including missing sections and refusals.
-- `batch` checks the registered plan, its digest in each quartet, the
+- `batch` reads a capture of the first Metal 4 path, whose test is retired
+  because the exact path speaks one take after the other. It checks the
+  registered plan, its digest in each quartet, the
   optimized test receipt at the captured commit, completion order,
   timings and equality with all single controls. The receipt identifies
   the test and build. It does not sign the row file. Keep the original
@@ -1375,11 +1325,12 @@ Use the [private replay slots](development-workflow.md#private-replay-builds) to
 individual calculations. Their diagnostic binaries cannot substitute for either independent
 comparison input below.
 
-This command runs the product path. The [exact path](../ARCHITECTURE.md#exact-321-path) is not
-connected yet, so its codes are compared with recordings of 3.2.1 in private studies.
+This command runs the product's [exact path](../ARCHITECTURE.md#exact-321-path) and is the test of
+an exact match on the Mac. The private studies with more requests stay useful while you change that path,
+because they need no commit.
 
 For R400-10 first inspect retained evidence. When new generation is warranted,
-use a clean committed Mac checkpoint, its optimized CLI and shader bundle,
+use a clean committed Mac checkpoint, its optimized CLI and shader bundles,
 the retained signed 3.2.1 CLI package and receipt, and the installed catalog
 models and challenge fixtures. Complete the quiet-host and worker checks first.
 This command synthesizes private local audio and requires a fresh session ID.
@@ -2026,7 +1977,7 @@ zero values in a compatibility structure cannot substitute for these timings.
 
 | Key | Metal 4 interpretation |
 | --- | --- |
-| `metal4_prefill_ms` | Prefill span reported by the synthesizer |
+| `metal4_prefill_ms` | Prefill span reported by the synthesizer. On the exact path it also covers building the prompt's rows on the GPU |
 | `metal4_decode_ms` | Accumulated decode time used for decode throughput before rounding |
 | `metal4_mimi_ms` | Audio decoder duration |
 | `metal4_total_ms` | Synthesis elapsed time, excluding later host publication |
@@ -2071,11 +2022,12 @@ these runs local and compare the same fixed-seed workload with the setting absen
   preparation, [GPU start and end](https://developer.apple.com/documentation/metal/mtl4commitfeedback)
   and the first host wait per submission. The wait includes completion bookkeeping.
   Queue delay includes the commit call overhead. CPU waits can overlap GPU execution.
-- `QWENVOICE_METAL4_TIMING=counters` also samples prefill, decode step 1 and every
+- On the iPhone `QWENVOICE_METAL4_TIMING=counters` also samples prefill, decode step 1 and every
   sixteenth step with [precise timestamps](https://developer.apple.com/documentation/metal/mtl4computecommandencoder/writetimestamp%28granularity%3Acounterheap%3Aindex%3A%29).
   The three intervals cover Talker through projection, sampling, and the predictor
   including the sum of codec embeddings. They subdivide one submission. Precise
   timestamps can change scheduling. Confirm performance with profiling disabled.
+  On the Mac it does the same as `feedback`, because the exact path does not time parts of a frame.
 - `metal4SubmissionProfile` holds at most 1,024 submissions, including the prompt and
   Mimi work within synthesis. The summary prints coverage and medians for each phase.
   Missing GPU feedback, missing requested counter readings or truncation leaves the
@@ -2094,13 +2046,15 @@ The optional `metal4SubmissionProfile.startup` array records up to 64
 boundaries between model preparation and the first complete audio code
 group. A cancellation or end of sequence before the first group leaves the
 sequence incomplete. `firstCodeMS` is relative to the request clock. It
-precedes decoded audio, publication and playback. A cold load can include
+precedes decoded audio, publication and playback. On the exact path the GPU makes the first
+frame of a Clone while the decoder reads the voice codes, so that request's prefill span is only
+what was left of the frame afterwards. A cold load can include
 tokenizer setup, weight setup and residency. `tokenizerReused` is true for a
 verified live adapter from the preceding model, false when opening a new
 adapter and absent or null without an explicit observation. A hibernated
 model can resume instead. A warm hit need not perform either operation.
 When a projection also looks up the codec prefix, both use the same
-submission and are counted together in `project`.
+submission and are counted together in `project`. The exact path has no such stage.
 
 The summarizer reports inclusive intervals. For example, prompt preparation
 can include text tokenization, projections and codec work. Each projection

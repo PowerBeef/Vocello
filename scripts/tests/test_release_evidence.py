@@ -57,6 +57,13 @@ class ReleaseEvidenceTests(unittest.TestCase):
                 "integrity": "sha512-YWJj", "license": "MIT"
             }}
         }), encoding="utf-8")
+        attributions = self.root / release_evidence.release_sbom.ATTRIBUTIONS
+        attributions.parent.mkdir(parents=True)
+        attributions.write_text(json.dumps({"components": [
+            {"id": "kernels", "version": "0.1", "revision": "b" * 40, "licenseID": "MIT", "scope": "application-source",
+             "sourceURL": "https://github.com/example/kernels"},
+            {"id": "react", "version": "18.3.1", "scope": "application"},
+        ]}), encoding="utf-8")
         self.release_contract = self.root / "config/release-evidence-contract.json"
         source_inputs = {field: ["project.yml"] for field in IDENTITY_DIGESTS}
         source_inputs["orchestrationContractDigest"] = ["config/orchestration-contract.json"]
@@ -246,6 +253,17 @@ class ReleaseEvidenceTests(unittest.TestCase):
                       "sha256": release_evidence.digest_file(path)} for path in cli]
         dmg_report = json.loads(cli[1].read_text(encoding="utf-8"))
         return self.pkg_report(), {**self.cli_release(), "tag": "v2.1.0"}, artifacts, dmg_report
+
+    def test_sboms_list_the_source_compiled_without_a_package(self) -> None:
+        spdx, cdx = release_evidence.release_sbom.render(self.root, self.commit, 1)
+        purl = f"pkg:github/example/kernels@{'b' * 40}"
+        self.assertEqual({item["name"] for item in cdx["components"]}, {"kernels", "mlx-swift", "react"})
+        kernels = next(item for item in cdx["components"] if item["name"] == "kernels")
+        self.assertEqual((kernels["purl"], kernels["version"], kernels["licenses"]), (purl, "0.1", [{"expression": "MIT"}]))
+        self.assertIn(purl, {item["externalRefs"][0]["referenceLocator"] for item in spdx["packages"]})
+        (self.root / release_evidence.release_sbom.ATTRIBUTIONS).unlink()
+        with self.assertRaisesRegex(ValueError, "third_party_attributions.json"):
+            release_evidence.release_sbom.render(self.root, self.commit, 1)
 
     def test_cli_installer_package_and_report_bind_into_release_evidence(self) -> None:
         self.create()

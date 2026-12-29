@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import os
 from pathlib import Path
@@ -74,6 +75,28 @@ def https_url(value: object, label: str) -> str:
 
 REPOSITORY = re.compile(r"[A-Za-z0-9][\w.-]*/[A-Za-z0-9][\w.-]*")
 REVISION = re.compile(r"[0-9a-f]{40}")
+COPYRIGHT = re.compile(r"copyright\s*(?:©|\(c\)|\d{4})[\s\d,–-]*(.*?)\s*(?:\*/)?$", re.IGNORECASE)
+
+
+def copyright_holder(line: str) -> str | None:
+    found = COPYRIGHT.search(line)
+    return found[1] if found else None
+
+
+def other_notices(source: str, own: str, label: str) -> list[str]:
+    """The comments of a vendored source file that name a copyright holder other than `own`, word for word.
+
+    Their licences ask for the notice with every binary copy. One that is not written as `//` lines
+    fails, so that no author is left out."""
+    notices = []
+    for commented, lines in itertools.groupby(source.splitlines(), lambda line: line.startswith("//")):
+        block = list(lines)
+        if {copyright_holder(line) for line in block} <= {own, None}:
+            continue
+        if not commented:
+            raise ContractError(f"{label} names another copyright holder outside a // comment")
+        notices.append("\n".join(line[2:].removeprefix(" ") for line in block))
+    return notices
 
 
 def repository_at(row: object, repo_key: str, revision_key: str, label: str) -> tuple[str, str]:
@@ -130,6 +153,16 @@ def redistribution_decision(rule: dict, repo: str) -> str:
     if not isinstance(decision, str) or not decision.strip():
         raise ContractError(f"model {repo} carries no redistributionDecision")
     return decision
+
+
+def platform_list(value: object, label: str) -> list[str]:
+    if (
+        not isinstance(value, list)
+        or not value
+        or any(not isinstance(p, str) or p not in {"macOS", "iOS"} for p in value)
+    ):
+        raise ContractError(f"{label} platforms must be a non-empty list of macOS/iOS")
+    return value
 
 
 def resolved_pins(document: dict, label: str) -> dict[str, dict]:
@@ -223,15 +256,8 @@ def build(root: Path) -> dict:
             "notice": notice,
             "scope": "application" if identity not in owned else "application-and-owned-runtime",
         }
-        platforms = rule.get("platforms")
-        if platforms is not None:
-            if (
-                not isinstance(platforms, list)
-                or not platforms
-                or any(not isinstance(p, str) or p not in {"macOS", "iOS"} for p in platforms)
-            ):
-                raise ContractError(f"package {identity} platforms must be a non-empty list of macOS/iOS")
-            component["platforms"] = platforms
+        if rule.get("platforms") is not None:
+            component["platforms"] = platform_list(rule["platforms"], f"package {identity}")
         components.append(component)
 
     owned_policy = unique_map(policy.get("ownedComponents"), "identity", "owned components")
@@ -303,6 +329,49 @@ def build(root: Path) -> dict:
             "notice": rule.get("notice"),
             "dataSHA256": data_digest,
             "scope": "application-data",
+        })
+
+    # Third-party source compiled into the products, each file named by a committed
+    # manifest with its digest: the MLX kernels of the exact 3.2.1 path (R400-10).
+    source_policy = unique_map(policy.get("sourceComponents"), "identity", "source components")
+    for identity in sorted(source_policy):
+        rule = source_policy[identity]
+        label = f"source component {identity}"
+        license_id = rule.get("licenseID")
+        if license_id not in licenses:
+            raise ContractError(f"{label} has unsupported licenseID")
+        manifest_path = rule.get("sourceManifestPath")
+        if not isinstance(manifest_path, str):
+            raise ContractError(f"{label} sourceManifestPath is invalid")
+        source_manifest = read_json(root, manifest_path)
+        files = source_manifest.get("files")
+        if not isinstance(files, dict) or "LICENSE" not in files:
+            raise ContractError(f"{label} manifest names no files or no LICENSE")
+        own = copyright_holder(rule.get("copyrightNotice") or "")
+        if own is None:
+            raise ContractError(f"{label} copyrightNotice names no holder")
+        folder = Path(manifest_path).parent
+        notices = [rule["notice"]] if rule.get("notice") else []
+        for name, expected in sorted(files.items()):
+            body = read_bytes(root, folder / name)
+            if digest(body) != expected:
+                raise ContractError(f"{label} file drifts from its manifest: {name}")
+            notices += [f"{name}:\n\n{text}" for text in other_notices(body.decode("utf-8"), own, f"{label} file {name}")]
+        revision = source_manifest.get("revision")
+        if source_manifest.get("license") != license_id or not isinstance(revision, str) or not REVISION.fullmatch(revision):
+            raise ContractError(f"{label} license or revision drifts from its manifest")
+        components.append({
+            "id": identity,
+            "displayName": rule.get("displayName"),
+            "version": rule.get("version"),
+            "revision": revision,
+            "sourceURL": https_url(source_manifest.get("source"), f"{label} source"),
+            "licenseID": license_id,
+            "upstreamLicenseSHA256": files["LICENSE"],
+            "copyrightNotice": rule.get("copyrightNotice"),
+            "notice": "\n\n".join(notices) or None,
+            "scope": "application-source",
+            "platforms": platform_list(rule.get("platforms"), label),
         })
 
     catalog_bytes = read_bytes(root, CATALOG)

@@ -190,13 +190,12 @@ extension ExactLayerBuilder {
 
     /// The sum of each FP32 row, from `[rows, width]`.
     func rowSums(rows: Int, width: Int) throws -> ExactDispatch {
-        // MLX has another kernel for narrower rows.
-        guard rows > 0, width > 64 else {
+        guard rows > 0, width > 0 else {
             throw Metal4Error.invalidInput("Exact kernels do not support this row sum.")
         }
         // The number of threads decides which values are added first.
         let threads = width <= 512 ? 32 : width <= 1_024 ? 128 : min(1_024, ((width + 3) / 4 + 31) / 32 * 32)
-        if rows >= 32 {
+        if width > 64, rows >= 32 {
             return try ExactDispatch(
                 library.pipeline("row_reduce_simple_sumfloat32"),
                 [(2, try parameters.add(UInt64(width))), (3, try parameters.add(Int64(rows)))],
@@ -204,13 +203,20 @@ extension ExactLayerBuilder {
             )
         }
         let none = try parameters.add(Int64(0))
+        let reduction = [
+            (2, try parameters.add(Int64(width))), (3, try parameters.add(Int64(1))),
+            (4, try parameters.add(Int32(rows))), (5, try parameters.add(Int64(width))),
+            (6, try parameters.add(Int32(1))), (7, none), (8, none), (9, none),
+        ]
+        // One thread adds a narrow row from its first value to its last.
+        guard width > 64 else {
+            return try ExactDispatch(
+                library.pipeline("row_reduce_small_1_reduce_sumfloat32"), reduction,
+                threads: (rows, 1, 1), per: (min(rows, 1_024), 1, 1)
+            )
+        }
         return try ExactDispatch(
-            library.pipeline("row_reduce_looped_1_reduce_sumfloat32"),
-            [
-                (2, try parameters.add(Int64(width))), (3, try parameters.add(Int64(1))),
-                (4, try parameters.add(Int32(rows))), (5, try parameters.add(Int64(width))),
-                (6, try parameters.add(Int32(1))), (7, none), (8, none), (9, none),
-            ],
+            library.pipeline("row_reduce_looped_1_reduce_sumfloat32"), reduction,
             threads: (threads, rows, 1), per: (threads, 1, 1)
         )
     }
@@ -299,7 +305,7 @@ extension ExactFloatSteps {
 
     /// The mean of each column of `[rows, width]`. `parts` takes the sums of a long column.
     func means(of source: UInt64, to out: UInt64, _ rows: Int, _ width: Int) throws {
-        guard rows >= 32, width >= 32, width < 32 * 1_024 else {
+        guard rows > 0, width >= 128, width < 32 * 1_024 else {
             throw Metal4Error.invalidInput("Exact kernels do not support this column mean.")
         }
         let one = try parameters.add(Int32(1)), unit = try parameters.add(UInt64(1))
@@ -327,8 +333,10 @@ extension ExactFloatSteps {
                 threads: ((width + 31) / 32 * 256, 32, 1), per: (256, 1, 1)
             ), [source, parts.gpuAddress])
             step(try looped(32), [parts.gpuAddress, out])
-        } else {
+        } else if rows >= 32 {
             step(try looped(rows), [source, out])
+        } else {
+            step(try .columnSums(library, parameters, "float32", rows: rows, width: width), [source, out])
         }
         try each("vocello_exact_scale", [out], width, [(1, try parameters.add(Float(1 / Double(rows))))])
     }

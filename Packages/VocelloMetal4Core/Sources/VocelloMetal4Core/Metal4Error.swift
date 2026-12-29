@@ -21,6 +21,8 @@ public enum Metal4Error: Error, LocalizedError, Sendable {
     case missingTensor(String)
     case shapeMismatch(String)
     case invalidInput(String)
+    /// The sample of a voice, or its transcript, is at fault. The reason is a sentence for people.
+    case unusableVoiceSample(String)
 
     public var errorDescription: String? {
         switch self {
@@ -55,6 +57,8 @@ public enum Metal4Error: Error, LocalizedError, Sendable {
             return "Tensor shape mismatch: \(detail)"
         case .invalidInput(let detail):
             return "Invalid Metal 4 runtime input: \(detail)"
+        case .unusableVoiceSample(let reason):
+            return reason
         }
     }
 

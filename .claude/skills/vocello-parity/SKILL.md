@@ -51,6 +51,13 @@ inputs. What decides the result is the build:
 - On accelerator GPUs an FP32 matrix product runs in TF32: each factor loses its low 13 bits. This
   sets the rotary phase of every prompt row. One-row steps use full FP32.
 
+**The accelerators on ordinary GPU cores.** MLX called one operation, `matmul2d` with 16 products for each value. An FP32
+factor loses its low 13 bits and a BF16 factor none. The products add up as (0 1)+(8 9), (2 3)+(10 11), (4 5)+(12 13) and
+(6 7)+(14 15), each pair as an exact sum rounded once, and the four groups go onto the FP32 sum one after the other. MLX's own
+files, compiled with a stand-in for Apple's header that follows this rule, gave the bits of the accelerators on this M6. So do
+direct kernels with this rule, in an eighth of the time. They are the one exception to the warning above, because the
+accelerator of this Mac can check them on any input. Probe, stand-in and kernels: `r400-10-emulate-dec28-01`.
+
 The ported kernels are in `Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/ExactKernels`, and
 `ExactKernelRules` holds the choices. `ExactPrompt`, `ExactTalker`, `ExactPredictor`, `ExactSampler` and
 `ExactGenerator` run them, `ExactMimiDecoder` decodes the codes, `ExactSpeech` streams a take with both and
@@ -77,6 +84,9 @@ become one rounding.
   tokens and instructions of every mode, and its test compares finished audio.
 - **Codes before sound.** Audio similarity cannot show whether codes match. Identical codes gave
   correlations from -0.07 to 0.96 while the audio stage was not ported. The signed app also trims silence.
+- **Values before codes.** The codes of a voice sample agreed while the speech encoder ran a wrong kernel. The recorder
+  hashes the result of every operation, so compare the FP32 values of a stage that ends in whole numbers. Scripts:
+  `r400-10-encoder-dec28-01`. A product that 3.2.1 made as one keeps the kernel of the whole, even when the file splits it.
 - **Audio.** Compare the finished samples with the signed recordings, not the files, which carry a date.
   The test in `r400-10-port-dec27-07` goes from tokens and seed to finished samples for 28 signed
   readings in 40 seconds, and its `fresh.py` makes more with the signed CLI. When one differs,
@@ -94,9 +104,11 @@ become one rounding.
 - Keep failures. Seal finished evidence with `evidence.sha256`. Keep audio, prompts and transcripts local.
 - For Metal faults use the `using-metal-validation`, `using-gpucapture` and `using-gpudebug` skills.
   For kernels use `creating-metal4-shader-pipelines`.
-- Changing product samples still needs the RF-57 screen in `docs/reference/qc.md`.
+- The Mac app and the CLI run the exact path, so for them an exact match with 3.2.1 replaces the RF-57
+  screen of `docs/reference/qc.md`. Any other change of product samples still needs that screen.
 - For delivered audio use `scripts/dev.sh compare-release`, with the procedure in
-  `docs/reference/telemetry-and-benchmarking.md`. Refusals count as outcomes.
+  `docs/reference/telemetry-and-benchmarking.md`. Refusals count as outcomes. It needs a commit and takes the CLI, so
+  it covers the whole product path. The iPhone app still runs the first Metal 4 path.
 
 ## When to stop
 
@@ -104,8 +116,9 @@ become one rounding.
 - The accelerator kernel cannot be reproduced on saved prompt inputs: stop and report before
   porting more families.
 - State results per device class. An imitated chip is not that chip, and Mac results say nothing about a
-  real iPhone. The maintainer wants the accelerators used wherever a device has them, and older devices
-  supported.
+  real iPhone. The maintainer wants the accelerators used wherever a device has them, older devices
+  supported, and one reference for all of them: 3.2.1 with neural accelerators, as on this M6. See
+  "One reference for every chip" in the plan.
 
 ## Recording results
 

@@ -45,6 +45,8 @@ enum Qwen3TalkerSamplingOverride {
     /// and gives a single streamed take its whole text up front (D1, RF-21,
     /// 2026-10-20). Each knob set `off` reverts its arm and set `on` forces it;
     /// `QWENVOICE_FULL_TEXT_CONDITIONING=on` also reaches long-form segments.
+    /// The Metal engines only sample from float32, so they refuse D3 `off`, and
+    /// the exact one filters the EOS only as 3.2.1 did, so it refuses D2 `off`.
     static let envFullTextConditioning = RuntimeDebugGate.value(for: "QWENVOICE_FULL_TEXT_CONDITIONING")
     static let envFiltersEOS = RuntimeDebugGate.value(for: "QWENVOICE_TALKER_FILTER_EOS")
     static let envFloat32Sampling = RuntimeDebugGate.value(for: "QWENVOICE_SAMPLER_FLOAT32")

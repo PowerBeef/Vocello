@@ -527,7 +527,9 @@ public final class Metal4Runtime {
     private var inFlightSubmissions: [RetainedInFlightSubmission] = []
     private var pendingDetachResidencySets: [(targetEvent: UInt64, set: any MTLResidencySet)] = []
     private var pipelines: [String: any MTLComputePipelineState] = [:]
-    public var validatedPipelineCount: Int { pipelines.count }
+    public private(set) var validatedPipelineCount = 0
+    /// The kernels of 3.2.1, while something uses them.
+    weak var exactLibrary: ExactKernelLibrary?
     public private(set) var peakStaticThreadgroupBytes = 0
     private var attachedResidencySets: [ObjectIdentifier: any MTLResidencySet] = [:]
     /// Set once a GPU submission times out or reports a Metal driver commit-feedback fault,
@@ -711,6 +713,7 @@ public final class Metal4Runtime {
             staticBytes: state.staticThreadgroupMemoryLength, memoryLimit: capabilities.maxThreadgroupMemoryLength,
             threads: requiredThreads
         )
+        validatedPipelineCount += 1
         peakStaticThreadgroupBytes = max(peakStaticThreadgroupBytes, state.staticThreadgroupMemoryLength)
         compilationObserver?.recordPipeline(start: start)
         return state

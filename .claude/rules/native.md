@@ -37,10 +37,12 @@ Non-negotiable invariants enforced here:
   `NonisolatedNonsendingByDefault`, `InferIsolatedConformances`, `MemberImportVisibility`, and strict
   memory safety.
 - **Metal 4 engine, facade & pins:** `Packages/VocelloMetal4Core` +
-  `VocelloMetal4Shaders.bundle/default.metallib` own GPU inference (zero MLX, zero runtime shader
-  compilation in shipping builds); `Packages/VocelloQwen3Core` owns contracts, capabilities, and
-  clone-prompt manifests (`scripts/qwen3_core_contract.py`); exact SPM pins in `project.yml` move
-  only with authorization and evidence (`config/swift-dependency-update-policy.json`).
+  `VocelloMetal4Shaders.bundle/default.metallib` own GPU inference, and the Mac app and CLI add
+  `VocelloExactShaders.bundle` and `VocelloExactAcceleratorShaders.bundle` with MLX's compiled kernels
+  (no MLX library, zero runtime shader compilation in shipping builds). After a change to an `Exact*`
+  file repeat the comparison with 3.2.1 (`vocello-parity`); `Packages/VocelloQwen3Core` owns contracts,
+  capabilities, and clone-prompt manifests (`scripts/qwen3_core_contract.py`); exact SPM pins in
+  `project.yml` move only with authorization and evidence (`config/swift-dependency-update-policy.json`).
 - **Generated project:** edit `project.yml`, never `QwenVoice.xcodeproj/project.pbxproj`; run
   `./scripts/regenerate_project.sh --fast` in the same commit when adding/moving/deleting Swift files.
 - **Physical iPhone & XCUITest only:** no Simulator destinations; XCTest in Xcode test targets and

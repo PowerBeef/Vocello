@@ -1,7 +1,7 @@
 import Foundation
 
-/// Where this executable really lives (RF-08). MLX finds its metallib, and
-/// every SwiftPM resource bundle is found, beside the executable as it was
+/// Where this executable really lives (RF-08). The Metal libraries and every
+/// other SwiftPM resource bundle are found beside the executable as it was
 /// loaded; started through a link (the installer's /usr/local/bin/vocello, a
 /// development build/vocello, an MCP client's configured path) that is the
 /// link's folder, where none of them are, and the first take fails. So a

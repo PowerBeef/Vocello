@@ -57,11 +57,13 @@ final class CLICommandModelGoldenTests: XCTestCase {
 
     func testHelpNamesEveryVisibleOptionAndSubcommand() {
         let top = CLIHelpRenderer.render(path: [])
+        XCTAssertFalse(top.contains("MLX"), "4.0 runs on Metal 4")
         for spec in VocelloCommandTree.commands {
             XCTAssertTrue(top.contains("  \(spec.name) "), "top-level help lacks \(spec.name)")
             let paths = spec.subcommands.isEmpty ? [[spec.name]] : spec.subcommands.map { [spec.name, $0.name] }
             for path in paths {
                 let help = CLIHelpRenderer.render(path: path)
+                XCTAssertFalse(help.contains("MLX"), "\(path): 4.0 runs on Metal 4")
                 let command = VocelloCommandTree.spec(at: path)!
                 XCTAssertTrue(help.hasPrefix("vocello \(path.joined(separator: " ")) — "), help)
                 for option in command.options {

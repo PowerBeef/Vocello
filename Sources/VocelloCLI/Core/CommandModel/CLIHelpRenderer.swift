@@ -10,7 +10,7 @@ public enum CLIHelpRenderer {
 
     static func topLevel(_ tree: [CLICommandSpec]) -> String {
         var lines = [
-            "vocello — local Qwen3-TTS speech synthesis on MLX (the Vocello engine, headless)",
+            "vocello — local Qwen3-TTS speech synthesis on Metal 4 (the Vocello engine, headless)",
             "",
             "Usage:",
             "  vocello <command> [<subcommand>] [options]",

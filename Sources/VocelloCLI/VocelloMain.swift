@@ -2,7 +2,7 @@ import Foundation
 import QwenVoiceCore
 import VocelloCLICore
 
-/// `vocello` — headless Vocello TTS over the in-process MLX engine.
+/// `vocello` — headless Vocello TTS over the in-process Metal 4 engine.
 /// User-facing generation without the UI + the deterministic benchmark/test driver.
 @main
 @MainActor

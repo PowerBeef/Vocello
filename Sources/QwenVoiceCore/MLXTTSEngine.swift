@@ -95,13 +95,13 @@ public enum TTSEngineError: LocalizedError, Equatable {
     public var errorDescription: String? {
         switch self {
         case .notInitialized:
-            return "The native MLX engine has not been initialized yet."
+            return "The native Metal 4 engine has not been initialized yet."
         case .savedVoiceStoreBusy:
             return PreparedVoiceRepositoryError.storeBusy.errorDescription
         case .generationAdmissionRefused(let refusal):
             return refusal.message
         case .unknownModel(let modelID):
-            return "The native MLX engine could not find model '\(modelID)'."
+            return "The native Metal 4 engine could not find model '\(modelID)'."
         case .modelUnavailable(let message),
              .unsupportedRequest(let message),
              .disallowedVoiceImitation(let message),
@@ -1859,7 +1859,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
         guard case .supported = decision else {
             throw MLXTTSEngineError.unsupportedRequest(
                 decision.unsupportedReason
-                    ?? "The requested generation path is not supported by the native MLX engine."
+                    ?? "The requested generation path is not supported by the native Metal 4 engine."
             )
         }
 

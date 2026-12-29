@@ -1717,7 +1717,7 @@ struct StreamingExecutionContext: Sendable {
 
     /// Logs a warning when the PCM limiter had to scrub NaN/Inf samples
     /// from the model output. Non-zero counts here are a signal that the
-    /// upstream MLX runtime produced unstable values — the limiter
+    /// Metal 4 engine produced unstable values — the limiter
     /// replaced them with `0` so they couldn't corrupt the PCM output
     /// or downstream IPC-encoded numeric metadata, but the underlying
     /// instability is worth surfacing.
@@ -1729,7 +1729,7 @@ struct StreamingExecutionContext: Sendable {
         guard nonFinite > 0 else { return }
         let total = metrics.processedSamples
         NativeStreamingSignposts.logger.warning(
-            "PCM limiter scrubbed \(nonFinite, privacy: .public) non-finite sample(s) out of \(total, privacy: .public) (\(context, privacy: .public)). Upstream MLX generation produced NaN/Inf values."
+            "PCM limiter scrubbed \(nonFinite, privacy: .public) non-finite sample(s) out of \(total, privacy: .public) (\(context, privacy: .public)). The Metal 4 engine produced NaN/Inf values."
         )
     }
 

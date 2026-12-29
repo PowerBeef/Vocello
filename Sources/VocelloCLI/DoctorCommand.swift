@@ -58,12 +58,14 @@ public enum DoctorCommand {
                 }
                 return nil
             }
+            let models = ModelsCommand.reported(context.registry.models, onlyID: nil, machine: false)
+            let installedCount = models.count { installed.contains($0.id) }
             checks.append(Check(name: "contract", status: "ok", message: "the model contract loads"))
             checks.append(Check(
                 name: "models", status: installed.isEmpty ? "warn" : "ok",
                 message: installed.isEmpty
                     ? "no model is installed; install one with `vocello models install <id>`"
-                    : "\(installed.count) of \(modelCount) models installed"
+                    : "\(installedCount) of \(models.count) models installed"
             ))
         } catch {
             contractFound = false

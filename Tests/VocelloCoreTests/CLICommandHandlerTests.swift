@@ -27,6 +27,11 @@ final class CLICommandHandlerTests: XCTestCase {
         try? FileManager.default.removeItem(at: root)
     }
 
+    /// The ids contract v1's rows carry: each mode's base id, then its model's own id.
+    private static let everyID = [
+        "pro_custom", "pro_custom_speed", "pro_design", "pro_design_speed", "pro_clone", "pro_clone_speed",
+    ]
+
     private func arguments(_ extra: [String] = [], for path: String...) throws -> Args {
         try CLIParser.parse(
             path + ["--data-dir", root.path, "--manifest", Self.contract.path, "--json"] + extra
@@ -66,9 +71,7 @@ final class CLICommandHandlerTests: XCTestCase {
         }
         let result = try XCTUnwrap(envelope["result"] as? [String: Any])
         let models = try XCTUnwrap(result["models"] as? [[String: Any]])
-        let ids = Set(models.compactMap { $0["id"] as? String })
-        XCTAssertTrue(ids.isSuperset(of: ["pro_custom_speed", "pro_design_speed", "pro_clone_speed"]))
-        XCTAssertFalse(ids.contains { $0.hasSuffix("_quality") }, "each mode has one model since RF-59")
+        XCTAssertEqual(models.compactMap { $0["id"] as? String }, Self.everyID, "each mode has one model since RF-59")
         XCTAssertTrue(models.allSatisfy { ($0["installed"] as? Bool) == false })
     }
 
@@ -98,6 +101,80 @@ final class CLICommandHandlerTests: XCTestCase {
         let checks = try XCTUnwrap(result["checks"] as? [[String: Any]])
         XCTAssertFalse(checks.isEmpty)
         XCTAssertTrue(checks.allSatisfy { $0["name"] is String && $0["status"] is String })
+    }
+
+    func testTextNamesAndCountsEachModelOnceWhileTheJSONKeepsEveryID() async throws {
+        let context = try CLIRuntime.bootstrapRegistryOnly(dataDirectory: root, manifestOverride: Self.contract)
+        let all = context.registry.models
+        XCTAssertEqual(ModelsCommand.reported(all, onlyID: nil, machine: true).map(\.id), Self.everyID)
+        XCTAssertEqual(
+            ModelsCommand.reported(all, onlyID: nil, machine: false).map(\.id),
+            ["pro_custom_speed", "pro_design_speed", "pro_clone_speed"]
+        )
+        XCTAssertEqual(ModelsCommand.reported(all, onlyID: "pro_custom", machine: false).map(\.id), ["pro_custom"])
+        XCTAssertTrue(ModelsCommand.reported(all, onlyID: "no_such_model", machine: false).isEmpty)
+        // Alone, a base id is the only name its model has, so it stays.
+        XCTAssertEqual(ModelsCommand.reported([all[0]], onlyID: nil, machine: false).map(\.id), ["pro_custom"])
+
+        try installEmptyModels(for: [.custom, .design])
+        let args = try arguments(for: "doctor")
+        let envelope = try await envelope(of: "doctor") {
+            try await DoctorCommand.run(args)
+        }
+        let result = try XCTUnwrap(envelope["result"] as? [String: Any])
+        let checks = try XCTUnwrap(result["checks"] as? [[String: Any]])
+        let models = try XCTUnwrap(checks.first { $0["name"] as? String == "models" })
+        XCTAssertEqual(models["message"] as? String, "2 of 3 models installed")
+        XCTAssertEqual(result["installedModels"] as? [String], Array(Self.everyID.prefix(4)))
+        XCTAssertEqual(result["modelCount"] as? Int, 6)
+    }
+
+    func testVerifyKeepsEveryRowAndCountsADamagedModelOnce() async throws {
+        let args = try arguments(for: "models", "verify")
+        let envelope = try await envelope(of: "models.verify") {
+            try await ModelsCommand.run(action: "verify", args)
+        }
+        let result = try XCTUnwrap(envelope["result"] as? [String: Any])
+        let rows = try XCTUnwrap(result["models"] as? [[String: Any]])
+        XCTAssertEqual(rows.compactMap { $0["id"] as? String }, Self.everyID)
+
+        try installEmptyModels(for: [.design])
+        for format in [CLIOutputFormat.json, .text] {
+            let captured = Mutex<[Data]>([])
+            CLIPresenter.begin(format: format, command: "models.verify", requestID: "fixture") { data in
+                captured.withLock { $0.append(data) }
+                return true
+            }
+            do {
+                try await ModelsCommand.run(action: "verify", args)
+                XCTFail("empty files must not verify (\(format))")
+            } catch let error as CLIError {
+                if format == .json {
+                    CLIPresenter.fail(CLIFailure.classify(error))
+                    let data = try XCTUnwrap(captured.withLock { $0.first })
+                    let failure = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+                    let kept = try XCTUnwrap((failure["result"] as? [String: Any])?["models"] as? [[String: Any]])
+                    XCTAssertEqual(kept.compactMap { $0["id"] as? String }, Self.everyID)
+                }
+                XCTAssertEqual(error.code, .integrityFailed)
+                XCTAssertTrue(error.description.hasPrefix("1 installed model(s) differ"), error.description)
+                XCTAssertTrue(error.description.hasSuffix(": pro_design_speed"), error.description)
+            }
+        }
+    }
+
+    /// `availability` looks for the files only, so empty ones count as installed.
+    private func installEmptyModels(for modes: Set<GenerationMode>) throws {
+        let context = try CLIRuntime.bootstrapRegistryOnly(dataDirectory: root, manifestOverride: Self.contract)
+        for model in context.registry.models where modes.contains(model.mode) {
+            for path in model.requiredRelativePaths {
+                let file = model.installDirectory(in: context.modelsDirectory).appendingPathComponent(path)
+                try FileManager.default.createDirectory(
+                    at: file.deletingLastPathComponent(), withIntermediateDirectories: true
+                )
+                try Data().write(to: file)
+            }
+        }
     }
 
     func testRemovingAnUnknownModelIsTheContractsErrorNotACrash() async throws {

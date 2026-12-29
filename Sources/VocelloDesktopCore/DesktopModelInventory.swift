@@ -71,9 +71,11 @@ public enum DesktopModelInventory {
                         result.mismatchedPaths.append(file.relativePath)
                     }
                 } catch let error as SharedModelComponentStoreError {
-                    if case .nonRegularFile = error {
+                    switch error {
+                    case .nonRegularFile, .invalidByteCount:
+                        // A link, a folder or an empty file is there, but it is not the installed file.
                         result.mismatchedPaths.append(file.relativePath)
-                    } else {
+                    default:
                         result.unreadablePaths.append(file.relativePath)
                     }
                 } catch {

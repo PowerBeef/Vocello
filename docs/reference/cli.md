@@ -724,11 +724,14 @@ each mode resolves to.
 
 `verify` reads every byte of each installed model and compares it with the authenticated catalog's
 exact sizes and SHA-256 digests (`--ndjson` reports progress per file); any difference exits 1 with
-`integrity_failed` and keeps every row.
+`integrity_failed` and keeps every row. If files only cannot be read, it exits 74 with `io_error`. A
+model with a missing required file counts as not installed.
 
-Shows each model's install state, on-disk size, and (for `status`) any missing required files. Every
-subcommand that takes a model id (`list`, `status`, `verify`, `install`, `remove`) accepts it in any
-letter case.
+Shows each model's install state, on-disk size, and (for `status`) any missing required files. Text
+output names each model once, by its variant-scoped id, unless the command names a base id. The JSON
+rows also keep the base ids (`pro_custom`, `pro_design`, `pro_clone`), which are second names for the
+same models. `remove` takes only the variant-scoped id. Every subcommand that takes a model id (`list`,
+`status`, `verify`, `install`, `remove`) accepts it in any letter case.
 `install` uses the same `HuggingFaceDownloader` as the macOS app: a CLI-installed model is
 immediately usable in the app, and vice versa. Before it fetches anything, `install` checks the free
 space on the model store's volume: it needs the bytes still to download (each planned file's size,
@@ -755,6 +758,8 @@ driver symlinks `QwenVoice-Debug/models` → the canonical store (see
 `vocello doctor [--json]` checks, with no engine boot, the shared data folder, the bundled model
 contract and authenticated catalog, the installed models, the Mac's memory tier and free disk. A
 missing contract or catalog exits 78 (`config_error`); everything else is a named `ok`/`warn` check.
+The `models` check counts each model once. `installedModels` and `modelCount` in the JSON also count the
+base ids.
 
 ### `bench`: drive the perf/quality matrix + aggregate
 

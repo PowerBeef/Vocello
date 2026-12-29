@@ -116,6 +116,11 @@ final class DesktopModelInventoryTests: XCTestCase {
         let good = Data("weights".utf8)
         try good.write(to: folder.appendingPathComponent("good.bin"))
         try Data("weigh".utf8).write(to: folder.appendingPathComponent("truncated.bin"))
+        try Data().write(to: folder.appendingPathComponent("empty.bin"))
+        try good.write(to: folder.appendingPathComponent("locked.bin"))
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0], ofItemAtPath: folder.appendingPathComponent("locked.bin").path
+        )
         try FileManager.default.linkItem(
             at: folder.appendingPathComponent("good.bin"), to: folder.appendingPathComponent("hardlink.bin")
         )
@@ -125,15 +130,19 @@ final class DesktopModelInventoryTests: XCTestCase {
         let checked = Mutex(0)
         let result = try await DesktopModelInventory.verify(
             [expected("good.bin", good), expected("truncated.bin", good), expected("missing.bin", good),
-             expected("hardlink.bin", good), expected("symlink.bin", good)],
+             expected("hardlink.bin", good), expected("symlink.bin", good), expected("empty.bin", good),
+             expected("locked.bin", good)],
             in: folder
         ) { count in checked.withLock { $0 = count } }
         XCTAssertEqual(result.missingPaths, ["missing.bin"])
-        XCTAssertEqual(result.mismatchedPaths, ["symlink.bin", "truncated.bin"], "a link is not the installed file")
-        XCTAssertEqual(result.unreadablePaths, [])
+        XCTAssertEqual(
+            result.mismatchedPaths, ["empty.bin", "symlink.bin", "truncated.bin"],
+            "a link or an empty file is not the installed file"
+        )
+        XCTAssertEqual(result.unreadablePaths, ["locked.bin"])
         XCTAssertEqual(result.verifiedBytes, Int64(good.count * 2), "a hard link is the same verified file")
         XCTAssertFalse(result.passed)
-        XCTAssertEqual(checked.withLock { $0 }, 5)
+        XCTAssertEqual(checked.withLock { $0 }, 7)
     }
 
     func testVerifyStopsWhenCancelled() async throws {

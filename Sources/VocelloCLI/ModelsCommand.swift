@@ -43,6 +43,18 @@ public enum ModelsCommand {
         return catalog.installedFileSizeMismatches(for: artifact, modelsRoot: modelsDirectory)
     }
 
+    /// The models a command reports: the one `onlyID` names, else all of them. A base id such as
+    /// `pro_custom` is a second name for its mode's model, so text leaves it out and counts each model
+    /// once. The JSON rows keep every id, because scripts read them.
+    static func reported(_ models: [ModelDescriptor], onlyID: String?, machine: Bool) -> [ModelDescriptor] {
+        if let onlyID { return models.filter { $0.id == onlyID } }
+        guard !machine else { return models }
+        let ids = Set(models.map(\.id))
+        return models.filter { model in
+            !model.variants.contains { $0.folder == model.folder && ids.contains(model.variantScopedID(for: $0)) }
+        }
+    }
+
     struct Rows: Encodable, Sendable {
         let models: [ModelJSON]
     }
@@ -162,8 +174,7 @@ public enum ModelsCommand {
 
         let updatePlan = ModelUpdateLedger.read(in: ctx.modelsDirectory)
         var rows: [ModelJSON] = []
-        for m in ctx.registry.models {
-            if let onlyID, m.id != onlyID { continue }
+        for m in reported(ctx.registry.models, onlyID: onlyID, machine: CLIPresenter.isMachine) {
             let installed: Bool
             let missing: [String]
             switch ctx.registry.availability(forModelID: m.id, in: ctx.modelsDirectory) {
@@ -258,7 +269,7 @@ public enum ModelsCommand {
             manifestOverride: args.string("manifest").map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) })
         let catalog = try ProductionModelCatalog(contentsOf: CLIRuntime.locateProductionCatalogURL())
         let onlyID = args.positionals.first.map(CLIModelID.canonical)
-        let models = ctx.registry.models.filter { onlyID == nil || $0.id == onlyID }
+        let models = reported(ctx.registry.models, onlyID: onlyID, machine: CLIPresenter.isMachine)
         if let onlyID, models.isEmpty {
             throw CLIError(.modelUnknown, "no model '\(onlyID)' in the contract", hint: "see `vocello models list` for the ids")
         }
@@ -325,9 +336,12 @@ public enum ModelsCommand {
         }
         if !failed.isEmpty {
             let unreadableOnly = failed.allSatisfy { $0.missingPaths.isEmpty && $0.mismatchedPaths.isEmpty }
+            // The message counts each damaged model once in every format; the rows above keep both ids.
+            let failedIDs = Set(failed.map(\.id))
+            let damaged = reported(models.filter { failedIDs.contains($0.id) }, onlyID: nil, machine: false).map(\.id)
             throw CLIError(
                 unreadableOnly ? .ioError : .integrityFailed,
-                "\(failed.count) installed model(s) differ from the authenticated catalog: \(failed.map(\.id).joined(separator: ", "))",
+                "\(damaged.count) installed model(s) differ from the authenticated catalog: \(damaged.joined(separator: ", "))",
                 hint: unreadableOnly
                     ? "check the model folder's permissions"
                     : "remove the model in the app (Settings > Models) and reinstall it with `vocello models install <id>`"

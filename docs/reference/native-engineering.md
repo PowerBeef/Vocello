@@ -287,6 +287,8 @@ the slot. Keep MLX out of the product and use signed 3.2.1 for independent compa
     `Package.swift` keeps the `StrictMemorySafety` diagnostics as warnings, and all others stay errors.
   - Put a name that the older SDK lacks behind `#if compiler(>=6.4)`, with an `#else` for the scan. A
     local build does not compile the `#else`. Only a run of `security.yml` does.
+  - Swift 6.3 gives up on some expressions that 6.4 solves at once ("unable to type-check this expression in
+    reasonable time"). `swiftc -typecheck` with `-Xfrontend -solver-disable-prune-disjunctions` shows them here.
 - **MemberImportVisibility is on:** import every module whose members a file uses; a transitive import
   no longer makes them visible.
 - **Flaky tests are quarantined, not deleted or retried:** list the test in

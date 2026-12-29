@@ -409,7 +409,8 @@ extension ExactMimiDecoder {
 
         init(_ weights: MappedSafetensors, _ runtime: Metal4Runtime) throws {
             // Room for the copied filters and both values of every snake.
-            let copied = (1 ..< 4).reduce(7 * 96) { $0 + Self.widths[$1] * Self.widths[$1 + 1] * 2 * Self.rates[$1] }
+            var copied = 7 * 96
+            for block in 1 ..< 4 { copied += Self.widths[block] * Self.widths[block + 1] * 2 * Self.rates[block] }
             let activated = Self.widths.reduce(0, +) + 6 * Self.widths.dropFirst().reduce(0, +)
             let copies = try runtime.makeSharedBuffer(
                 byteCount: (copied + 2 * activated) * 4, label: "Exact.DecoderFilters"

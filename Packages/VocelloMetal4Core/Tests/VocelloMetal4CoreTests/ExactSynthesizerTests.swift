@@ -238,7 +238,7 @@ extension ExactKernelTests {
 
     @MainActor
     func testSynthesizerSpeaksAsItsPartsDo() throws {
-        let library = try XCTUnwrap(bothPaths().first), runtime = library.runtime, model = try model(library)
+        let library = try preferredPath(), runtime = library.runtime, model = try model(library)
         let synthesizer = model.synthesizer, ryan = take(Self.ryan)
         let first = try check(ryan, model, "voice")
         XCTAssertEqual(first.codes.count, 23)
@@ -327,7 +327,7 @@ extension ExactKernelTests {
 
     @MainActor
     func testBatchSpeaksOneTakeAfterTheOther() throws {
-        let model = try model(try XCTUnwrap(bothPaths().first)), synthesizer = model.synthesizer
+        let model = try model(try preferredPath()), synthesizer = model.synthesizer
         let requests = [take(Self.ryan), take(.voiceClone(Self.voice), streaming: false), take(Self.design)]
         let alone = try requests.map { try synthesizer.synthesize($0) }
         var heard: [Float] = [], completed: [Int] = []
@@ -368,7 +368,7 @@ extension ExactKernelTests {
     /// What 3.2.1 never got, or did in a way that is not ported, must not become a reading that only resembles it.
     @MainActor
     func testSynthesizerRefusesWhatItCannotReproduce() throws {
-        let model = try model(try XCTUnwrap(bothPaths().first)), synthesizer = model.synthesizer
+        let model = try model(try preferredPath()), synthesizer = model.synthesizer
         let clone = Mode.voiceClone(Self.voice)
         let refused: [(String, Request)] = [
             ("top-p", take(Self.ryan, talker: .init(topP: 0.9))),
@@ -418,7 +418,7 @@ extension ExactKernelTests {
 
     @MainActor
     func testCancelledTakesLeaveNothingBehind() throws {
-        let model = try model(try XCTUnwrap(bothPaths().first)), synthesizer = model.synthesizer
+        let model = try model(try preferredPath()), synthesizer = model.synthesizer
         for streaming in [true, false] {
             let request = take(.voiceClone(Self.voice), frames: 13, streaming: streaming)
             var asked = 0
@@ -447,7 +447,7 @@ extension ExactKernelTests {
 
     @MainActor
     func testSynthesizerAnalysesAVoiceAs321Did() throws {
-        let library = try XCTUnwrap(bothPaths().first), runtime = library.runtime
+        let library = try preferredPath(), runtime = library.runtime
         let speakerURL = try SpeakerEncoderMetal4Tests.makeSyntheticSpeakerEncoder(
             encDim: 2_048, hiddenChannels: 512, seChannels: 128, attnChannels: 128, torchLayout: false
         )

@@ -545,6 +545,11 @@ final class ExactKernelTests: XCTestCase {
         }
     }
 
+    /// With the accelerators where they can be used. Call it on its own, because an assertion such as
+    /// `XCTUnwrap` reports the skip of a Mac without Metal 4 as a failure.
+    @MainActor
+    func preferredPath() throws -> ExactKernelLibrary { try bothPaths()[0] }
+
     /// The tolerances of the comparisons below cannot see another rounding. These digests come from the code
     /// that reproduced 3.2.1 on a Mac with neural accelerators, the reference for every GPU, with or without them.
     @MainActor

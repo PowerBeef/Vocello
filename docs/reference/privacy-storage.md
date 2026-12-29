@@ -679,7 +679,8 @@ only when all its links go.
 results and private studies stay. `--dry-run` prints the plan and removal needs `--yes`. It refuses
 while an audio QC lock is held, a file is open there or a target is reached through a symlink.
 Offline QC then stops working until the models are fetched again. The speaker corpora also need the
-extractor that left the repository in `5e2d6858`.
+extractor that left the repository in `5e2d6858`. `compare-release` needs four corpus lists and three clips
+from there. Copy them back from the private archive `clone-references-dec26-01`, 15 MB.
 `--models` separately targets the debug app's model store. UI pruning includes smoke,
 benchmark, and model-download lanes: it keeps the latest pass, preserves matching benchmark
 publication-repair evidence, and reduces resolved failures or unrepairable unpublished results to

@@ -25,7 +25,7 @@ improve on its readings is out of scope. `config/roadmap.json` assigns the work,
 | 0. Claude Code harness | Done. See the [setup](development-workflow.md#claude-code-setup-and-tool-routing) |
 | 1. Record every operation | Done for one Clone request. The other modes needed no recording |
 | 2. Port kernels by family | Done for every mode, on GPUs with and without neural accelerators |
-| 3. Run freely | On this Mac every reading matches, also through the finished CLI, and so do 365 readings with the kernel choices of other chips. `compare-release` on the commit that connected the products is **next**, then the iPhone |
+| 3. Run freely | On this Mac every reading matches, also through the finished CLI, and so do 365 readings with the kernel choices of other chips. `compare-release` passed on the commit that connected the products, `ef9649d9`, with 22 of 22 delivered pairs. The iPhone is **next** |
 | 4. Measure and decide | [Measured on this Mac](#cost-of-the-exact-path-on-the-mac): 22 percent less time and a quarter less GPU energy than 3.2.1, with about a fourteenth of its memory. The maintainer chose the exact path for 4.0, and the Mac app and the CLI run it. The iPhone remains |
 
 | Part of the exact path | State |
@@ -159,9 +159,9 @@ accelerators. That is an estimate until such kernels run in the engine.
 
 What remains:
 
-1. **Build it in.** Direct kernels with this rule for the five kernel files that use the accelerators, in a bundle for GPUs without
-   them and for systems before 26.2, and the choices of the reference on every device. The tests compare each kernel with the
-   accelerator of this Mac.
+1. **Build it in.** Direct kernels with this rule for the five kernel files that use the accelerators. They can go into the base
+   bundle, for GPUs without accelerators and for systems before 26.2. Every device then takes the choices of the reference, and
+   the kernels that only older chips used can go. The tests compare each new kernel with the accelerator of this Mac.
 2. **Check the other built-in operations.** On the M6 `simd_sum` adds neighbours in a tree, and the SIMD-group matrix product
    adds one fused product after the other. Both can be written out if a chip does them differently. The risk is in the maths
    functions, and in the kernels that MLX compiled with fast math, where the compiler of each GPU picks the order.
@@ -349,8 +349,8 @@ the package, because the iPhone app still runs it.
 2. Match final PCM on the existing 24-request comparison, including refusals.
 3. Extend to all four paths and ten languages, then long-form joins.
 
-**Done when** `compare-release` reports identical samples and outcomes. 3.2.1 stays public and 4.0 stays
-on hold until the maintainer decides to release it.
+**Done when** `compare-release` reports identical samples and outcomes. It does on this Mac since `ef9649d9`. 3.2.1 stays
+public and 4.0 stays on hold until the maintainer decides to release it.
 
 ### Phase 4. Measure the cost, then decide
 

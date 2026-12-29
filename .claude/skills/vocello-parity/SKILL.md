@@ -106,7 +106,7 @@ become one rounding.
   For kernels use `creating-metal4-shader-pipelines`.
 - The Mac app and the CLI run the exact path, so for them an exact match with 3.2.1 replaces the RF-57
   screen of `docs/reference/qc.md`. Any other change of product samples still needs that screen.
-- For delivered audio use `scripts/dev.sh compare-release`, with the procedure in
+- For delivered audio use `scripts/pcm_identity.py compare-release --session NEW_ID`, with the procedure in
   `docs/reference/telemetry-and-benchmarking.md`. Refusals count as outcomes. It needs a commit and takes the CLI, so
   it covers the whole product path. The iPhone app still runs the first Metal 4 path.
 

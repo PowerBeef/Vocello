@@ -35,9 +35,8 @@ app and the CLI, and accepted an exact match with 3.2.1 in place of the RF-57 sc
 - **Limits.** An imitated chip has the arithmetic of this M6, so no older Mac and no iPhone has confirmed anything yet. The
   Mac app was built with the three shader bundles and signed, but no take was made in the app itself. Each language has few
   readings. Speed, memory and energy are measured on this Mac only.
-- **Next.** The [independent comparison](reference/telemetry-and-benchmarking.md#compare-shipped-321-with-current-metal) on the commit
-  with this change. Then the one reference in the engine, once the maintainer asks for it, a smoke test of the Mac app in an
-  announced window, and the iPhone 17 Pro.
+- **Next.** The one reference in the engine, once the maintainer asks for it. Then a smoke test of the Mac app in an announced
+  window, and the iPhone 17 Pro.
 - **iPhone.** The app still runs the first Metal 4 path, which matched 0 of 22 delivered recordings. Its code paths, shaders
   and samples did not change.
 - **Decisions the maintainer still holds.** How much extra time older devices may take for the one reference, when the iPhone
@@ -76,8 +75,11 @@ app and the CLI, and accepted an exact match with 3.2.1 in place of the RF-57 sc
 
 - **Product.** Keep 3.2.1 public and 4.0 on hold. Keep the seeds fixed. After a change to an `Exact*` file repeat the
   comparison under a new name, and follow RF-57 for any other change of product samples.
-- **Output check.** Use the [independent comparison](reference/telemetry-and-benchmarking.md#compare-shipped-321-with-current-metal).
-  The first Metal 4 path matched 0 of 22 recordings there. The run for the exact path follows on this commit.
+- **Output check.** The [independent comparison](reference/telemetry-and-benchmarking.md#compare-shipped-321-with-current-metal)
+  passed on `ef9649d9` with signed 3.2.1 and the optimized CLI (`r400-10-exact-dec28-02`). All 22 delivered pairs have the
+  same samples, and each engine repeated itself in 8 of 8 repeats. Both refused the long Korean script twice, at the same
+  segment and for the same Fast QC reason. The segment saved before has the same samples, and only 4.0 keeps an index
+  beside it. The first Metal 4 path matched 0 of 22 there.
 - **Saved evidence.** All 8,122 entries in 45 parity studies verified on December 26. Keep
   `r400-10-recorder-dec26-02`, `-03` and `-04` (every recorded 3.2.1 operation),
   `r400-10-aot-dec26-04` (kernel replays), `r400-10-port-dec26-01` to `-09` (each ported part, free

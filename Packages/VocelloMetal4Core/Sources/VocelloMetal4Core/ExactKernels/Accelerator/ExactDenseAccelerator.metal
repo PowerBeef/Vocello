@@ -4,17 +4,11 @@
 #include "../Upstream/steel/gemm/kernels/steel_gemm_fused_nax.h"
 
 // clang-format off
-#define exact_dense_in(order, transposed, rows, inputs, wm) \
-  instantiate_kernel("steel_gemm_fused_nax_" #order "_float32_float32_bm" #rows "_bn128_bk" #inputs "_wm" #wm "_wn4", \
-                     gemm, float, rows, 128, inputs, wm, 4, 0, transposed)
-#define exact_dense(rows, inputs, wm) exact_dense_in(nt, 1, rows, inputs, wm)
+#define exact_dense(order, transposed) \
+  instantiate_kernel("steel_gemm_fused_nax_" #order "_float32_float32_bm128_bn128_bk512_wm4_wn4", \
+                     gemm, float, 128, 128, 512, 4, 4, 0, transposed)
 
-exact_dense(128, 512, 4)
-// Max and Ultra GPUs.
-exact_dense(64, 256, 2)
-exact_dense(64, 64, 2)
-
+exact_dense(nt, 1)
 // The mel filters, whose weight is not transposed.
-exact_dense_in(nn, 0, 128, 512, 4)
-exact_dense_in(nn, 0, 64, 256, 2)
+exact_dense(nn, 0)
 // clang-format on

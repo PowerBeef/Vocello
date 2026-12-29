@@ -764,6 +764,7 @@ macos_only_package_keys = {
     "QWENVOICE_MIXED_PRECISION",
     "QWENVOICE_ICL_TARGET_SPACE",
     "QWENVOICE_REFERENCE_EDGES",
+    "QWENVOICE_NEURAL_ACCELERATORS",
 }
 registered -= macos_only_package_keys
 # MLX reads these three itself, before the app code runs: the command-buffer

@@ -149,6 +149,7 @@ actor Metal4SpeechEngineActor {
             "metal4MatrixBackend": caps.matrixBackend.rawValue,
         ]
         if let family = caps.appleFamily { notes["metal4AppleFamily"] = String(family) }
+        if let used = runtime.usesNeuralAccelerators { notes["metal4NeuralAccelerators"] = String(used) }
         return (rate, notes)
     }
 
@@ -256,7 +257,7 @@ actor Metal4SpeechEngineActor {
         if let existing = runtime, !existing.isPoisoned {
             rt = existing
         } else {
-            rt = try Metal4Runtime()
+            rt = try Self.makeRuntime()
             runtime = rt
         }
 
@@ -295,6 +296,24 @@ actor Metal4SpeechEngineActor {
         loadedKey = desired
         return true
     }
+
+    private static func makeRuntime() throws -> Metal4Runtime {
+        let runtime = try Metal4Runtime()
+        #if os(macOS)
+        runtime.allowsNeuralAccelerators = allowsNeuralAccelerators()
+        #endif
+        return runtime
+    }
+
+    #if os(macOS)
+    /// A Mac that has the neural accelerators can run the kernels of one that does not, to compare and time
+    /// them. The samples must stay the same.
+    static func allowsNeuralAccelerators(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Bool {
+        RuntimeDebugGate.value(for: "QWENVOICE_NEURAL_ACCELERATORS", environment: environment) != "off"
+    }
+    #endif
 
     private static func open(
         _ key: LoadKey, tokenizer: any Metal4TextTokenizer, runtime: Metal4Runtime
@@ -534,7 +553,7 @@ actor Metal4SpeechEngineActor {
         if let existing = runtime {
             rt = existing
         } else {
-            rt = try Metal4Runtime()
+            rt = try Self.makeRuntime()
             runtime = rt
         }
         return try rt.observingBuffers(bufferObserver) {

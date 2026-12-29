@@ -116,7 +116,8 @@ and retained bytes separately.
 owns the device, `MTL4CommandQueue`, shared event, residency sets and compute pipeline cache.
 Products load `VocelloMetal4Shaders.bundle/default.metallib` compiled by the Xcode bundle
 target. The Mac app and the CLI also load MLX's ported kernels from `VocelloExactShaders.bundle`,
-and from `VocelloExactAcceleratorShaders.bundle` only on a GPU with neural accelerators.
+and from `VocelloExactAcceleratorShaders.bundle` only on a GPU with neural accelerators that pass the
+[start check](../../Packages/VocelloMetal4Core/README.md#exact-321-kernels).
 An explicit shader directory is a standalone test facility. A missing product
 library is a packaging failure. Do not add a runtime source compiler to a product.
 

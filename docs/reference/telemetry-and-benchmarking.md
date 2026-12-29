@@ -354,6 +354,7 @@ and artifacts stand, and the run stays local.
 |---|---|
 | `QWENVOICE_SUPPRESS_WARMUP=1` | Skips proactive prewarm/clone-priming so the first generation records its own **cold** load (`MacGenerationWarmupCoordinator`); use it for accurate Custom/Design cold rows in UI runs. App-process only. |
 | `QWENVOICE_METAL4_TIMING=feedback` or `counters` | Internal, gated single-take analysis. Collects submission spans, and on the iPhone `counters` adds sampled frame timestamps ([§6.7](#67-per-chunk-timeline-chunktimeline-streaming-only)). Excluded from history. |
+| `QWENVOICE_NEURAL_ACCELERATORS=off` | Mac app and CLI. Leaves the neural accelerators of the GPU out, so this Mac runs the kernels of a chip without them. The samples must stay the same. The note `metal4NeuralAccelerators` of an engine row says whether they ran. Excluded from history. |
 | `QWENVOICE_FORCE_MEMORY_CLASS=floor_8gb_mac` | Forces the device-memory tier (`NativeDeviceClassGate`), read in-process by whichever host runs the engine (the app or `vocello bench --force-class`), so constrained-tier code paths run for diagnostic comparison ([§7.6](#76-memory-and-pressure-interpretation)). Accepts the `NativeDeviceMemoryClass` raw values (`floor_8gb_mac`, `mid_16gb_mac`, `high_memory_mac`, `iphone_pro`) or the aliases `8gb`/`16gb`/`high`/`iphone`. Exploratory only. |
 | `QWENVOICE_SIMULATED_PHYSICAL_MEMORY_GB=8` | **Floor emulation on a larger Mac** (`NativeHostMemoryEmulation`, audit #11): the whole 8 GB machine (tier, footprint bands, Metal working set), not just the tier's policy. Exploratory only; see [§4.4](#44-floor-tier-forced-run). |
 | `QWENVOICE_BENCH_SEED_POLICY=cell-hash-v2` | **UI benchmark seed policy** (`BenchSeedPolicy`, audit #29; `cell-hash-v1` is the earlier derivation): every generation samples with the seed of the benchmark cell it measures (the first eight bytes of SHA-256 of `vocello-ui-bench-seed-v2`, or `-v1` under the earlier policy, NUL, the cell ID such as `custom/short/warm#1`), replacing a draft's pinned seed; the cell comes from `QWENVOICE_BENCH_SEED_CELLS` (a comma-separated launch schedule consumed one per generation, the iPhone lane) or else the benchmark's current-take file (macOS). Rows stamp `notes.samplingSeedPolicy`; the lane checkers and the history validator recompute each take's seed (`scripts/lib/bench_seed.py`) and the record names `run.seedPolicy`. `scripts/ui_test.sh <platform> benchmark` sets it by default (`--seed-policy generated` keeps random seeds). |
@@ -553,8 +554,8 @@ benchmark lane also hands to the app. A forced band trims or unloads, which fail
 qualification by design, so such a run is a band-path diagnostic that keeps its artifacts and
 publishes nothing.
 
-Floor emulation exercises the floor-tier policy, including one clone-prompt slot, a 0.6 s
-single-take interval floor, width one and a nominal 120 s idle timeout. It records observed
+Floor emulation exercises the floor-tier policy, including one clone-prompt slot, width one and a
+nominal 120 s idle timeout. Decoding steps are the same on every Mac. It records observed
 process footprint and Metal allocations. The compatibility cache limit is bookkeeping.
 The kernel still has
 16 GB: it cannot claim kernel memory pressure, compression, swap or the real Metal budget of an
@@ -2033,6 +2034,7 @@ these runs local and compare the same fixed-seed workload with the setting absen
   On the Mac it does the same as `feedback`, because the exact path does not time parts of a frame.
 - `metal4SubmissionProfile` holds at most 1,024 submissions, including the prompt and
   Mimi work within synthesis. The summary prints coverage and medians for each phase.
+  On the exact path a prompt of more than 128 rows is several submissions, so its `prefill` median is one part of it.
   Missing GPU feedback, missing requested counter readings or truncation leaves the
   diagnostic incomplete. A missing duration is never a zero-cost measurement.
 - For complete coverage the summary also reports gaps in the union of

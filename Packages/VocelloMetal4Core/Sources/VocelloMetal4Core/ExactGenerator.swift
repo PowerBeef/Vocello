@@ -126,7 +126,7 @@ final class ExactGenerator {
     }
 
     /// Builds the prompt and gives the first frame to the GPU.
-    func start(_ request: ExactPrompt.Request, seed: UInt64) throws {
+    func start(_ request: ExactPrompt.Request, seed: UInt64, progress: ExactProgress? = nil) throws {
         stop()
         ended = false
         let start = try prompt.build(request)
@@ -142,7 +142,7 @@ final class ExactGenerator {
                     random: ExactRandomState(seed: seed), text: text,
                     lastText: start.following.count / engine.configuration.hiddenSize, residency: set
                 )
-                if settings.maximumFrames > 0 { try submit(start) }
+                if settings.maximumFrames > 0 { try submit(start, progress: progress) }
             }
         } catch {
             stop()
@@ -213,7 +213,7 @@ final class ExactGenerator {
     // MARK: - One frame
 
     /// Gives the next frame to the GPU. Only the first one has a prompt.
-    private func submit(_ start: ExactPrompt.Output? = nil) throws {
+    private func submit(_ start: ExactPrompt.Output? = nil, progress: ExactProgress? = nil) throws {
         guard var take else { return }
         let slot = slots[take.submitted % slots.count], rowBytes = engine.configuration.hiddenSize * 2
         slot.bits.write((0 ... predictor.passes).map { _ in take.random.next() })
@@ -226,7 +226,8 @@ final class ExactGenerator {
         )
         let text = take.text.gpuAddress + UInt64(min(take.submitted, take.lastText) * rowBytes)
         let ticket = try talker.submit(
-            start?.embeddings, rows: start?.rows ?? 1, slot.parameters, retainedBuffers: fixed + predictor.buffers + [take.text]
+            start?.embeddings, rows: start?.rows ?? 1, slot.parameters,
+            retainedBuffers: fixed + predictor.buffers + [take.text], progress: progress
         ) { pass, hidden, logits in
             let first = slot.codes.gpuAddress, table = prompt.firstCodes.address
             pass.run(copyRow, [zero, hidden, predictor.input])

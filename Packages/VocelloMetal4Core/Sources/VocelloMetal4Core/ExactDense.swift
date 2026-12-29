@@ -8,9 +8,10 @@ import Metal
 /// `[outputs, inputs]`, except the mel filters, which are not transposed.
 struct ExactDenseProduct {
     private let product: ExactDispatch
+    /// Adds the parts that a split product left on the accelerators.
     private let sum: ExactDispatch?
-    private let choice: ExactKernelRules.DenseProduct
-    /// Space the parts of a split product need.
+    private let isVector: Bool
+    /// Space these parts need.
     let partBytes: Int
 
     /// `rows` may be a tile of a larger product. MLX chose from the whole one, so
@@ -19,7 +20,7 @@ struct ExactDenseProduct {
         _ library: ExactKernelLibrary, _ parameters: ExactParameters, _ choice: ExactKernelRules.DenseProduct,
         rows: Int, inputs: Int, outputs: Int, biased: Bool, transposed: Bool = true
     ) throws {
-        self.choice = choice
+        isVector = choice == .vector
         let (m, n, k) = (Int32(rows), Int32(outputs), Int32(inputs))
         let order = transposed ? "nt" : "nn", weightRow = transposed ? k : n
         switch choice {
@@ -28,7 +29,7 @@ struct ExactDenseProduct {
             let none = try parameters.add(Int64(0)), one = try parameters.add(Int32(1))
             let unit = try parameters.add(Float(1))
             product = try ExactDispatch(
-                library.pipeline("gemv_float32_bm4_bn1_sm1_sn32_tm4_tn4_nc0_axpby\(biased ? 1 : 0)"),
+                library.pipeline("gemv_float32_bm4_bn1_sm1_sn32_tm4_tn4_nc0_axpby\(biased ? 1 : 0)", threads: nil),
                 [
                     (4, try parameters.add(k)), (5, try parameters.add(n)), (6, try parameters.add(k)),
                     (7, unit), (8, unit), (9, one), (10, one), (11, none), (12, none), (13, none), (14, one),
@@ -36,24 +37,47 @@ struct ExactDenseProduct {
                 groups: ((outputs + 15) / 16, 1, 1), per: (32, 1, 4)
             )
             (sum, partBytes) = (nil, 0)
-        case .whole(let rowBlock, let inputBlock):
-            let down = (rows + rowBlock - 1) / rowBlock
-            (product, sum, partBytes) = (try whole(
-                "nax_", (rowBlock, 128, inputBlock), across: 4,
-                swizzle: library.rules.usesLargeProductBlocks ? 2 : down <= 3 ? 0 : 1
-            ), nil, 0)
-        case .steelWhole(let rowBlock, let outputBlock, let inputBlock):
-            (product, sum, partBytes) = (
-                try whole("", (rowBlock, outputBlock, inputBlock), across: 2, swizzle: 0), nil, 0
+        case _ where !library.usesAccelerators:
+            // This kernel adds the parts itself.
+            let parts = choice.parts(of: inputs)
+            product = try ExactDispatch(
+                library.pipeline("vocello_exact_product", [.flag(0, biased), .flag(1, transposed)], threads: nil),
+                [(4, try parameters.add([m, n, k, Int32(parts.size), Int32(parts.count)]))],
+                groups: (outputs / 32, (rows + 31) / 32, 1), per: (64, 1, 1)
             )
+            (sum, partBytes) = (nil, 0)
+        case .whole:
+            let across = (outputs + 127) / 128, down = (rows + 127) / 128, swizzle = down <= 3 ? 0 : 1
+            let area = Int64(rows * outputs)
+            var fixed = [(4, try parameters.add([
+                m, n, k, k, weightRow, n, Int32(across), Int32(down), 0, 0, 0, 0,
+                Int32(truncatingIfNeeded: area), Int32(truncatingIfNeeded: area >> 32),
+                Int32(swizzle), Int32(inputs / 512), 1, 0,
+            ]))]
+            if biased {
+                let one = Int32(bitPattern: Float(1).bitPattern)
+                fixed.append((5, try parameters.add([Int32(0), 1, 0, 0, one, one])))
+            }
+            product = try ExactDispatch(
+                library.pipeline(
+                    "steel_gemm_fused_nax_\(order)_float32_float32_bm128_bn128_bk512_wm4_wn4",
+                    [
+                        .flag(10, false), .flag(100, biased), .flag(110, false), .flag(200, rows.isMultiple(of: 128)),
+                        .flag(201, outputs.isMultiple(of: 128)), .flag(202, inputs.isMultiple(of: 512)),
+                    ],
+                    threads: nil
+                ),
+                fixed, groups: (across << swizzle, (down + (1 << swizzle) - 1) >> swizzle, 1), per: (32, 4, 4)
+            )
+            (sum, partBytes) = (nil, 0)
         case .split(let block, let inputBlock, let part):
             let across = (outputs + block - 1) / block, down = (rows + block - 1) / block
-            let count = (inputs + part - 1) / part, swizzle = down <= 3 ? 0 : 1
+            let count = choice.parts(of: inputs).count, swizzle = down <= 3 ? 0 : 1
             let groups = (across << swizzle) * ((down + (1 << swizzle) - 1) >> swizzle) * count
             product = try ExactDispatch(
                 library.pipeline(
                     "steel_gemm_splitk_nax_\(order)_float32_float32_bm\(block)_bn\(block)_bk\(inputBlock)_wm\(block / 32)_wn\(block / 32)",
-                    [.flag(200, rows.isMultiple(of: block)), .flag(201, outputs.isMultiple(of: block))]
+                    [.flag(200, rows.isMultiple(of: block)), .flag(201, outputs.isMultiple(of: block))], threads: nil
                 ),
                 [(3, try parameters.add([
                     m, n, k, k, weightRow, n, Int32(across), Int32(down), Int32(count), m * n, Int32(part),
@@ -61,56 +85,6 @@ struct ExactDenseProduct {
                 ]))],
                 groups: (groups, 1, 1), per: (32, block / 32, block / 32)
             )
-            (sum, partBytes) = (try total(count), count * rows * outputs * 4)
-        case .steelSplit(let rowBlock, let outputBlock, let count):
-            let across = (outputs + outputBlock - 1) / outputBlock, down = (rows + rowBlock - 1) / rowBlock
-            let steps = inputs / 16 / count
-            let even = rows.isMultiple(of: rowBlock) && outputs.isMultiple(of: outputBlock)
-            product = try ExactDispatch(
-                library.pipeline(
-                    "steel_gemm_splitk_\(order)_float32_float32_bm\(rowBlock)_bn\(outputBlock)_bk16_wm2_wn2"
-                        + "_MN_\(even ? "t" : "n")aligned_K_\(inputs.isMultiple(of: 16) ? "t" : "n")aligned"
-                ),
-                [(3, try parameters.add([
-                    m, n, k, k, weightRow, n, Int32(across), Int32(down), Int32(count), m * n, Int32(steps * 16),
-                    0, Int32(steps),
-                ]))],
-                groups: (across, down, count), per: (32, 2, 2)
-            )
-            (sum, partBytes) = (try total(count), count * rows * outputs * 4)
-        }
-
-        /// One product over the whole input, with `across` SIMD groups along a tile's outputs.
-        func whole(
-            _ family: String, _ block: (rows: Int, outputs: Int, inputs: Int), across lanes: Int, swizzle: Int
-        ) throws -> ExactDispatch {
-            let across = (outputs + block.outputs - 1) / block.outputs, down = (rows + block.rows - 1) / block.rows
-            let area = Int64(rows * outputs), height = block.rows / 32
-            var fixed = [(4, try parameters.add([
-                m, n, k, k, weightRow, n, Int32(across), Int32(down), 0, 0, 0, 0,
-                Int32(truncatingIfNeeded: area), Int32(truncatingIfNeeded: area >> 32),
-                Int32(swizzle), Int32(inputs / block.inputs), 1, 0,
-            ]))]
-            if biased {
-                let one = Int32(bitPattern: Float(1).bitPattern)
-                fixed.append((5, try parameters.add([Int32(0), 1, 0, 0, one, one])))
-            }
-            return try ExactDispatch(
-                library.pipeline(
-                    "steel_gemm_fused_\(family)\(order)_float32_float32"
-                        + "_bm\(block.rows)_bn\(block.outputs)_bk\(block.inputs)_wm\(height)_wn\(lanes)",
-                    [
-                        .flag(10, false), .flag(100, biased), .flag(110, false),
-                        .flag(200, rows.isMultiple(of: block.rows)), .flag(201, outputs.isMultiple(of: block.outputs)),
-                        .flag(202, inputs.isMultiple(of: block.inputs)),
-                    ]
-                ),
-                fixed, groups: (across << swizzle, (down + (1 << swizzle) - 1) >> swizzle, 1), per: (32, lanes, height)
-            )
-        }
-
-        /// The sum of the parts of a split product.
-        func total(_ count: Int) throws -> ExactDispatch {
             var fixed = [
                 (2, try parameters.add(Int32(count))), (3, try parameters.add(m * n)), (4, try parameters.add(n)),
             ]
@@ -118,10 +92,11 @@ struct ExactDenseProduct {
                 let unit = try parameters.add(Float(1))
                 fixed += [(6, try parameters.add(Int32(0))), (7, try parameters.add(Int32(1))), (8, unit), (9, unit)]
             }
-            return try ExactDispatch(
+            sum = try ExactDispatch(
                 library.pipeline("steel_gemm_splitk_accum_float32_float32\(biased ? "_axbpy" : "")"), fixed,
                 threads: (outputs, rows, 1), per: (32, 8, 1)
             )
+            partBytes = count * rows * outputs * 4
         }
     }
 
@@ -129,16 +104,13 @@ struct ExactDenseProduct {
     func encode(_ pass: ExactPass, x: UInt64, weight: UInt64, bias: UInt64?, out: UInt64, parts: UInt64) {
         // The kernels leave the bias argument unread when the layer has none.
         let bias = bias ?? x
-        switch choice {
-        case .vector:
-            pass.run(product, [weight, x, bias, out])
-        case .whole, .steelWhole:
-            pass.run(product, [x, weight, bias, out])
-        case .split, .steelSplit:
+        if let sum {
             pass.run(product, [x, weight, parts])
             pass.barrier()
             // The fixed parameters replace arguments 2 to 4.
-            if let sum { pass.run(sum, [parts, out, bias, bias, bias, bias]) }
+            pass.run(sum, [parts, out, bias, bias, bias, bias])
+        } else {
+            pass.run(product, (isVector ? [weight, x] : [x, weight]) + [bias, out])
         }
         pass.barrier()
     }
@@ -150,7 +122,7 @@ extension ExactLayerBuilder {
     func convolution(
         rows: Int, inputs: Int, outputs: Int, taps: Int, dilation: Int = 1, stride: Int = 1, whole: Int? = nil
     ) throws -> ExactDispatch {
-        let block = try library.rules.convolutionBlocks(rows: whole ?? rows, inputs: inputs, outputs: outputs)
+        let block = try ExactKernelRules.convolutionBlocks(rows: whole ?? rows, inputs: inputs, outputs: outputs)
         let source = (rows - 1) * stride + (taps - 1) * dilation + 1
         let (c, o, step) = (Int32(inputs), Int32(outputs), Int32(inputs * dilation))
         let shape: [Int32] = [
@@ -170,7 +142,8 @@ extension ExactLayerBuilder {
         return try ExactDispatch(
             library.pipeline(
                 "implicit_gemm_conv_2d_float32_bm\(block.rows)_bn\(block.outputs)_bk16_wm\(tall)_wn\(wide)"
-                    + (inputs == 1 ? "_channel_1_filter_l" : "_channel_l_filter_s")
+                    + (inputs == 1 ? "_channel_1_filter_l" : "_channel_l_filter_s"),
+                threads: nil
             ),
             [(3, try parameters.add(shape)), (4, try parameters.add(tiles))],
             groups: (across, down, 1), per: (32, wide, tall)
@@ -197,7 +170,7 @@ extension ExactLayerBuilder {
         let threads = width <= 512 ? 32 : width <= 1_024 ? 128 : min(1_024, ((width + 3) / 4 + 31) / 32 * 32)
         if width > 64, rows >= 32 {
             return try ExactDispatch(
-                library.pipeline("row_reduce_simple_sumfloat32"),
+                library.pipeline("row_reduce_simple_sumfloat32", threads: 1_024),
                 [(2, try parameters.add(UInt64(width))), (3, try parameters.add(Int64(rows)))],
                 threads: (threads, (rows + 3) / 4, 1), per: (threads, 1, 1)
             )
@@ -211,22 +184,21 @@ extension ExactLayerBuilder {
         // One thread adds a narrow row from its first value to its last.
         guard width > 64 else {
             return try ExactDispatch(
-                library.pipeline("row_reduce_small_1_reduce_sumfloat32"), reduction,
+                library.pipeline("row_reduce_small_1_reduce_sumfloat32", threads: 1_024), reduction,
                 threads: (rows, 1, 1), per: (min(rows, 1_024), 1, 1)
             )
         }
         return try ExactDispatch(
-            library.pipeline("row_reduce_looped_1_reduce_sumfloat32"), reduction,
+            library.pipeline("row_reduce_looped_1_reduce_sumfloat32", threads: 1_024), reduction,
             threads: (threads, rows, 1), per: (threads, 1, 1)
         )
     }
 
     /// The place of the smallest value of each FP32 row, from `[rows, width]`.
     func smallest(rows: Int, width: Int) throws -> ExactDispatch {
-        let state = try library.pipeline("argmin_float32")
-        let threads = (min((width + 3) / 4, state.maxTotalThreadsPerThreadgroup) + 31) / 32 * 32
+        let threads = min(1_024, ((width + 3) / 4 + 31) / 32 * 32)
         return try ExactDispatch(
-            state,
+            library.pipeline("argmin_float32", threads: 1_024),
             [
                 (2, try parameters.add(Int32(rows))), (3, try parameters.add(Int64(width))),
                 (4, try parameters.add(Int64(1))), (5, try parameters.add(UInt64(1))),
@@ -238,11 +210,13 @@ extension ExactLayerBuilder {
 
     /// The softmax of each FP32 row, from `[rows, width]`, bound as input and output.
     func softmax(rows: Int, width: Int) throws -> ExactDispatch {
-        let block = width <= 4_096
-        let state = try library.pipeline(block ? "block_softmax_float32" : "looped_softmax_float32")
-        let threads = block ? ((width + 3) / 4 + 31) / 32 * 32 : state.maxTotalThreadsPerThreadgroup
+        // The size of the group decides which values are added first. For a long row MLX took the largest
+        // that the GPU allowed, 1,024 on the one of the reference.
+        let block = width <= 4_096, largest = 1_024
+        let threads = block ? ((width + 3) / 4 + 31) / 32 * 32 : largest
         return try ExactDispatch(
-            state, [(2, try parameters.add(Int32(width)))], threads: (rows * threads, 1, 1), per: (threads, 1, 1)
+            library.pipeline(block ? "block_softmax_float32" : "looped_softmax_float32", threads: largest),
+            [(2, try parameters.add(Int32(width)))], threads: (rows * threads, 1, 1), per: (threads, 1, 1)
         )
     }
 }

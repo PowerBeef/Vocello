@@ -1,5 +1,5 @@
-// Quantized products of shipped 3.2.1, compiled from MLX's own kernels.
-// MLX picks one of these from the row count, shape and GPU; see ExactKernelRules.
+// Quantized products that 3.2.1 made without the neural accelerators, compiled from MLX's own kernels.
+// MLX picks one of these from the row count and shape; see ExactKernelRules.
 #include "../Upstream/utils.h"
 #include "../Upstream/steel/gemm/gemm.h"
 #include "../Upstream/quantized_utils.h"
@@ -15,9 +15,7 @@
                      affine_qmv_fast, bfloat16_t, 64, bits, 0, 0, 4) \
   exact_wide(bits, 2) exact_wide(bits, 3) exact_wide(bits, 4) exact_wide(bits, 5) \
   instantiate_kernel("affine_qmm_t_splitk_bfloat16_t_gs_64_b_" #bits "_alN_true", \
-                     affine_qmm_t_splitk, bfloat16_t, 64, bits, 1) \
-  instantiate_kernel("affine_qmm_t_bfloat16_t_gs_64_b_" #bits "_alN_true_batch_0", \
-                     affine_qmm_t, bfloat16_t, 64, bits, 1, 0)
+                     affine_qmm_t_splitk, bfloat16_t, 64, bits, 1)
 
 exact_quantized(4)
 exact_quantized(8)

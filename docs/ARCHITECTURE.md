@@ -171,8 +171,8 @@ for the exact link graph.)
 | `QwenVoiceCore` | framework.static | iOS + macOS | `QwenVoiceCore` | `com.qwenvoice.core` | **Engine core**: `TTSEngine` protocol, `MLXTTSEngine` host coordinator, `Metal4GenerationBridge`, `Metal4SpeechEngineActor`, `Metal4TokenizerLoader`, generation semantics, memory policy, telemetry. |
 | `QwenVoiceBackendCore` | framework.static | iOS + macOS | `QwenVoiceBackendCore` | `com.qwenvoice.backend-core` | Backend provenance, generation defaults and policy vocabulary, finish reason, and the minimal synthesis abstraction. Metal 4 loading, synthesis, and codecs live in `QwenVoiceCore` and `VocelloMetal4Core`. |
 | `VocelloMetal4Shaders` | bundle | iOS + macOS | `VocelloMetal4Shaders` | `com.qwenvoice.metal4.shaders` | Ahead-of-time compiled Metal 4 shader library (`VocelloMetal4Shaders.bundle/default.metallib`) built from `Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Shaders/*.metal`; ships zero raw `.metal` source files in release bundles (Guideline 2.5.19). |
-| `VocelloExactShaders` | bundle | macOS | `VocelloExactShaders` | `com.qwenvoice.exact-shaders` | MLX's own kernels for the [exact 3.2.1 path](#exact-321-path), compiled ahead of time from `ExactKernels/Base` for 26.0. In the macOS app, the CLI and `VocelloCoreTests`. |
-| `VocelloExactAcceleratorShaders` | bundle | macOS | `VocelloExactAcceleratorShaders` | `com.qwenvoice.exact-accelerator-shaders` | The neural accelerator kernels of that path, from `ExactKernels/Accelerator`, built for 26.2. In the same products. The engine opens it only on a GPU and system where 3.2.1 used the accelerators. |
+| `VocelloExactShaders` | bundle | macOS | `VocelloExactShaders` | `com.qwenvoice.exact-shaders` | MLX's own kernels for the [exact 3.2.1 path](#exact-321-path), and ordinary kernels that give the bits of the neural accelerators, compiled ahead of time from `ExactKernels/Base` for 26.0. In the macOS app, the CLI and `VocelloCoreTests`. |
+| `VocelloExactAcceleratorShaders` | bundle | macOS | `VocelloExactAcceleratorShaders` | `com.qwenvoice.exact-accelerator-shaders` | The neural accelerator kernels of that path, from `ExactKernels/Accelerator`, built for 26.2. In the same products. The engine opens it only on a GPU and system where 3.2.1 used the accelerators, and uses it only if they add as those of the M6 do. |
 | `VocelloSharedPolicies` | framework.static | iOS + macOS | `VocelloSharedPolicies` | `com.qwenvoice.shared-policies` | Pure platform-neutral runtime-release, generation-ownership, Studio attempt-authority, foreground-exit, retry-policy, handoff and notification types compiled once instead of 4-5x by path across `QwenVoice`, `VocelloiOS`, `VocelloDesktopCore`, `VocelloCoreTests` and `VocelloiOSLogicTests` (P2-3 / DW-03). |
 | `VocelloiOSPolicies` | framework.static | iOS + macOS | `VocelloiOSPolicies` | `com.qwenvoice.ios-policies` | Thirteen pure iOS-only policy files (startup recovery/reliability, download admission/cancellation/progress mapping, storage protection, device eligibility, export access/purchase state, audio session, Studio draft persistence, leftover-audio analysis, attribution manifest) linked only by `VocelloiOS`, `VocelloCoreTests` and `VocelloiOSLogicTests` with zero link on `QwenVoice` or `VocelloCLI` (Wave 4 / DW-03). |
 | `VocelloCoreTests` | bundle.unit-test | macOS | `VocelloCoreTests` | `com.qwenvoice.core.tests` | Core semantics, typed telemetry compatibility, atomic/readable output contracts, the host-runnable iOS policy assertions from `Tests/VocelloiOSLogicTests`, which this target also compiles, and the shared orchestrators compiled by path (engine store over a fake engine, Studio coordinator, History database service, export gate, iPhone model inventory, long-form coordinator and runner). |
@@ -493,12 +493,13 @@ is a typed request refusal.
 #### Exact 3.2.1 path
 
 The Mac app and the CLI speak through a path that reproduces 3.2.1's arithmetic for
-[R400-10](ROADMAP.md): the same request and seed give the samples of 3.2.1 on the same kind of chip.
-[One reference for every chip](reference/claude-takeover-plan.md#one-reference-for-every-chip) is decided and not built yet.
+[R400-10](ROADMAP.md): the same request, model and seed give the samples of 3.2.1 on a Mac with neural accelerators, the
+[one reference for every chip](reference/claude-takeover-plan.md#one-reference-for-every-chip). A GPU without them runs
+ordinary kernels that give the same bits. One Mac has confirmed both ways.
 `ExactSynthesizer` takes the requests of `Metal4Qwen3Synthesizer` and gives its results, so the actor
 and the bridge are shared with iOS. `ExactGenerator` builds the prompt of any mode with `ExactPrompt`, then runs
 `ExactTalker`, `ExactPredictor` and `ExactSampler` until the end token. It keeps BF16 activations and
-cache, draws with Threefry and picks each kernel as MLX did (`ExactKernelRules`). It shares the mapped
+cache, draws with Threefry and makes the kernel choices of the reference (`ExactKernelRules`). It shares the mapped
 weights, runtime and submission rules of the first path.
 
 `ExactSpeakerEncoder` and `ExactMimiEncoder` analyse a new voice sample in FP32.

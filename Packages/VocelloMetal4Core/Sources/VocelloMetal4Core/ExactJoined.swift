@@ -54,14 +54,14 @@ extension ExactLayerBuilder {
         rows: Int, inputs: Int, outputs: Int, taps: Int, dilation: Int, finish: ExactFinish
     ) throws -> ExactDispatch {
         // This refuses shapes that MLX gave to other kernels.
-        _ = try library.rules.convolutionBlocks(rows: rows, inputs: inputs, outputs: outputs)
+        _ = try ExactKernelRules.convolutionBlocks(rows: rows, inputs: inputs, outputs: outputs)
         guard inputs.isMultiple(of: 16), outputs.isMultiple(of: 16), (1 ... 7).contains(taps), dilation > 0 else {
             throw Metal4Error.invalidInput("Exact kernels do not support this convolution.")
         }
         // A SIMD group computes 32 rows. Several of them read a long filter faster together.
         let sharing = taps > 1 && rows > 32 ? 4 : 1
         return try ExactDispatch(
-            library.pipeline("vocello_exact_convolve\(sharing > 1 ? "_shared" : "")", finish.constants),
+            library.pipeline("vocello_exact_convolve\(sharing > 1 ? "_shared" : "")", finish.constants, threads: nil),
             [(7, try parameters.add([rows, outputs, inputs, taps, dilation].map(Int32.init)))],
             groups: (outputs / 16, (rows + 32 * sharing - 1) / (32 * sharing), 1), per: (32 * sharing, 1, 1)
         )
@@ -74,27 +74,26 @@ extension ExactLayerBuilder {
         _ layer: ExactUpsampling, rows: Int, counted: Int, finish: ExactFinish
     ) throws -> ExactDispatch {
         let (inputs, outputs, taps, stride) = (layer.inputs, layer.outputs, layer.taps, layer.stride)
-        let accelerated = library.rules.usesAccelerator
         // The short filters of a file are read where they are, like the ordered ones.
         let isShared = !layer.isOrdered && taps > stride
+        // For a stride of two, a shared kernel has fewer threads than rows to read.
         guard rows > 0, counted > 0, inputs.isMultiple(of: 32), outputs.isMultiple(of: 32),
-              stride > 1, taps == stride || taps == 2 * stride, !isShared || stride <= 8 else {
+              stride > 1, taps == stride || taps == 2 * stride, !isShared || (3 ... 8).contains(stride) else {
             throw Metal4Error.invalidInput("Exact kernels do not support this upsampling.")
         }
-        let parts = try library.rules.denseProduct(
-            rows: (counted - 1) * stride + taps, inputs: taps * inputs, outputs: outputs, transposed: true
+        let parts = try ExactKernelRules.denseProduct(
+            rows: (counted - 1) * stride + taps, inputs: taps * inputs, outputs: outputs
         ).parts(of: taps * inputs)
-        // Without the accelerators the rules can cut a narrow input into more parts than it has blocks.
-        guard parts.size > 0 else {
-            throw Metal4Error.invalidInput("Exact kernels do not support this upsampling.")
-        }
         let constant = isShared ? ExactKernelLibrary.Constant.flag(4, layer.takesBothRows(parts)) : .flag(3, layer.isOrdered)
+        let accelerated = library.usesAccelerators
         let name = "vocello_exact_upsample" + (isShared ? "_shared" : "") + (accelerated ? "_accelerated" : "")
+        // A threadgroup makes 32 rows of one phase, or of all phases when these share the filter.
+        let wide = isShared ? (accelerated ? 16 : 8) : 32
+        let threads = isShared ? (accelerated ? 32 : 16) * stride : accelerated ? 32 : 64
         return try ExactDispatch(
-            library.pipeline(name, finish.constants + [constant]),
+            library.pipeline(name, finish.constants + [constant], threads: nil),
             [(7, try parameters.add([rows, outputs, inputs, taps, stride, parts.size, parts.count].map(Int32.init)))],
-            groups: (outputs / (accelerated && !isShared ? 32 : 16), (rows + 31) / 32, isShared ? 1 : stride),
-            per: (isShared ? 32 * stride : 32, 1, 1)
+            groups: (outputs / wide, (rows + 31) / 32, isShared ? 1 : stride), per: (threads, 1, 1)
         )
     }
 }

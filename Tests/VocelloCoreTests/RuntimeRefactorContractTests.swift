@@ -4,22 +4,6 @@ import VocelloQwen3Core
 import XCTest
 
 final class RuntimeRefactorContractTests: XCTestCase {
-    /// The steps in which 3.2.1 decoded. Others change the samples.
-    func testCurrentConstrainedTierChunkDefaultsRemainExact() {
-        for (mode, later) in [(GenerationMode.custom, 7), (.design, 14), (.clone, 14)] {
-            XCTAssertEqual(
-                StreamChunkPolicy.currentConstrainedTierDefault(for: mode),
-                StreamChunkPolicy(
-                    firstCodecFrames: 7,
-                    laterCodecFrames: later,
-                    pendingFrameLimit: later,
-                    materializationLeadSteps: 0,
-                    evaluationPolicy: .full
-                )
-            )
-        }
-    }
-
     /// This Mac runs only its own rule. The iPhone's engine doubles the later steps for every mode.
     func testLaterStepsOfBothPlatforms() {
         XCTAssertTrue(StreamChunkPolicy.keepsStepsOf321)
@@ -60,25 +44,22 @@ final class RuntimeRefactorContractTests: XCTestCase {
         }
     }
 
-    /// The Mac engine decodes only in the steps of 3.2.1 and refuses every other first step. The app and
-    /// most commands name the interval of the app. `vocello bench` names none.
-    func testEveryMacStartsWithAStepOf321() {
-        let steps: [(NativeDeviceMemoryClass, named: Int, unnamed: Int)] = [
-            (.floor8GBMac, 7, 7), (.mid16GBMac, 4, 5), (.highMemoryMac, 4, 5),
-        ]
-        for (device, named, unnamed) in steps {
+    /// The Mac engine decodes only in the steps of 3.2.1 and refuses every other first step, so its memory has
+    /// no say in them. The iPhone takes longer ones. The apps and most commands name the interval of the app.
+    /// `vocello bench` names none.
+    func testFirstStepsOfBothPlatforms() {
+        for (as321, named, unnamed) in [(true, 4, 5), (false, 7, 7)] {
             for (interval, expected) in [(GenerationSemantics.appStreamingInterval, named), (nil, unnamed)] as [(Double?, Int)] {
                 let request = GenerationRequest(
                     mode: .custom, modelID: "pro_custom", text: "Words", outputPath: "/private/output.wav", shouldStream: true,
                     streamingInterval: interval, payload: .custom(speakerID: "aiden", deliveryStyle: nil)
                 )
-                let policy = NativeMemoryPolicyResolver.policy(deviceClass: device, mode: .custom, isBatch: false)
                 let first = StreamChunkPolicy.currentShippingDefault(
                     for: .custom, effectiveStreamingInterval: NativeMemoryPolicyResolver.effectiveStreamingInterval(
-                        requested: interval, request: request, policy: policy
+                        requested: interval, request: request, as321: as321
                     )
                 ).firstCodecFrames
-                XCTAssertEqual(first, expected, "\(device), interval \(String(describing: interval))")
+                XCTAssertEqual(first, expected, "as 3.2.1 \(as321), interval \(String(describing: interval))")
             }
         }
     }
@@ -240,7 +221,7 @@ final class RuntimeRefactorContractTests: XCTestCase {
                 repetitionPenalty: 1.05,
                 maximumCodecTokens: 2_048
             ),
-            chunking: .currentConstrainedTierDefault(for: conditioning.mode),
+            chunking: .currentShippingDefault(for: conditioning.mode, effectiveStreamingInterval: 0.6),
             memory: RuntimeMemoryPolicy(
                 tier: .floor8GBMac,
                 clearCacheAfterGeneration: true,

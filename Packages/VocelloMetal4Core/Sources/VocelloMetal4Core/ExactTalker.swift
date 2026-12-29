@@ -19,6 +19,9 @@ final class ExactTalker {
     }
 
     static let cacheStep = 128
+    /// The rows that one submission takes through all layers. A longer prompt gets several, each with a part of
+    /// the layers, because the system stops GPU work that runs for many seconds, and an old GPU is slow.
+    private static let rowsAtOnce = 128
 
     private let engine: Metal4TalkerEngine
     private let library: ExactKernelLibrary
@@ -127,20 +130,23 @@ final class ExactTalker {
     /// - Parameters:
     ///   - embeddings: BF16 rows, or nil for the one that the submission before this wrote.
     ///   - parameters: used by this pass alone until it has finished.
+    ///   - progress: asked between the submissions of a long prompt whether to go on.
     ///   - then: encodes what follows the pass in the same submission, from the addresses of
     ///     the last row's final state and codec scores.
     func submit(
         _ embeddings: [UInt16]?, rows: Int, _ parameters: ExactParameters,
-        retainedBuffers: [any MTLBuffer], then: (ExactPass, _ hidden: UInt64, _ logits: UInt64) -> Void
+        retainedBuffers: [any MTLBuffer], progress: ExactProgress? = nil,
+        then: (ExactPass, _ hidden: UInt64, _ logits: UInt64) -> Void
     ) throws -> Metal4Runtime.SubmissionTicket {
         try submit(
-            embeddings, rows: rows, parameters, temporaryBuffers: [], retainedBuffers: retainedBuffers, then: then
+            embeddings, rows: rows, parameters, temporaryBuffers: [], retainedBuffers: retainedBuffers,
+            progress: progress, then: then
         ).ticket
     }
 
     private func submit(
         _ embeddings: [UInt16]?, rows: Int, _ parameters: ExactParameters,
-        temporaryBuffers: [any MTLBuffer], retainedBuffers: [any MTLBuffer],
+        temporaryBuffers: [any MTLBuffer], retainedBuffers: [any MTLBuffer], progress: ExactProgress? = nil,
         then: (ExactPass, _ hidden: UInt64, _ logits: UInt64) -> Void
     ) throws -> (ticket: Metal4Runtime.SubmissionTicket, work: Workspace) {
         let shape = engine.configuration, keys = offset + rows
@@ -163,26 +169,38 @@ final class ExactTalker {
         let work = try rows == 1 ? row.work : Workspace(runtime, shape, rows: rows, step: step)
         if let embeddings { work.state.write(embeddings) }
 
-        let ticket = try runtime.submitAsync(
-            temporaryBuffers: temporaryBuffers + plan.buffers + (rows == 1 ? [] : work.buffers),
-            retainedBuffers: retainedBuffers + fixed + [engine.mapped.buffer] + cache.keys + cache.values,
-            chain: chain, phase: rows == 1 ? .decode : .prefill
-        ) { encoder, table in
-            let pass = ExactPass(encoder: encoder, table: table)
-            encode(pass, plan: plan, work: work)
-            then(
-                pass, work.norm.gpuAddress + UInt64((rows - 1) * shape.hiddenSize * 2),
-                work.logits.gpuAddress + UInt64((rows - 1) * shape.vocabSize * 2)
-            )
+        let layers = engine.talkerLayers.count, share = max(1, layers * Self.rowsAtOnce / max(rows, Self.rowsAtOnce))
+        func submit(_ part: Range<Int>) throws -> Metal4Runtime.SubmissionTicket {
+            try runtime.submitAsync(
+                temporaryBuffers: temporaryBuffers + plan.buffers + (rows == 1 ? [] : work.buffers),
+                retainedBuffers: retainedBuffers + fixed + [engine.mapped.buffer] + cache.keys + cache.values,
+                chain: chain, phase: rows == 1 ? .decode : .prefill
+            ) { encoder, table in
+                let pass = ExactPass(encoder: encoder, table: table)
+                encode(pass, plan: plan, work: work, layers: part)
+                guard part.upperBound == layers else { return }
+                then(
+                    pass, work.norm.gpuAddress + UInt64((rows - 1) * shape.hiddenSize * 2),
+                    work.logits.gpuAddress + UInt64((rows - 1) * shape.vocabSize * 2)
+                )
+            }
         }
+        var first = 0
+        while first + share < layers {
+            _ = try submit(first ..< first + share)
+            first += share
+            if let progress { try progress.check() } else { try Task.checkCancellation() }
+        }
+        let ticket = try submit(first ..< layers)
         offset = keys
         return (ticket, work)
     }
 
     // MARK: - Encoding
 
-    /// Ends with a barrier.
-    private func encode(_ pass: ExactPass, plan: Plan, work: Workspace) {
+    /// The first part of the layers begins with the rotary phase and the last one ends with the scores. Ends
+    /// with a barrier.
+    private func encode(_ pass: ExactPass, plan: Plan, work: Workspace, layers: Range<Int>) {
         let step = plan.step
         func barrier() { pass.barrier() }
         func run(_ dispatch: ExactDispatch, _ buffers: [any MTLBuffer]) { pass.run(dispatch, buffers.map(\.gpuAddress)) }
@@ -197,9 +215,9 @@ final class ExactTalker {
             pass.products(list.map { ($0.0, $0.1, x: $0.x.gpuAddress, out: $0.out.gpuAddress, parts: $0.parts?.gpuAddress) })
         }
 
-        run(plan.rotaryTable, [inverseFrequencies, work.cosine, work.sine])
-        for (index, layer) in engine.talkerLayers.enumerated() {
-            let keys = cache.keys[index], values = cache.values[index]
+        if layers.lowerBound == 0 { run(plan.rotaryTable, [inverseFrequencies, work.cosine, work.sine]) }
+        for index in layers {
+            let layer = engine.talkerLayers[index], keys = cache.keys[index], values = cache.values[index]
             norm(step.stateNorm, layer.inputNorm, work.state, work.norm)
             barrier()
             products([
@@ -244,6 +262,7 @@ final class ExactTalker {
             run(step.add, [work.state, work.projected, work.state])
             barrier()
         }
+        guard layers.upperBound == engine.talkerLayers.count else { return }
         norm(step.stateNorm, engine.talkerNorm, work.state, work.norm)
         barrier()
         products([(step.head, engine.codecHead, work.norm, work.logits, work.partsA)])
@@ -308,7 +327,7 @@ extension ExactTalker {
             self.step = step
             rotaryTable = try ExactDispatch(
                 library.pipeline("vocello_exact_rotary_table"),
-                [(3, try parameters.add([UInt32(keys - rows), UInt32(dim / 2), library.rules.phaseFactorMask(rows: rows)]))],
+                [(3, try parameters.add([UInt32(keys - rows), UInt32(dim / 2), ExactKernelRules.phaseFactorMask(rows: rows)]))],
                 threads: (dim, rows, 1), per: (dim, 1, 1)
             )
             let cached = try layers.layout(keyHeads, dim, stride: capacity, first: keys - rows)
@@ -320,11 +339,10 @@ extension ExactTalker {
                 threads: (dim, rows, keyHeads), per: (dim, 1, 1)
             )
 
-            let mask = rows > 1 ? try ExactLayerBuilder.causalMask(talker.runtime, rows: rows) : nil
-            var partial: [any MTLBuffer] = []
-            let choice = library.rules.attention(rows: rows, keys: keys, queryHeads: heads, keyHeads: keyHeads)
-            switch choice {
+            var mask: (any MTLBuffer)?, partial: [any MTLBuffer] = []
+            switch ExactKernelRules.attention(rows: rows, keys: keys, queryHeads: heads, keyHeads: keyHeads) {
             case .vector:
+                mask = rows > 1 ? try ExactLayerBuilder.causalMask(talker.runtime, rows: rows) : nil
                 let attention = try layers.vectorAttention(
                     heads: heads, keyHeads: keyHeads, dim: dim, rows: rows, keys: keys, capacity: capacity, mask: mask
                 )
@@ -334,19 +352,15 @@ extension ExactTalker {
                     throw Metal4Error.invalidInput("Exact Talker does not support this long prompt.")
                 }
                 let attention = try layers.twoPassAttention(
-                    heads: heads, keyHeads: keyHeads, dim: dim, rows: rows, keys: keys, capacity: capacity, blocks: blocks, mask: nil
+                    heads: heads, keyHeads: keyHeads, dim: dim, keys: keys, capacity: capacity, blocks: blocks
                 )
                 partial = try [("Values", dim * 2), ("Sums", 4), ("Maxima", 4)].map { label, bytes in
                     try talker.runtime.makeSharedBuffer(byteCount: heads * blocks * bytes, label: "Exact.Pass\(label)")
                 }
                 self.attention = .twoPass(attention.first, attention.second, partial: partial)
-            case .accelerated, .steel:
-                guard let mask else {
-                    throw Metal4Error.invalidInput("Exact Talker prompt attention requires its mask.")
-                }
+            case .accelerated:
                 let attention = try layers.blockAttention(
-                    heads: heads, keyHeads: keyHeads, dim: dim, rows: rows, keys: keys, capacity: capacity,
-                    mask: mask, accelerated: choice == .accelerated
+                    heads: heads, keyHeads: keyHeads, dim: dim, rows: rows, keys: keys, capacity: capacity
                 )
                 self.attention = .direct(attention, join: nil)
             }

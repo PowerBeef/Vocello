@@ -196,35 +196,17 @@ public enum NativeMemoryPolicyResolver {
         #endif
     }
 
-    public static func minimumStreamingInterval(
-        for policy: NativeMemoryPolicy,
-        request: GenerationRequest
-    ) -> Double {
-        if request.batchTotal != nil {
-            return 0.8
-        }
-
-        switch policy.deviceClass {
-        case .floor8GBMac, .iPhonePro:
-            return 0.6
-        case .mid16GBMac, .highMemoryMac:
-            return 0.4
-        }
-    }
-
-    public static func effectiveStreamingInterval(
+    /// The seconds of audio in the first part of a stream. The number of frames in a decoding step changes
+    /// the samples, so every Mac takes the steps of 3.2.1, whatever its memory. The iPhone takes longer ones.
+    static func effectiveStreamingInterval(
         requested: Double?,
         request: GenerationRequest,
-        policy: NativeMemoryPolicy
+        as321: Bool = StreamChunkPolicy.keepsStepsOf321
     ) -> Double {
-        let adaptiveInterval = minimumStreamingInterval(for: policy, request: request)
-        guard let requested else {
-            return adaptiveInterval
-        }
-        guard policy.deviceClass == .floor8GBMac || policy.deviceClass == .iPhonePro || request.batchTotal != nil else {
-            return requested
-        }
-        return max(requested, adaptiveInterval)
+        let isBatch = request.batchTotal != nil
+        let least = isBatch ? 0.8 : as321 ? 0.4 : 0.6
+        guard let requested else { return least }
+        return as321 && !isBatch ? requested : max(requested, least)
     }
 
     public static func cloneCacheCapacity(deviceClass: NativeDeviceMemoryClass = deviceClass()) -> Int {

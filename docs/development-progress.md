@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-28
+reviewed: 2026-12-29
 summary: Current resume checkpoint. config/roadmap.json owns open work, config/roadmap-archive.json holds finished work, and older checkpoints live in Git history.
 sourceOfTruth:
   - config/roadmap.json
@@ -17,49 +17,49 @@ then `0a63f634` (November 16 to 25), `3eeed981` (October 26 to November 15), `20
 
 ## Resume now
 
-### December 28, 2026 · The Mac app and the CLI run the exact path and match 3.2.1 on one Mac
+### December 29, 2026 · Every Mac chip gets one reference, tested on one Mac
 
 [R400-10](ROADMAP.md) is the sole objective: reproduce shipped 3.2.1 MLX speech sample for sample
 on native Metal 4 and keep the Metal 4 speed, memory and energy advantages. The reference includes
 readings where 3.2.1 makes mistakes, because the maintainer treats 3.2.1 as the quality target. The
 method is to port MLX's kernels whole. On December 28 the maintainer asked to connect this path to the Mac
-app and the CLI, and accepted an exact match with 3.2.1 in place of the RF-57 screen for it.
+app and the CLI, accepted an exact match with 3.2.1 in place of the RF-57 screen for it, and made 3.2.1 with
+neural accelerators the one reference for every device.
 
 - **Through the product.** `vocello` delivers the same samples as the signed 3.2.1 CLI in 196 of 196 recordings,
   72,504,557 samples, on this M6: every mode, ten languages, long texts with their segments and joined files, batches and
   takes without streaming. It refuses the same requests for the same reasons.
-- **One reference for every device.** On December 28 the maintainer made 3.2.1 with neural accelerators the reference for all
-  supported devices, because 3.2.1 itself differed between chips. With its accelerators off, this M6 still gives all 174 of
-  its signed recordings, 47,097,120 samples. The code does not do this yet and still follows 3.2.1 on the same kind of chip.
-  The [plan](reference/claude-takeover-plan.md#one-reference-for-every-chip) lists what remains.
-- **Limits.** An imitated chip has the arithmetic of this M6, so no older Mac and no iPhone has confirmed anything yet. The
-  Mac app was built with the three shader bundles and signed, but no take was made in the app itself. Each language has few
-  readings. Speed, memory and energy are measured on this Mac only.
-- **Next.** The one reference in the engine, once the maintainer asks for it. Then a smoke test of the Mac app in an announced
-  window, and the iPhone 17 Pro.
+- **One reference for every device.** 3.2.1 itself differed between chips. The engine of the Mac app and the CLI now makes the
+  choices of 3.2.1 with neural accelerators everywhere, and ordinary kernels give the bits of the accelerators on chips
+  without them. With the accelerators of this M6 switched off, the finished CLI still gives all 196 signed recordings.
+- **Its cost.** With its accelerators off, this Mac needs 3 to 4 percent more time for a take. That is still 19 to 21 percent
+  less than 3.2.1 needs with them.
+- **M1 and M2.** Their compiler refused one of the new kernels, and this Mac could not show it. Apple's offline translator did.
+  The kernel is changed, every kernel asks for the threads it needs in a group, and a package test now compiles all ordinary
+  kernels for M1 to M4.
+- **Limits.** This M6 without its accelerators is still an M6. The maths functions of another GPU could round differently, so no
+  older Mac and no iPhone has confirmed anything yet. No take was made in the Mac app itself. Each language has few readings.
+  Speed, memory and energy are measured on this Mac only.
+- **Next.** A smoke test of the Mac app in an announced window, the iPhone 17 Pro, and a real M1 to M4. The
+  [plan](reference/claude-takeover-plan.md#one-reference-for-every-chip) has the test for them.
 - **iPhone.** The app still runs the first Metal 4 path, which matched 0 of 22 delivered recordings. Its code paths, shaders
   and samples did not change.
-- **Decisions the maintainer still holds.** How much extra time older devices may take for the one reference, when the iPhone
-  app gets the exact path, and when 4.0 is released.
+- **Decisions the maintainer still holds.** When the iPhone app gets the exact path, and when 4.0 is released.
 - **Cost.** Through the finished CLI on this Mac, against signed 3.2.1: 22 to 23 percent less time (RTF 0.218 to 0.220), a
   quarter less GPU energy, the first audio 24 to 45 percent sooner, and at the peak of a warm take 174 to 188 MiB instead of
   2,323 to 2,831. Against the first Metal 4 path it takes up to 4 percent more time and 42 to 44 percent less GPU energy.
   Earlier notes called it 4 to 6 percent faster than that path. They were wrong, because that path had been measured with a
   build that is not optimized. See the [table](reference/claude-takeover-plan.md#cost-of-the-exact-path-on-the-mac).
 - **Short and long voices.** 3.2.1 speaks from 1,280 samples (0.053 seconds) of voice on and takes at most 2 minutes. So does the
-  exact path: 38 of 38 takes with voices of 0.053 to 119 seconds match on this Mac, and 56 of 56 with the kernel choices
-  of four other chips. Shorter samples are refused by both.
-- **Inside the voice analysis.** On chips without neural accelerators the speech encoder ran another kernel than 3.2.1 for voices
-  of 20 seconds or less. Every voice code agreed all the same, so no comparison had shown it. It is fixed: 890 of 890
-  recorded values of 3.2.1 are now the same, for 33 voices with the kernel choices of five chips.
-- **Other decoding steps.** `vocello bench` names no streaming interval, so its takes use steps of 5 frames: 16 of 16 match.
-  With the memory class of an 8 GB Mac the steps are 7 and 14 frames: 9 of 9 match. The reference is a private build of
-  3.2.1 for both, because release builds take no overrides.
-- **The engine by itself.** All 485 recordings made before the connection match, 196,470,240 samples: 174 on this Mac and
-  311 with the kernel choices of other chips, M1 to M4 with their Max and Ultra versions, an M5 Max, iPhone 15 Pro, 16 and
-  17, and 8 GB Macs. MLX obeys `MLX_METAL_GPU_ARCH`, so the unmodified signed CLI made these references here.
-- **3.2.1 differs between chips.** In Voice Design none of the ten requests gave the same reading with and without neural
-  accelerators, in 3.2.1 or here. Until the one reference is built in, a match means 3.2.1 on the same kind of chip.
+  exact path: 38 of 38 takes with voices of 0.053 to 119 seconds match on this Mac. With its accelerators off, 22 of 22 with
+  clips of 0.2 to 0.9 seconds and voices of 61 to 119 match too. Shorter samples are refused by both.
+- **Decoding steps.** Every Mac takes 4 frames, then 8, or 4 for a Built-in Voice. 3.2.1 took 7 and 14 on Macs with up to 10 GB of
+  memory. `vocello bench` names no streaming interval, so its takes use steps of 5 frames. 16 of 16 match, with the
+  accelerators on and off.
+- **Model version.** An app on an 8 GB Mac prefers the smaller Speed models and other Macs the Quality models, as before. The same
+  take needs the same version.
+- **Older evidence.** Until December 28 the engine followed 3.2.1 on the same kind of chip and matched every reading made with the
+  kernel choices of other chips. That code is in Git at `ef9649d9`.
 - **What was compared.** Every 16-bit sample and the length. A file also carries its creation date, so whole files always
   differ. Text planning, sample preparation, silence trimming, the limiter and joining are the product's own code,
   unchanged since 3.2.1.
@@ -76,7 +76,7 @@ app and the CLI, and accepted an exact match with 3.2.1 in place of the RF-57 sc
 - **Product.** Keep 3.2.1 public and 4.0 on hold. Keep the seeds fixed. After a change to an `Exact*` file repeat the
   comparison under a new name, and follow RF-57 for any other change of product samples.
 - **Output check.** The [independent comparison](reference/telemetry-and-benchmarking.md#compare-shipped-321-with-current-metal)
-  passed on `ef9649d9` with signed 3.2.1 and the optimized CLI (`r400-10-exact-dec28-02`). All 22 delivered pairs have the
+  passed on `ef9649d9`, before the one reference, with signed 3.2.1 and the optimized CLI (`r400-10-exact-dec28-02`). All 22 delivered pairs have the
   same samples, and each engine repeated itself in 8 of 8 repeats. Both refused the long Korean script twice, at the same
   segment and for the same Fast QC reason. The segment saved before has the same samples, and only 4.0 keeps an index
   beside it. The first Metal 4 path matched 0 of 22 there.
@@ -88,7 +88,7 @@ app and the CLI, and accepted an exact match with 3.2.1 in place of the RF-57 sc
   `r400-10-cache-dec28-01` (the watermark, the one-kernel draw and the cache growth), `r400-10-chips-dec28-01` (joined kernels compiled for older GPUs),
   `r400-10-product-dec28-01` (all recordings through the CLI), `r400-10-nine-dec28-01` (short prompts and 8 GB Macs), `r400-10-bench-dec28-01`
   (`vocello bench`), `r400-10-lengths-dec28-01` (short and long voices), `r400-10-encoder-dec28-01` (values inside the voice analysis), `r400-10-silence-dec28-01` (a silent window never stops a take),
-  `r400-10-speed-dec28-04` (speed, memory and energy of the finished CLI), `r400-10-emulate-dec28-01` (the accelerators' rounding on ordinary GPU cores), `r400-10-f0-text-body-dec24-01` (saved arrays and the latest `metal.patch` and `mlx.patch`),
+  `r400-10-speed-dec28-04` (speed, memory and energy of the finished CLI), `r400-10-emulate-dec28-01` (the accelerators' rounding on ordinary GPU cores), `r400-10-reference-dec29-01` (the one reference in the engine: checks of its kernels, recordings and speed with the accelerators on and off), `r400-10-f0-text-body-dec24-01` (saved arrays and the latest `metal.patch` and `mlx.patch`),
   `r400-10-f0-three-dec24-01` (predictor control), `r400-10-f0-text-wide-dec24-01/wide.patch` and
   [both archive sets](reference/privacy-storage.md#safe-cleanup-and-recovery).
 - **Replay builds.** The two [warm slots](reference/development-workflow.md#private-replay-builds) use

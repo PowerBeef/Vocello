@@ -100,7 +100,7 @@ struct ExactSampler {
             constants.temperature(settings.temperature), settings.repetitionPenalty, range.divisor, range.ceiling,
         ]
         draw = try ExactDispatch(
-            library.pipeline("vocello_exact_sample"),
+            library.pipeline("vocello_exact_sample", threads: nil),
             [(5, try parameters.add([UInt32(vocabulary), UInt32(min(settings.topK, vocabulary))] + values.map(\.bitPattern)))],
             groups: (1, 1, 1), per: (vocabulary / 4, 1, 1)
         )

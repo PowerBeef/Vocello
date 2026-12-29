@@ -17,14 +17,13 @@ final class ExactMimiDecoder {
     /// and everything when it did not stream.
     static func referenceSteps(_ frames: Int) -> [Int] { steps(frames, first: largestStep, later: largestStep) }
 
-    /// Frames in the first step of a streamed take in 3.2.1, which depend on the device and the request.
+    /// Frames in the first step of a streamed take, as 3.2.1 chose them on Macs with more than 10 GB of
+    /// memory. It took 7 on smaller Macs, iPhones and iPads, whose samples could differ for that.
     enum FirstStep: Int {
-        /// Macs with more than 10 GB of memory, when the request names the interval of the app.
+        /// The request names the interval of the app.
         case usual = 4
-        /// The same Macs when it names no interval. Only the benchmark command leaves it out.
+        /// It names none. Only the benchmark command leaves it out.
         case unnamed = 5
-        /// iPhones, iPads and smaller Macs.
-        case constrained = 7
     }
 
     /// The steps in which 3.2.1 streamed a take. Later ones were twice as long as the
@@ -275,7 +274,10 @@ final class ExactMimiDecoder {
         )
         let keys = offset + count
         try cache.reserve(keys, keeping: offset)
-        let mask = count == 1 ? nil : try Self.causalMask(runtime, rows: count, keys: keys)
+        let attention = ExactKernelRules.attention(
+            rows: count, keys: keys, queryHeads: Network.heads, keyHeads: Network.heads
+        )
+        let mask = count > 1 && attention == .vector ? try Self.causalMask(runtime, rows: count, keys: keys) : nil
         let parameters = try ExactParameters(runtime, capacity: 65_536)
         let ticket = try runtime.submitAsync(
             temporaryBuffers: work.buffers + [codes, parameters.buffer] + (mask.map { [$0] } ?? []),
@@ -595,8 +597,8 @@ extension ExactMimiDecoder {
             x = try make(shared, "X")
             a = try make(shared, "A")
             b = try make(shared, "B")
-            // Without the accelerators MLX cut the product at the end of a refining layer into eight.
-            parts = try make(frames * 4 * 8 * Network.latent * 4, "Parts")
+            // MLX cut the product at the end of a refining layer into two.
+            parts = try make(frames * 4 * 2 * Network.latent * 4, "Parts")
         }
     }
 }
@@ -694,39 +696,24 @@ extension ExactMimiDecoder {
                 threads: (dim, rows, heads), per: (dim, 1, 1)
             )
             let attention: (product: ExactDispatch, join: ExactDispatch?)
-            // What the first of two passes leaves for the second.
-            var second: ExactDispatch?, partial: [UInt64] = []
-            let choice = library.rules.attention(rows: rows, keys: keys, queryHeads: heads, keyHeads: heads)
-            switch choice {
+            switch ExactKernelRules.attention(rows: rows, keys: keys, queryHeads: heads, keyHeads: heads) {
             case .vector:
                 attention = try layers.vectorAttention(
                     heads: heads, keyHeads: heads, dim: dim, rows: rows, keys: keys, capacity: cache.capacity, mask: mask
                 )
-            case .accelerated, .steel:
-                guard let mask else { throw Metal4Error.invalidInput("Attention over several rows requires its mask.") }
+            case .accelerated:
                 attention = (try layers.blockAttention(
-                    heads: heads, keyHeads: heads, dim: dim, rows: rows, keys: keys, capacity: cache.capacity,
-                    mask: mask, accelerated: choice == .accelerated
+                    heads: heads, keyHeads: heads, dim: dim, rows: rows, keys: keys, capacity: cache.capacity
                 ), nil)
-            case .twoPass(let blocks):
-                // Max and Ultra GPUs change kernels from 1,024 frames on.
-                let passes = try layers.twoPassAttention(
-                    heads: heads, keyHeads: heads, dim: dim, rows: rows, keys: keys, capacity: cache.capacity,
-                    blocks: blocks, mask: mask
-                )
-                attention = (passes.first, passes.join)
-                second = passes.second
-                partial = [array(heads * blocks * dim), array(heads * blocks), array(heads * blocks)]
-            }
-            guard next <= scratch + UInt64(work.b.length) else {
-                throw Metal4Error.invalidInput("The exact speech decoder does not support a take this long on this GPU.")
+            case .twoPass:
+                throw Metal4Error.invalidInput("The exact speech decoder has no attention in two passes.")
             }
 
             try multiply(network.input, source, state, rows)
             try dispatch(
                 "vocello_exact_rotary_table_float", [decoder.inverseFrequencies.gpuAddress, cosine, sine],
                 [(3, try parameters.add([
-                    UInt32(keys - rows), UInt32(dim / 2), library.rules.phaseFactorMask(rows: rows),
+                    UInt32(keys - rows), UInt32(dim / 2), ExactKernelRules.phaseFactorMask(rows: rows),
                 ]))],
                 threads: (dim, rows, 1), per: (dim, 1, 1)
             )
@@ -740,12 +727,7 @@ extension ExactMimiDecoder {
                 pass.run(rotateKey, [key, cosine, sine, keyCache])
                 step(storeValue, [value, valueCache])
                 let perHead = attention.join == nil ? attended : query
-                if let second {
-                    step(attention.product, [turned, keyCache, valueCache] + partial)
-                    step(second, partial + [perHead])
-                } else {
-                    step(attention.product, [turned, keyCache, valueCache, perHead])
-                }
+                step(attention.product, [turned, keyCache, valueCache, perHead])
                 if let join = attention.join { step(join, [query, attended]) }
                 try multiply(layer.output, attended, norm, rows)
                 try add(norm, scaledBy: layer.attentionScale, to: state, rows, hidden)
@@ -820,9 +802,7 @@ extension ExactMimiDecoder {
         // MARK: Layers
 
         private func multiply(_ layer: Dense, _ source: UInt64, _ out: UInt64, _ rows: Int) throws {
-            let choice = try library.rules.denseProduct(
-                rows: rows, inputs: layer.inputs, outputs: layer.outputs, transposed: true
-            )
+            let choice = try ExactKernelRules.denseProduct(rows: rows, inputs: layer.inputs, outputs: layer.outputs)
             try multiply(
                 choice, source, layer.weight, layer.bias, out, rows, inputs: layer.inputs, outputs: layer.outputs
             )

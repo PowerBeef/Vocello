@@ -38,8 +38,8 @@ sourceOfTruth:
 
 `vocello` is a headless macOS command-line surface over the same in-process engine the app uses
 (pure Swift 6 + Metal 4 `VocelloMetal4Core` on `main` for 4.0; MLX on released 3.2.1). On `main` the same
-request and seed give the samples of 3.2.1 on the same kind of chip
-([limits](claude-takeover-plan.md#where-the-plan-stands)).
+request, model and seed are to give the samples of 3.2.1 with neural accelerators on every Mac
+([tested on one](claude-takeover-plan.md#where-the-plan-stands)).
 It serves two roles:
 
 - **User-facing generation:** synthesize speech from the terminal (Built-in Voice / Voice Design /

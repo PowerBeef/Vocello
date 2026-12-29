@@ -5,219 +5,148 @@ import XCTest
 @testable import VocelloMetal4Core
 
 final class ExactKernelTests: XCTestCase {
+    private typealias Rules = ExactKernelRules
+
     // MARK: - Choices recorded from 3.2.1
 
-    private func rules(_ architecture: String, accelerator: Bool = true) throws -> ExactKernelRules {
-        try ExactKernelRules(architecture: architecture, systemHasAccelerator: accelerator)
-    }
-
     func testProductChoicesMatchTheRecorded321Request() throws {
-        let mac = try rules("applegpu_g18g")
-        XCTAssertEqual(try mac.product(rows: 1, inputs: 2_048, outputs: 6_144), .vector)
-        XCTAssertEqual(try mac.product(rows: 2, inputs: 1_024, outputs: 3_072), .wide(rowsPerGroup: 2))
-        XCTAssertEqual(try mac.product(rows: 3, inputs: 2_048, outputs: 2_048), .wide(rowsPerGroup: 3))
-        XCTAssertEqual(try mac.product(rows: 40, inputs: 2_048, outputs: 2_048), .split(partitions: 4))
-        XCTAssertEqual(try mac.product(rows: 55, inputs: 2_048, outputs: 2_048), .split(partitions: 4))
-        XCTAssertEqual(try mac.product(rows: 221, inputs: 2_048, outputs: 1_024), .split(partitions: 2))
+        XCTAssertEqual(try Rules.product(rows: 1, inputs: 2_048, outputs: 6_144), .vector)
+        XCTAssertEqual(try Rules.product(rows: 2, inputs: 1_024, outputs: 3_072), .wide(rowsPerGroup: 2))
+        XCTAssertEqual(try Rules.product(rows: 3, inputs: 2_048, outputs: 2_048), .wide(rowsPerGroup: 3))
+        XCTAssertEqual(try Rules.product(rows: 40, inputs: 2_048, outputs: 2_048), .split(partitions: 4))
+        XCTAssertEqual(try Rules.product(rows: 55, inputs: 2_048, outputs: 2_048), .split(partitions: 4))
+        XCTAssertEqual(try Rules.product(rows: 221, inputs: 2_048, outputs: 1_024), .split(partitions: 2))
         for (inputs, outputs) in [(2_048, 2_048), (2_048, 6_144), (6_144, 2_048), (2_048, 3_072)] {
-            XCTAssertEqual(try mac.product(rows: 221, inputs: inputs, outputs: outputs), .accelerated(rowBlock: 64))
+            XCTAssertEqual(try Rules.product(rows: 221, inputs: inputs, outputs: outputs), .accelerated(rowBlock: 64))
         }
     }
 
-    func testProductChoicesFollowGPUAndSystem() throws {
+    /// From the pinned MLX source.
+    func testProductChoicesPastTheRecordedRequest() throws {
         // Nine rows need two groups, so MLX shares each weight read between five.
-        XCTAssertEqual(try rules("applegpu_g18g").product(rows: 9, inputs: 2_048, outputs: 2_048), .wide(rowsPerGroup: 5))
-        XCTAssertEqual(try rules("applegpu_g18g").product(rows: 32, inputs: 2_048, outputs: 2_048), .wide(rowsPerGroup: 5))
-        XCTAssertEqual(try rules("applegpu_g18g").product(rows: 33, inputs: 2_048, outputs: 2_048), .split(partitions: 4))
-        XCTAssertEqual(try rules("applegpu_g16g").product(rows: 13, inputs: 2_048, outputs: 2_048), .split(partitions: 8))
-        XCTAssertEqual(try rules("applegpu_g14g").product(rows: 3, inputs: 2_048, outputs: 2_048), .vector)
-        XCTAssertEqual(try rules("applegpu_g18g").product(rows: 13, inputs: 6_144, outputs: 2_048), .split(partitions: 8))
-        // 26.0 and 26.1 have no accelerator path, and phones gained it one generation later.
-        XCTAssertEqual(try rules("applegpu_g18g", accelerator: false).product(rows: 221, inputs: 2_048, outputs: 6_144), .steel)
-        XCTAssertFalse(try rules("applegpu_g17p").usesAccelerator)
-        XCTAssertTrue(try rules("applegpu_g17g").usesAccelerator)
-        XCTAssertTrue(try rules("applegpu_g18p").usesAccelerator)
-        XCTAssertThrowsError(try rules("unknown"))
-        XCTAssertThrowsError(try rules("applegpu_g18g").product(rows: 1, inputs: 128, outputs: 2_048))
-        XCTAssertThrowsError(try rules("applegpu_g18g").product(rows: 1, inputs: 2_048, outputs: 2_040))
-        XCTAssertThrowsError(try rules("applegpu_g18g").product(rows: 512, inputs: 2_048, outputs: 2_080))
-        XCTAssertEqual(try rules("applegpu_g18g", accelerator: false).product(rows: 512, inputs: 2_048, outputs: 2_080), .steel)
+        XCTAssertEqual(try Rules.product(rows: 9, inputs: 2_048, outputs: 2_048), .wide(rowsPerGroup: 5))
+        XCTAssertEqual(try Rules.product(rows: 32, inputs: 2_048, outputs: 2_048), .wide(rowsPerGroup: 5))
+        XCTAssertEqual(try Rules.product(rows: 33, inputs: 2_048, outputs: 2_048), .split(partitions: 4))
+        // A larger matrix has other kernels from fewer rows on.
+        XCTAssertEqual(try Rules.product(rows: 24, inputs: 2_048, outputs: 3_072), .wide(rowsPerGroup: 5))
+        XCTAssertEqual(try Rules.product(rows: 25, inputs: 2_048, outputs: 3_072), .split(partitions: 4))
+        XCTAssertEqual(try Rules.product(rows: 12, inputs: 6_144, outputs: 2_048), .wide(rowsPerGroup: 4))
+        XCTAssertEqual(try Rules.product(rows: 13, inputs: 6_144, outputs: 2_048), .split(partitions: 8))
+        XCTAssertThrowsError(try Rules.product(rows: 1, inputs: 128, outputs: 2_048))
+        XCTAssertThrowsError(try Rules.product(rows: 1, inputs: 2_048, outputs: 2_040))
+        XCTAssertThrowsError(try Rules.product(rows: 512, inputs: 2_048, outputs: 2_080))
     }
 
-    func testAttentionChoices() throws {
-        func choice(_ name: String, rows: Int, keys: Int, accelerator: Bool = true) throws -> ExactKernelRules.Attention {
-            try rules(name, accelerator: accelerator).attention(rows: rows, keys: keys, queryHeads: 16, keyHeads: 8)
+    func testAttentionChoices() {
+        func choice(rows: Int, keys: Int, keyHeads: Int = 8) -> Rules.Attention {
+            Rules.attention(rows: rows, keys: keys, queryHeads: 16, keyHeads: keyHeads)
         }
-        XCTAssertEqual(try choice("applegpu_g18g", rows: 221, keys: 221), .accelerated)
-        XCTAssertEqual(try choice("applegpu_g18g", rows: 221, keys: 221, accelerator: false), .steel)
-        XCTAssertEqual(try choice("applegpu_g18g", rows: 8, keys: 8), .vector)
-        XCTAssertEqual(try choice("applegpu_g18g", rows: 1, keys: 4_095), .vector)
-        XCTAssertEqual(try choice("applegpu_g18p", rows: 1, keys: 4_096), .twoPass(blocks: 32))
-        XCTAssertEqual(try choice("applegpu_g18s", rows: 1, keys: 1_023), .vector)
-        XCTAssertEqual(try choice("applegpu_g18s", rows: 1, keys: 1_024), .twoPass(blocks: 64))
-        XCTAssertEqual(try choice("applegpu_g18d", rows: 1, keys: 1_024), .twoPass(blocks: 128))
+        XCTAssertEqual(choice(rows: 221, keys: 221), .accelerated)
+        XCTAssertEqual(choice(rows: 9, keys: 5_000), .accelerated)
+        XCTAssertEqual(choice(rows: 8, keys: 8), .vector)
+        XCTAssertEqual(choice(rows: 1, keys: 4_095), .vector)
+        XCTAssertEqual(choice(rows: 1, keys: 4_096), .twoPass(blocks: 32))
+        XCTAssertEqual(choice(rows: 2, keys: 4_096), .twoPass(blocks: 64))
+        // The speech decoder has a key head for every query head.
+        XCTAssertEqual(choice(rows: 8, keys: 5_000, keyHeads: 16), .vector)
     }
 
     /// Every shape here appears in the recorded 3.2.1 decodes except the last few.
     func testDecoderChoicesMatchTheRecorded321Requests() throws {
-        let mac = try rules("applegpu_g18g")
-        XCTAssertEqual(try mac.denseProduct(rows: 1, inputs: 1_024, outputs: 512, transposed: true), .vector)
+        XCTAssertEqual(try Rules.denseProduct(rows: 1, inputs: 1_024, outputs: 512), .vector)
         for (rows, inputs, outputs) in [(2, 1_024, 512), (25, 512, 1_024), (100, 1_024, 4_096), (12, 2_048, 1_024)] {
-            XCTAssertEqual(
-                try mac.denseProduct(rows: rows, inputs: inputs, outputs: outputs, transposed: true), .whole(rowBlock: 128, inputBlock: 512)
-            )
+            XCTAssertEqual(try Rules.denseProduct(rows: rows, inputs: inputs, outputs: outputs), .whole)
         }
         XCTAssertEqual(
-            try mac.denseProduct(rows: 32, inputs: 4_096, outputs: 1_024, transposed: true), .split(block: 64, inputBlock: 256, part: 2_048)
+            try Rules.denseProduct(rows: 32, inputs: 4_096, outputs: 1_024), .split(block: 64, inputBlock: 256, part: 2_048)
         )
-        XCTAssertTrue(try mac.convolutionBlocks(rows: 8, inputs: 256, outputs: 512) == (32, 64))
-        XCTAssertTrue(try mac.convolutionBlocks(rows: 7_680, inputs: 96, outputs: 96) == (32, 64))
-        XCTAssertTrue(try mac.convolutionBlocks(rows: 48_000, inputs: 96, outputs: 1) == (64, 8))
-        // Max and Ultra GPUs use smaller row blocks.
+        // The first upsampling of a step of four frames, then of eight.
         XCTAssertEqual(
-            try rules("applegpu_g18s").denseProduct(rows: 8, inputs: 512, outputs: 1_024, transposed: true), .whole(rowBlock: 64, inputBlock: 256)
+            try Rules.denseProduct(rows: 136, inputs: 24_576, outputs: 768), .split(block: 64, inputBlock: 256, part: 4_096)
         )
-        XCTAssertThrowsError(try mac.denseProduct(rows: 8, inputs: 500, outputs: 1_024, transposed: true))
-        XCTAssertThrowsError(try mac.convolutionBlocks(rows: 8, inputs: 256, outputs: 24))
+        XCTAssertEqual(
+            try Rules.denseProduct(rows: 264, inputs: 24_576, outputs: 768), .split(block: 128, inputBlock: 512, part: 4_096)
+        )
+        XCTAssertTrue(try Rules.convolutionBlocks(rows: 8, inputs: 256, outputs: 512) == (32, 64))
+        XCTAssertTrue(try Rules.convolutionBlocks(rows: 7_680, inputs: 96, outputs: 96) == (32, 64))
+        XCTAssertTrue(try Rules.convolutionBlocks(rows: 48_000, inputs: 96, outputs: 1) == (64, 8))
+        XCTAssertThrowsError(try Rules.denseProduct(rows: 8, inputs: 500, outputs: 1_024))
+        XCTAssertThrowsError(try Rules.convolutionBlocks(rows: 8, inputs: 256, outputs: 24))
     }
 
     /// Every shape here appears in a recorded 3.2.1 watermark until the split of short windows.
     func testWatermarkChoicesMatchTheRecorded321Requests() throws {
-        let mac = try rules("applegpu_g18g")
         for (rows, inputs, outputs, block) in [
             (23_040, 1, 32, (32, 32)), (23_040, 32, 16, (32, 8)), (23_040, 16, 32, (32, 32)), (11_520, 32, 64, (32, 64)),
             (11_520, 64, 32, (64, 64)), (8_000, 64, 32, (32, 32)), (2_880, 64, 128, (32, 64)), (302, 512, 128, (32, 64)),
             (23_040, 32, 1, (32, 8)),
         ] {
-            XCTAssertTrue(try mac.convolutionBlocks(rows: rows, inputs: inputs, outputs: outputs) == block, "\(rows) \(inputs) \(outputs)")
+            XCTAssertTrue(try Rules.convolutionBlocks(rows: rows, inputs: inputs, outputs: outputs) == block, "\(rows) \(inputs) \(outputs)")
         }
         XCTAssertEqual(
-            try mac.denseProduct(rows: 584, inputs: 8_192, outputs: 256, transposed: true), .split(block: 64, inputBlock: 256, part: 4_096)
+            try Rules.denseProduct(rows: 584, inputs: 8_192, outputs: 256), .split(block: 64, inputBlock: 256, part: 4_096)
         )
         for (rows, inputs, outputs) in [(302, 512, 2_048), (2_885, 2_560, 128), (11_524, 1_024, 64), (23_042, 256, 32)] {
-            XCTAssertEqual(
-                try mac.denseProduct(rows: rows, inputs: inputs, outputs: outputs, transposed: true), .whole(rowBlock: 128, inputBlock: 512)
-            )
+            XCTAssertEqual(try Rules.denseProduct(rows: rows, inputs: inputs, outputs: outputs), .whole)
         }
         // A last window of 25 frames or less makes MLX split the second upsampling too.
         for (frames, splits) in [(25, true), (26, false)] {
             XCTAssertEqual(
-                try mac.denseProduct(rows: (frames * 8 - 1) * 5 + 10, inputs: 2_560, outputs: 128, transposed: true),
-                splits ? .split(block: 64, inputBlock: 256, part: 2_048) : .whole(rowBlock: 128, inputBlock: 512)
+                try Rules.denseProduct(rows: (frames * 8 - 1) * 5 + 10, inputs: 2_560, outputs: 128),
+                splits ? .split(block: 64, inputBlock: 256, part: 2_048) : .whole
             )
         }
         // The third splits only in a reading of three frames or less.
         for (frames, splits) in [(3, true), (4, false)] {
             XCTAssertEqual(
-                try mac.denseProduct(rows: (frames * 40 - 1) * 4 + 8, inputs: 1_024, outputs: 64, transposed: true),
-                splits ? .split(block: 64, inputBlock: 256, part: 512) : .whole(rowBlock: 128, inputBlock: 512)
+                try Rules.denseProduct(rows: (frames * 40 - 1) * 4 + 8, inputs: 1_024, outputs: 64),
+                splits ? .split(block: 64, inputBlock: 256, part: 512) : .whole
             )
         }
-        // Max and Ultra GPUs use smaller blocks, but split in the same way.
-        for name in ["applegpu_g18s", "applegpu_g18c", "applegpu_g18d"] {
-            let large = try rules(name)
-            XCTAssertEqual(
-                try large.denseProduct(rows: 584, inputs: 8_192, outputs: 256, transposed: true), .split(block: 64, inputBlock: 256, part: 4_096)
-            )
-            for (rows, inputs, outputs) in [(302, 512, 2_048), (2_885, 2_560, 128), (23_042, 256, 32)] {
-                XCTAssertEqual(
-                    try large.denseProduct(rows: rows, inputs: inputs, outputs: outputs, transposed: true), .whole(rowBlock: 64, inputBlock: 256)
-                )
-            }
-        }
-        XCTAssertThrowsError(try mac.convolutionBlocks(rows: 8, inputs: 2, outputs: 32))
+        XCTAssertThrowsError(try Rules.convolutionBlocks(rows: 8, inputs: 2, outputs: 32))
     }
 
     /// Every shape here appears in a recorded 3.2.1 voice analysis until the longer samples.
     func testVoiceAnalysisChoicesMatchTheRecorded321Requests() throws {
         XCTAssertEqual([325_444, 436_800, 373_444].map(ExactSpeakerEncoder.rows), [1_271, 1_706, 1_458])
-        let mac = try rules("applegpu_g18g")
         for (rows, inputs, outputs, block) in [
             (325_444, 1, 64, (32, 64)), (325_444, 64, 32, (64, 64)), (325_444, 32, 64, (32, 64)), (81_361, 64, 128, (64, 64)),
             (16_273, 128, 256, (64, 64)), (2_713, 256, 512, (32, 64)), (340, 1_024, 512, (32, 64)), (170, 512, 256, (32, 64)),
             (1_271, 128, 512, (32, 64)), (1_271, 64, 64, (32, 64)), (1, 512, 128, (32, 64)), (1, 3_072, 2_048, (32, 64)),
         ] {
-            XCTAssertTrue(try mac.convolutionBlocks(rows: rows, inputs: inputs, outputs: outputs) == block, "\(rows) \(inputs) \(outputs)")
+            XCTAssertTrue(try Rules.convolutionBlocks(rows: rows, inputs: inputs, outputs: outputs) == block, "\(rows) \(inputs) \(outputs)")
         }
         for (rows, inputs, outputs) in [
             (1_271, 513, 128), (340, 512, 512), (340, 512, 1_536), (340, 512, 2_048), (170, 256, 2_048),
         ] {
-            XCTAssertEqual(
-                try mac.denseProduct(rows: rows, inputs: inputs, outputs: outputs, transposed: true), .whole(rowBlock: 128, inputBlock: 512)
-            )
+            XCTAssertEqual(try Rules.denseProduct(rows: rows, inputs: inputs, outputs: outputs), .whole)
         }
-        XCTAssertEqual(mac.attention(rows: 340, keys: 340, queryHeads: 8, keyHeads: 8), .accelerated)
-        for name in ["applegpu_g18s", "applegpu_g18c", "applegpu_g18d"] {
-            let large = try rules(name)
-            XCTAssertEqual(try large.denseProduct(rows: 1_271, inputs: 513, outputs: 128, transposed: false), .whole(rowBlock: 64, inputBlock: 256))
-            XCTAssertEqual(
-                try large.denseProduct(rows: 256, inputs: 513, outputs: 128, transposed: false), .split(block: 64, inputBlock: 256, part: 256)
-            )
-        }
+        XCTAssertEqual(Rules.attention(rows: 340, keys: 340, queryHeads: 8, keyHeads: 8), .accelerated)
         // The mel filters split below 2.8 seconds and the end of a transformer layer below 41.
         for (rows, inputs, outputs, part) in [(256, 513, 128, 256), (340, 2_048, 512, 1_024), (1_023, 2_048, 512, 1_024)] {
             XCTAssertEqual(
-                try mac.denseProduct(rows: rows, inputs: inputs, outputs: outputs, transposed: true), .split(block: 64, inputBlock: 256, part: part)
+                try Rules.denseProduct(rows: rows, inputs: inputs, outputs: outputs), .split(block: 64, inputBlock: 256, part: part)
             )
         }
         for (rows, inputs, outputs) in [(257, 513, 128), (1_024, 2_048, 512)] {
-            XCTAssertEqual(
-                try mac.denseProduct(rows: rows, inputs: inputs, outputs: outputs, transposed: true), .whole(rowBlock: 128, inputBlock: 512)
-            )
+            XCTAssertEqual(try Rules.denseProduct(rows: rows, inputs: inputs, outputs: outputs), .whole)
         }
     }
 
-    /// From the pinned MLX source. The signed 3.2.1 CLI took the same choices when told that this Mac was another.
-    func testDenseChoicesWithoutAccelerators() throws {
-        typealias Choice = ExactKernelRules.DenseProduct
-        func check(
-            _ names: [String], _ shape: (rows: Int, inputs: Int, outputs: Int), transposed: Bool = true, _ expected: Choice,
-            line: UInt = #line
-        ) throws {
-            for name in names {
-                let choice = try rules(name, accelerator: false).denseProduct(
-                    rows: shape.rows, inputs: shape.inputs, outputs: shape.outputs, transposed: transposed
-                )
-                XCTAssertEqual(choice, expected, "\(name) \(shape)", line: line)
-            }
+    /// The last part can be shorter.
+    func testPartsCoverEveryInput() throws {
+        XCTAssertTrue(try Rules.denseProduct(rows: 256, inputs: 513, outputs: 128).parts(of: 513) == (256, 3))
+        XCTAssertTrue(try Rules.denseProduct(rows: 136, inputs: 24_576, outputs: 768).parts(of: 24_576) == (4_096, 6))
+        XCTAssertTrue(try Rules.denseProduct(rows: 300, inputs: 513, outputs: 128).parts(of: 513) == (513, 1))
+    }
+
+    func testOnlyRecentGPUsHaveAccelerators() {
+        for name in ["applegpu_g17g", "applegpu_g17s", "applegpu_g18p", "applegpu_g18g", "applegpu_g20d"] {
+            XCTAssertTrue(ExactKernelLibrary.hasAccelerators(architecture: name), name)
         }
-        let small = ["applegpu_g13g", "applegpu_g16g", "applegpu_g17p", "applegpu_g18g"]
-        let max = ["applegpu_g13s", "applegpu_g16s"], ultra = ["applegpu_g13d", "applegpu_g15d"], every = small + max + ultra
-        try check(every, (1, 1_024, 512), .vector)
-        // Few rows, a few more, then the first upsampling of four frames.
-        try check(every, (4, 1_024, 512), .steelSplit(rowBlock: 16, outputBlock: 32, partitions: 4))
-        try check(every, (4, 4_096, 1_024), .steelSplit(rowBlock: 16, outputBlock: 32, partitions: 8))
-        try check(every, (40, 2_048, 1_024), .steelSplit(rowBlock: 32, outputBlock: 32, partitions: 2))
-        try check(every, (144, 24_576, 768), .steelSplit(rowBlock: 32, outputBlock: 32, partitions: 16))
-        try check(every, (100, 1_024, 32), .steelSplit(rowBlock: 32, outputBlock: 16, partitions: 16))
-        try check(every, (20, 24_576, 32), .steelSplit(rowBlock: 16, outputBlock: 16, partitions: 32))
-        // A square of 512 has the most tiles that every GPU splits. Max and Ultra GPUs split twice as many.
-        try check(every, (512, 512, 512), .steelSplit(rowBlock: 32, outputBlock: 32, partitions: 2))
-        try check(max + ultra, (513, 2_048, 512), .steelSplit(rowBlock: 32, outputBlock: 32, partitions: 2))
-        for (names, transposed, whole) in [
-            (small, true, Choice.steelWhole(rowBlock: 64, outputBlock: 32, inputBlock: 32)),
-            (small, false, .steelWhole(rowBlock: 64, outputBlock: 64, inputBlock: 16)),
-            (max, true, .steelWhole(rowBlock: 64, outputBlock: 64, inputBlock: 16)),
-            (max, false, .steelWhole(rowBlock: 64, outputBlock: 64, inputBlock: 16)),
-            (ultra, true, .steelWhole(rowBlock: 32, outputBlock: 64, inputBlock: 16)),
-            (ultra, false, .steelWhole(rowBlock: 64, outputBlock: 32, inputBlock: 32)),
-        ] {
-            try check(names, (8, 512, 1_024), transposed: transposed, whole)
-            try check(names, (514, 513, 128), transposed: transposed, whole)
-            // Query, key and value of the speech encoder were one product, which no GPU splits.
-            try check(names, (512, 512, 1_536), transposed: transposed, whole)
+        for name in ["applegpu_g13g", "applegpu_g16s", "applegpu_g9p", "applegpu_g17p", "unknown", ""] {
+            XCTAssertFalse(ExactKernelLibrary.hasAccelerators(architecture: name), name)
         }
-        try check(small, (513, 2_048, 512), .steelWhole(rowBlock: 64, outputBlock: 32, inputBlock: 32))
-        // Size `c` splits as few tiles as the small ones and has the blocks of the large ones.
-        try check(["applegpu_g17c"], (513, 2_048, 512), .steelWhole(rowBlock: 64, outputBlock: 64, inputBlock: 16))
-        try check(ultra, (512, 512, 2_048), .steelWhole(rowBlock: 64, outputBlock: 64, inputBlock: 16))
-        try check(every, (513, 513, 128), transposed: false, .steelSplit(rowBlock: 32, outputBlock: 32, partitions: 2))
-        // From 26.2 an iPhone 16 still takes none of the accelerator kernels.
-        XCTAssertEqual(
-            try rules("applegpu_g17p").denseProduct(rows: 340, inputs: 512, outputs: 2_048, transposed: true),
-            .steelWhole(rowBlock: 64, outputBlock: 32, inputBlock: 32)
-        )
-        XCTAssertThrowsError(try rules("applegpu_g16g").denseProduct(rows: 8, inputs: 500, outputs: 1_024, transposed: true))
     }
 
     func testWatermarkWindowsFollow321() {
@@ -235,17 +164,13 @@ final class ExactKernelTests: XCTestCase {
         XCTAssertEqual(ExactMimiDecoder.takeSteps(14, first: .usual, builtInVoice: true), [4, 4, 4, 2])
         XCTAssertEqual(ExactMimiDecoder.takeSteps(23, first: .unnamed, builtInVoice: false), [5, 10, 8])
         XCTAssertEqual(ExactMimiDecoder.takeSteps(12, first: .unnamed, builtInVoice: true), [5, 5, 2])
-        XCTAssertEqual(ExactMimiDecoder.takeSteps(39, first: .constrained, builtInVoice: false), [7, 14, 14, 4])
-        XCTAssertEqual(ExactMimiDecoder.takeSteps(20, first: .constrained, builtInVoice: true), [7, 7, 6])
         XCTAssertEqual(ExactMimiDecoder.takeSteps(3, first: .usual, builtInVoice: false), [3])
         XCTAssertEqual(ExactMimiDecoder.takeSteps(0, first: .usual, builtInVoice: false), [])
     }
 
-    func testOnlyAcceleratedPromptRowsLosePhasePrecision() throws {
-        XCTAssertEqual(try rules("applegpu_g18g").phaseFactorMask(rows: 221), 0xFFFF_E000)
-        XCTAssertEqual(try rules("applegpu_g18g").phaseFactorMask(rows: 1), .max)
-        XCTAssertEqual(try rules("applegpu_g18g", accelerator: false).phaseFactorMask(rows: 221), .max)
-        XCTAssertEqual(try rules("applegpu_g17p").phaseFactorMask(rows: 221), .max)
+    func testOnlyPromptRowsLosePhasePrecision() {
+        XCTAssertEqual(Rules.phaseFactorMask(rows: 221), 0xFFFF_E000)
+        XCTAssertEqual(Rules.phaseFactorMask(rows: 1), .max)
     }
 
     func testBF16RoundingIsNearestEven() {
@@ -300,6 +225,109 @@ final class ExactKernelTests: XCTestCase {
         XCTAssertEqual(find(ExactKernelLibrary.baseBundle), base)
         XCTAssertNil(find(ExactKernelLibrary.acceleratorBundle))
         XCTAssertEqual(find("VocelloMetal4Shaders"), product)
+    }
+
+    // MARK: - Compilers of older GPUs
+
+    /// The shaders are built on one Mac, and another GPU can refuse what its compiler accepts. Those for M1
+    /// and M2 refuse a structure with BF16 vectors in threadgroup memory, for example. Apple's translator
+    /// compiles for a GPU by its name, so this finds it before a user does. They must also allow as many
+    /// threads in a group as this GPU. Nothing runs here. The kernels for the accelerators are left out: the
+    /// translator refuses them even for GPUs that run them.
+    @MainActor
+    func testCompilersOfOlderGPUsAcceptEveryKernel() throws {
+        let runtime = try TestMetal4Runtime.make()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("exact-older-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func run(_ tool: String, _ arguments: [String]) throws -> (accepted: Bool, message: String) {
+            let process = Process(), errors = Pipe()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+            process.arguments = [tool] + arguments
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = errors
+            try process.run()
+            let message = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            process.waitUntilExit()
+            return (process.terminationStatus == 0, message)
+        }
+
+        // Compiled as the product compiles it.
+        let files = try FileManager.default.contentsOfDirectory(at: Self.kernels("Base"), includingPropertiesForKeys: nil)
+        let base = folder.appendingPathComponent("base.metallib")
+        let built = try run("metal", [
+            "-target", "air64-apple-macos26.0", "-std=metal4.0", "-fmetal-math-mode=safe", "-fmetal-math-fp32-functions=fast",
+            "-o", base.path,
+        ] + files.filter { $0.pathExtension == "metal" }.map(\.path))
+        XCTAssertTrue(built.accepted, built.message)
+        let library = try runtime.device.makeLibrary(URL: base)
+
+        /// The kernel with every combination of its switches, or with none and all of them if it has many.
+        /// Its numbers are those of the engine: a transform of 1,024 samples and attention in 64 blocks.
+        func variants(_ name: String) throws -> [(function: String?, pipeline: String)] {
+            func pipeline(_ function: String, _ constants: [ExactKernelLibrary.Constant] = []) throws -> String {
+                let state = try runtime.makePipeline(named: name, in: library, constants: constants, requiredThreads: 32)
+                return """
+                {"compute_function": "alias:\(function)", \
+                "max_total_threads_per_threadgroup": \(state.maxTotalThreadsPerThreadgroup)}
+                """
+            }
+            let numbers = [2: 8, 3: 1_024, 6: 3, 12: 1, 26: 64]
+            let constants = try XCTUnwrap(library.makeFunction(name: name)).functionConstantsDictionary.values
+                .sorted { $0.index < $1.index }
+            if constants.isEmpty { return [(nil, try pipeline("Base#\(name)"))] }
+            let switches = constants.count { $0.type == .bool }
+            return try (switches > 4 ? [0, 1 << switches - 1] : Array(0 ..< 1 << switches)).map { choice in
+                var rest = choice, chosen: [ExactKernelLibrary.Constant] = []
+                let values = constants.map { constant in
+                    var (type, value) = ("Int", "\(numbers[constant.index] ?? 0)")
+                    if constant.type == .bool {
+                        chosen.append(.flag(constant.index, rest % 2 == 1))
+                        (type, value, rest) = ("Bool", "\(rest % 2 == 1)", rest / 2)
+                    } else {
+                        chosen.append(.integer(constant.index, Int32(numbers[constant.index] ?? 0)))
+                    }
+                    // The tool wants each type before its value.
+                    return """
+                    {"id_type": "FunctionConstantIndex", "id": {"data": \(constant.index)}, \
+                    "value_type": "Constant\(type)", "value": {"data": \(value)}}
+                    """
+                }
+                let label = "\(name)_\(choice)"
+                return (
+                    """
+                    {"label": "\(label)", "function": "alias:Base#\(name)", "specialized_name": "\(label)", \
+                    "constant_values": [\(values.joined(separator: ","))]}
+                    """,
+                    try pipeline("\(label)#\(label)", chosen)
+                )
+            }
+        }
+        /// The kernels among these that a compiler refuses. It does not name them, so halve the list.
+        func refused(_ names: ArraySlice<String>) throws -> [String] {
+            let variants = try names.flatMap(variants)
+            let script = folder.appendingPathComponent("kernels.mtlp-json")
+            try Data("""
+            {"libraries": {"paths": [{"label": "Base", "path": "\(base.path)"}], \
+            "specialized_functions": [\(variants.compactMap(\.function).joined(separator: ","))]}, \
+            "pipelines": {"compute_pipelines": [\(variants.map(\.pipeline).joined(separator: ","))]}}
+            """.utf8).write(to: script)
+            // M1 to M4. The later Macs have accelerators.
+            let gpus = ["g13g", "g14g", "g15g", "g16g"].flatMap { ["-arch", "applegpu_\($0)"] }
+            let result = try run("metal-tt", gpus + [
+                "-macos-version-min", "26.0", script.path, "-o", folder.appendingPathComponent("native.metallib").path,
+            ])
+            if result.accepted { return [] }
+            guard names.count > 1 else { return names.map { "\($0): \(result.message)" } }
+            let middle = names.startIndex + names.count / 2
+            return try refused(names[..<middle]) + refused(names[middle...])
+        }
+        // MLX's file brings these two along. The engine uses neither, and they show that a refusal is seen.
+        let unused = ["argmax_bfloat16", "argmin_bfloat16"]
+        XCTAssertEqual(try refused(unused[...]).count, 2)
+        let names = library.functionNames.filter { !unused.contains($0) && !$0.hasPrefix("vjp_") }
+        XCTAssertGreaterThan(names.count, 100)
+        XCTAssertEqual(try refused(names[...]), [])
     }
 
     // MARK: - Kernels
@@ -439,13 +467,21 @@ final class ExactKernelTests: XCTestCase {
         """,
     ]
 
-    private static func libraries(_ device: any MTLDevice, _ folder: String) throws -> [any MTLLibrary] {
-        let root = TestMetal4Runtime.shaderSourceDirectoryURL.deletingLastPathComponent()
+    private static func kernels(_ folder: String) -> URL {
+        TestMetal4Runtime.shaderSourceDirectoryURL.deletingLastPathComponent()
             .appendingPathComponent("ExactKernels/\(folder)", isDirectory: true)
+    }
+
+    private static var options: MTLCompileOptions {
         let options = MTLCompileOptions()
         options.languageVersion = .version4_0
         options.mathMode = .safe
         options.mathFloatingPointFunctions = .fast
+        return options
+    }
+
+    private static func libraries(_ device: any MTLDevice, _ folder: String) throws -> [any MTLLibrary] {
+        let root = kernels(folder), options = options
         let libraries = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "metal" }
             .sorted { $0.path < $1.path }
@@ -460,71 +496,74 @@ final class ExactKernelTests: XCTestCase {
         }
     }
 
-    @MainActor private static var shared: (Metal4Runtime, [any MTLLibrary], [any MTLLibrary], ExactKernelRules)?
-
-    /// The kernels that MLX chose for this GPU, or for another one that this GPU then runs.
-    @MainActor
-    func library(accelerator: Bool, as architecture: String? = nil) throws -> ExactKernelLibrary {
-        if Self.shared == nil {
-            let runtime = try TestMetal4Runtime.make()
-            guard let rules = try? ExactKernelRules(device: runtime.device) else {
-                throw XCTSkip("Exact kernels do not know this GPU")
-            }
-            Self.shared = (
-                runtime, try Self.libraries(runtime.device, "Base"),
-                rules.usesAccelerator ? try Self.libraries(runtime.device, "Accelerator") : [], rules
-            )
-        }
-        let (runtime, base, fast, rules) = try XCTUnwrap(Self.shared)
-        if accelerator, !rules.usesAccelerator { throw XCTSkip("This Mac has no accelerator path") }
-        return try ExactKernelLibrary(
-            runtime: runtime,
-            rules: try ExactKernelRules(
-                architecture: architecture ?? runtime.device.architecture.name, systemHasAccelerator: accelerator
-            ),
-            base: base, accelerator: fast
-        )
+    private struct Shared {
+        let runtime: Metal4Runtime
+        let base: [any MTLLibrary]
+        /// Empty on systems and GPUs without neural accelerators.
+        let accelerator: [any MTLLibrary]
     }
 
-    /// With the accelerators where this GPU has them, then without.
+    @MainActor private static var kept: Shared?
+
+    @MainActor
+    private func shared() throws -> Shared {
+        if let kept = Self.kept { return kept }
+        let runtime = try TestMetal4Runtime.make()
+        var accelerator: [any MTLLibrary] = []
+        if #available(macOS 26.2, *), ExactKernelLibrary.hasAccelerators(architecture: runtime.device.architecture.name) {
+            accelerator = try Self.libraries(runtime.device, "Accelerator")
+        }
+        let shared = Shared(runtime: runtime, base: try Self.libraries(runtime.device, "Base"), accelerator: accelerator)
+        Self.kept = shared
+        return shared
+    }
+
+    /// The kernels for the neural accelerators, or those in ordinary arithmetic.
+    @MainActor
+    func library(accelerator: Bool) throws -> ExactKernelLibrary {
+        let shared = try shared()
+        if accelerator, shared.accelerator.isEmpty { throw XCTSkip("This Mac has no neural accelerators") }
+        let library = try ExactKernelLibrary(
+            runtime: shared.runtime, base: shared.base, accelerator: accelerator ? shared.accelerator : []
+        )
+        // The rule comes from this GPU. Others may add in another way, and the engine then leaves them alone.
+        if accelerator, !library.usesAccelerators, shared.runtime.device.architecture.name != "applegpu_g18g" {
+            throw XCTSkip("The neural accelerators of this Mac do not add as those of the reference")
+        }
+        XCTAssertEqual(library.usesAccelerators, accelerator)
+        return library
+    }
+
+    /// With the accelerators where they can be used, then without.
     @MainActor
     func bothPaths() throws -> [ExactKernelLibrary] {
         let plain = try library(accelerator: false)
-        guard try ExactKernelRules(device: plain.runtime.device).usesAccelerator else { return [plain] }
-        return [try library(accelerator: true), plain]
-    }
-
-    /// The tolerances of the comparisons below cannot see another rounding. These digests come from the
-    /// code that reproduced 3.2.1 on this GPU, with the accelerators and as on an iPhone 16, without them.
-    @MainActor
-    private func checkDigests(_ digests: [UInt64], _ expected: [UInt64]) {
-        guard Self.shared?.0.device.architecture.name == "applegpu_g18g" else { return }
-        XCTAssertEqual(digests, expected)
-    }
-
-    /// Every partial sum here is a small whole number, which BF16 holds exactly.
-    /// All kernels must then agree with the CPU, so a wrong grid, stride or
-    /// binding cannot hide behind rounding.
-    @MainActor
-    private func checkProduct(
-        _ library: ExactKernelLibrary, bits: Int, rows: Int, inputs: Int, outputs: Int
-    ) throws -> ExactKernelRules.Product {
-        let runtime = library.runtime
-        let perWord = 32 / bits, groups = inputs / 64
-        func code(_ row: Int, _ column: Int) -> Int { (row * 7 + column * 3 + column / 64) % 13 }
-        func active(_ row: Int) -> [Int] { (0 ..< 8).map { ($0 * inputs / 8 + row * 37 + $0 * 5) % inputs } }
-        var words = [UInt32](repeating: 0, count: outputs * inputs / perWord)
-        for row in 0 ..< outputs {
-            for column in 0 ..< inputs {
-                words[(row * inputs + column) / perWord] |= UInt32(code(row, column)) << UInt32(column % perWord * bits)
-            }
+        do {
+            return [try library(accelerator: true), plain]
+        } catch is XCTSkip {
+            return [plain]
         }
-        var x = [UInt16](repeating: 0, count: rows * inputs)
-        for row in 0 ..< rows { for column in active(row) { x[row * inputs + column] = 0x3F80 } }
-        let weight = try runtime.makeSharedBuffer(copying: words)
-        let scales = try runtime.makeSharedBuffer(copying: [UInt16](repeating: 0x3F80, count: outputs * groups))
-        let biases = try runtime.makeSharedBuffer(copying: [UInt16](repeating: 0, count: outputs * groups))
-        let input = try runtime.makeSharedBuffer(copying: x)
+    }
+
+    /// The tolerances of the comparisons below cannot see another rounding. These digests come from the code
+    /// that reproduced 3.2.1 on a Mac with neural accelerators, the reference for every GPU, with or without them.
+    @MainActor
+    private func checkDigests(
+        _ digests: [UInt64], _ expected: [UInt64], _ library: ExactKernelLibrary, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        let path = library.usesAccelerators ? "with accelerators" : "without accelerators"
+        XCTAssertEqual(digests, expected, "\(library.runtime.device.architecture.name) \(path)", file: file, line: line)
+    }
+
+    /// The BF16 result of a quantized product.
+    @MainActor
+    private func multiply(
+        _ library: ExactKernelLibrary, bits: Int, rows: Int, inputs: Int, outputs: Int,
+        codes: [UInt32], scales: [UInt16], biases: [UInt16], x: [UInt16]
+    ) throws -> [UInt16] {
+        let runtime = library.runtime
+        let weight = try runtime.makeSharedBuffer(copying: codes), input = try runtime.makeSharedBuffer(copying: x)
+        let scales = try runtime.makeSharedBuffer(copying: scales), biases = try runtime.makeSharedBuffer(copying: biases)
         let output = try runtime.makeSharedBuffer(byteCount: rows * outputs * 2)
         typealias Encoding = Metal4TalkerEngine.LinearEncoding
         let encoding: Encoding = bits == 4
@@ -545,18 +584,40 @@ final class ExactKernelTests: XCTestCase {
             encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
             linear.sum?.encode(encoder, table, [parts.gpuAddress, output.gpuAddress])
         }
-        let values = unsafe UnsafeBufferPointer(
-            start: output.contents().assumingMemoryBound(to: UInt16.self), count: rows * outputs
+        return output.read(rows * outputs)
+    }
+
+    /// Every partial sum here is a small whole number, which BF16 holds exactly.
+    /// All kernels must then agree with the CPU, so a wrong grid, stride or
+    /// binding cannot hide behind rounding.
+    @MainActor
+    private func checkProduct(
+        _ library: ExactKernelLibrary, bits: Int, rows: Int, inputs: Int, outputs: Int
+    ) throws -> Rules.Product {
+        let perWord = 32 / bits, groups = inputs / 64
+        func code(_ row: Int, _ column: Int) -> Int { (row * 7 + column * 3 + column / 64) % 13 }
+        func active(_ row: Int) -> [Int] { (0 ..< 8).map { ($0 * inputs / 8 + row * 37 + $0 * 5) % inputs } }
+        var words = [UInt32](repeating: 0, count: outputs * inputs / perWord)
+        for row in 0 ..< outputs {
+            for column in 0 ..< inputs {
+                words[(row * inputs + column) / perWord] |= UInt32(code(row, column)) << UInt32(column % perWord * bits)
+            }
+        }
+        var x = [UInt16](repeating: 0, count: rows * inputs)
+        for row in 0 ..< rows { for column in active(row) { x[row * inputs + column] = 0x3F80 } }
+        let values = try multiply(
+            library, bits: bits, rows: rows, inputs: inputs, outputs: outputs, codes: words,
+            scales: [UInt16](repeating: 0x3F80, count: outputs * groups), biases: [UInt16](repeating: 0, count: outputs * groups), x: x
         )
         var wrong = 0
         for row in 0 ..< rows {
             let columns = active(row)
             for out in 0 ..< outputs {
                 let expected = columns.reduce(0) { $0 + code(out, $1) }
-                if unsafe values[row * outputs + out] != ExactLayerBuilder.bfloat16(Float(expected)) { wrong += 1 }
+                if values[row * outputs + out] != ExactLayerBuilder.bfloat16(Float(expected)) { wrong += 1 }
             }
         }
-        let choice = try library.rules.product(rows: rows, inputs: inputs, outputs: outputs)
+        let choice = try Rules.product(rows: rows, inputs: inputs, outputs: outputs)
         XCTAssertEqual(wrong, 0, "\(choice) q\(bits) \(rows)x\(inputs)x\(outputs)")
         return choice
     }
@@ -573,8 +634,7 @@ final class ExactKernelTests: XCTestCase {
             let choice = try checkProduct(library, bits: bits, rows: rows, inputs: inputs, outputs: outputs)
             seen.insert(String("\(choice)".prefix { $0 != "(" }))
         }
-        XCTAssertTrue(seen.isSuperset(of: ["vector", "split", "steel"]), "\(seen)")
-        XCTAssertEqual(seen.contains("wide"), library.rules.generation >= 15)
+        XCTAssertEqual(seen, ["vector", "wide", "split", "accelerated"])
     }
 
     @MainActor
@@ -630,6 +690,175 @@ final class ExactKernelTests: XCTestCase {
         XCTAssertEqual(wrong, 0)
     }
 
+    // MARK: - Without accelerators
+
+    /// Accelerators that add in another way would give other samples, so the engine leaves them alone.
+    @MainActor
+    func testAcceleratorsThatAddInAnotherWayAreLeftAlone() throws {
+        let fast = try library(accelerator: true), shared = try shared()
+        XCTAssertNoThrow(try fast.pipeline("vocello_exact_upsample_accelerated", (0 ..< 4).map { .flag($0, true) }, threads: nil))
+        var seen: Set<URL> = []
+        let check = try Self.source(Self.kernels("Accelerator").appendingPathComponent("ExactCheckAccelerator.metal"), &seen)
+        // The rule stands for the reference, so another rule stands for other accelerators.
+        func engine(_ rule: String, _ other: String) throws -> ExactKernelLibrary {
+            XCTAssertEqual(check.components(separatedBy: rule).count, 2, rule)
+            let changed = try shared.runtime.device.makeLibrary(
+                source: check.replacingOccurrences(of: rule, with: other), options: Self.options
+            )
+            return try ExactKernelLibrary(runtime: shared.runtime, base: shared.base, accelerator: [changed] + shared.accelerator)
+        }
+        // Another order, other bits of a factor, a check that compares nothing and one that cannot be built.
+        for (rule, other) in [
+            ("sum + (pairs.x + pairs.y)", "(sum + pairs.x) + pairs.y"), ("& 0xFFFFE000u", "& 0xFFFFF000u"),
+            ("as_type<uint>(expected), 1)", "as_type<uint>(expected), 0)"),
+            ("max_total_threads_per_threadgroup(32)", "max_total_threads_per_threadgroup(16)"),
+        ] {
+            let library = try engine(rule, other)
+            XCTAssertFalse(library.usesAccelerators, other)
+            XCTAssertNoThrow(try library.pipeline("vocello_exact_product", [.flag(0, false), .flag(1, true)], threads: nil))
+            XCTAssertThrowsError(try library.pipeline("vocello_exact_upsample_accelerated", (0 ..< 4).map { .flag($0, true) }, threads: nil))
+        }
+        // So does a check that the GPU does not finish in time. The engine can go on. If this thread is held up,
+        // a check can be done before anyone waits for it.
+        let runtime = try TestMetal4Runtime.make()
+        XCTAssertTrue(try (0 ..< 3).contains { _ in
+            try !ExactKernelLibrary(
+                runtime: runtime, base: shared.base, accelerator: shared.accelerator, timeoutMS: 0
+            ).usesAccelerators
+        })
+        XCTAssertNoThrow(try runtime.requireIdle())
+        // A comparison can leave good ones out.
+        runtime.allowsNeuralAccelerators = false
+        XCTAssertFalse(try ExactKernelLibrary(runtime: runtime, base: shared.base, accelerator: shared.accelerator).usesAccelerators)
+        // A library without the check is a broken product.
+        XCTAssertThrowsError(try ExactKernelLibrary(runtime: shared.runtime, base: shared.base, accelerator: shared.base))
+    }
+
+    @MainActor
+    func testQuantizedProductsAreTheSameWithoutAccelerators() throws {
+        let both = [try library(accelerator: true), try library(accelerator: false)]
+        var noise = Noise(51)
+        for (bits, rows, inputs, outputs) in [
+            // MLX has smaller tiles for few rows.
+            (4, 150, 2_048, 6_144), (8, 270, 2_048, 2_048), (8, 130, 6_144, 2_048), (4, 20, 512, 16_384), (8, 32, 512, 16_384),
+        ] {
+            XCTAssertEqual(
+                try Rules.product(rows: rows, inputs: inputs, outputs: outputs), .accelerated(rowBlock: rows > 32 ? 64 : 32)
+            )
+            let codes = (0 ..< outputs * inputs * bits / 32).map { _ in noise.next() }
+            let (scales, biases, x) = (
+                noise.halves(outputs * inputs / 64), noise.halves(outputs * inputs / 64), noise.halves(rows * inputs)
+            )
+            let results = try both.map {
+                try multiply(
+                    $0, bits: bits, rows: rows, inputs: inputs, outputs: outputs, codes: codes, scales: scales, biases: biases, x: x
+                )
+            }
+            XCTAssertTrue(results[0] == results[1], "\(bits) bits, \(rows)x\(inputs)x\(outputs)")
+            XCTAssertGreaterThan(Set(results[0]).count, 1_000)
+        }
+    }
+
+    /// The order in which the ordinary kernels add, on the CPU. A factor loses its low 13 bits. Of every 16 inputs
+    /// four sums join the sum so far, each of two neighbours and the two that lie eight further.
+    private static func sum(_ a: [Float], _ b: [Float], part: Int) -> Float {
+        // Nothing is lost here, because the factors have eleven digits.
+        let products = zip(a, b).map { Float(bitPattern: $0.bitPattern & 0xFFFF_E000) * Float(bitPattern: $1.bitPattern & 0xFFFF_E000) }
+            + [Float](repeating: 0, count: 15)
+        var total: Float = 0
+        for first in stride(from: 0, to: a.count, by: part) {
+            var sum: Float = 0
+            for k in stride(from: first, to: min(first + part, a.count), by: 16) {
+                for q in stride(from: k, to: k + 8, by: 2) {
+                    sum += (products[q] + products[q + 1]) + (products[q + 8] + products[q + 9])
+                }
+            }
+            total += sum
+        }
+        return total
+    }
+
+    @MainActor
+    func testDenseProductsAreTheSameWithoutAccelerators() throws {
+        let both = try bothPaths()
+        var noise = Noise(52), seen: Set<String> = []
+        for (rows, inputs, outputs, biased, transposed) in [
+            (100, 1_024, 4_096, true, true), (800, 1_152, 96, false, true), (300, 513, 128, false, false),
+            // These add up two, three and six parts.
+            (37, 1_152, 96, true, true), (70, 4_096, 1_024, true, true), (200, 513, 128, false, false), (264, 24_576, 768, false, true),
+        ] {
+            let x = noise.spread(rows * inputs), weight = noise.spread(outputs * inputs), bias = noise.spread(outputs)
+            let results = try both.map {
+                try multiply(
+                    $0, rows: rows, inputs: inputs, outputs: outputs, x: x, weight: weight, bias: biased ? bias : nil,
+                    transposed: transposed
+                ).map(\.bitPattern)
+            }
+            let choice = try Rules.denseProduct(rows: rows, inputs: inputs, outputs: outputs), part = choice.parts(of: inputs).size
+            seen.insert("\(choice)")
+            XCTAssertTrue(results[0] == results[both.count - 1], "\(choice) \(rows)x\(inputs)x\(outputs)")
+            for row in [0, rows / 2, rows - 1] {
+                for output in stride(from: row % 7, to: outputs, by: 13) {
+                    let sum = Self.sum(
+                        Array(x[row * inputs ..< (row + 1) * inputs]),
+                        (0 ..< inputs).map { weight[transposed ? output * inputs + $0 : $0 * outputs + output] }, part: part
+                    )
+                    let expected = biased ? sum + bias[output] : sum
+                    XCTAssertEqual(results[0][row * outputs + output], expected.bitPattern, "\(choice), row \(row), output \(output)")
+                }
+            }
+        }
+        XCTAssertEqual(seen.count, 5, "\(seen)")
+    }
+
+    /// 3.2.1 gave its accelerators a mask in the Talker and the speech decoder. A causal attention gives the
+    /// same values without one, and so does the one in ordinary arithmetic.
+    @MainActor
+    func testBlockAttentionIsTheSameWithoutAcceleratorsOrMask() throws {
+        let fast = try library(accelerator: true), plain = try library(accelerator: false), runtime = fast.runtime
+        var noise = Noise(53)
+        for (scalar, dim, heads, keyHeads, rows, keys) in [
+            (ExactScalar.bfloat16, 128, 16, 8, 9, 9), (.bfloat16, 128, 16, 8, 200, 200), (.bfloat16, 128, 4, 2, 64, 290),
+            (.float32, 64, 16, 16, 32, 100), (.float32, 64, 16, 16, 100, 100), (.float32, 64, 8, 8, 700, 700),
+        ] {
+            let capacity = keys + 7, isHalf = scalar == .bfloat16
+            func buffer(_ values: [Float]) throws -> any MTLBuffer {
+                isHalf ? try runtime.makeSharedBuffer(copying: values.map(ExactLayerBuilder.bfloat16)) : try runtime.makeSharedBuffer(copying: values)
+            }
+            let inputs = try [
+                noise.floats(heads * rows * dim, 1), noise.floats(keyHeads * capacity * dim, 1), noise.spread(keyHeads * capacity * dim),
+            ].map(buffer)
+            let mask = try buffer((0 ..< rows * keys).map { $0 % keys > $0 / keys + keys - rows ? -1e9 : -0.0 })
+            func attend(_ library: ExactKernelLibrary, masked: Bool = false) throws -> [UInt16] {
+                let parameters = try ExactParameters(runtime)
+                let layers = ExactLayerBuilder(library: library, parameters: parameters, epsilon: 0, scalar: scalar)
+                var attention = try layers.blockAttention(
+                    heads: heads, keyHeads: keyHeads, dim: dim, rows: rows, keys: keys, capacity: capacity
+                )
+                if masked {
+                    let name = scalar.blockName
+                    attention = try ExactDispatch(
+                        library.pipeline("steel_attention_\(name)_bq64_bk32_bd\(dim)_wm4_wn1_mask\(name)", [
+                            .flag(200, rows.isMultiple(of: 64)), .flag(201, keys.isMultiple(of: 32)),
+                            .flag(300, true), .flag(301, false), .flag(302, false),
+                        ], threads: nil),
+                        attention.parameters + [(5, try parameters.add([Int64(0), 0, Int64(keys)])), (6, mask.gpuAddress)],
+                        groups: ((rows + 63) / 64, heads, 1), per: (32, 4, 1)
+                    )
+                }
+                let count = rows * heads * dim * (isHalf ? 1 : 2), output = try runtime.makeSharedBuffer(byteCount: count * 2)
+                try runtime.submitAndWait(temporaryBuffers: inputs + [mask, output, parameters.buffer]) { encoder, table in
+                    attention.encode(encoder, table, (inputs + [output]).map(\.gpuAddress))
+                }
+                return output.read(count)
+            }
+            let masked = try attend(fast, masked: true), name = "\(scalar), \(rows) rows, \(keys) keys"
+            XCTAssertGreaterThan(Set(masked).count, 1_000, name)
+            XCTAssertTrue(masked == (try attend(fast)), name)
+            XCTAssertTrue(masked == (try attend(plain)), name)
+        }
+    }
+
     // MARK: - Speech decoder
 
     /// Small whole numbers, which even the accelerator's shortened factors hold exactly.
@@ -654,46 +883,23 @@ final class ExactKernelTests: XCTestCase {
         return unsafe Array(UnsafeBufferPointer(start: output.contents().assumingMemoryBound(to: Float.self), count: count))
     }
 
+    /// The FP32 result of a product, by default in the order of most weights.
     @MainActor
-    private func checkDenseProduct(
-        _ library: ExactKernelLibrary, rows: Int, inputs: Int, outputs: Int, biased: Bool, transposed: Bool = true
-    ) throws -> ExactKernelRules.DenseProduct {
-        let choice = try library.rules.denseProduct(rows: rows, inputs: inputs, outputs: outputs, transposed: transposed)
-        let gap = inputs > 4_096 ? 97 : 5
-        let x = (0 ..< rows * inputs).map { $0 % gap == 0 ? Self.whole($0) : 0 }
-        let weight = (0 ..< outputs * inputs).map { Self.whole($0 &* 3) }
-        let bias = (0 ..< outputs).map { Self.whole($0 + 1) }
-        let parts = [Float](repeating: .nan, count: rows * outputs * Self.partitions(choice, inputs: inputs))
-        let actual = try run(library, [x, weight, bias, parts], outputs: rows * outputs) { pass, layers, arrays, out in
+    private func multiply(
+        _ library: ExactKernelLibrary, rows: Int, inputs: Int, outputs: Int, x: [Float], weight: [Float], bias: [Float]?,
+        transposed: Bool = true
+    ) throws -> [Float] {
+        let choice = try Rules.denseProduct(rows: rows, inputs: inputs, outputs: outputs)
+        let parts = [Float](repeating: .nan, count: rows * outputs * choice.parts(of: inputs).count)
+        return try run(library, [x, weight, bias ?? [.nan], parts], outputs: rows * outputs) { pass, layers, arrays, out in
             let product = try ExactDenseProduct(
-                library, layers.parameters, choice, rows: rows, inputs: inputs, outputs: outputs, biased: biased,
+                library, layers.parameters, choice, rows: rows, inputs: inputs, outputs: outputs, biased: bias != nil,
                 transposed: transposed
             )
             XCTAssertLessThanOrEqual(product.partBytes, parts.count * 4)
-            product.encode(pass, x: arrays[0], weight: arrays[1], bias: biased ? arrays[2] : nil, out: out, parts: arrays[3])
-        }
-        var wrong = 0
-        for row in 0 ..< rows {
-            let columns = (0 ..< inputs).filter { x[row * inputs + $0] != 0 }
-            for output in 0 ..< outputs {
-                var expected = biased ? bias[output] : 0
-                for column in columns {
-                    expected += x[row * inputs + column]
-                        * weight[transposed ? output * inputs + column : column * outputs + output]
-                }
-                if actual[row * outputs + output] != expected { wrong += 1 }
-            }
-        }
-        XCTAssertEqual(wrong, 0, "\(library.rules.generation)\(library.rules.size) \(choice) \(rows)x\(inputs)x\(outputs)")
-        return choice
-    }
-
-    /// Arrays that a split product sums.
-    private static func partitions(_ choice: ExactKernelRules.DenseProduct, inputs: Int) -> Int {
-        switch choice {
-        case .split(_, _, let part): (inputs + part - 1) / part
-        case .steelSplit(_, _, let partitions): partitions
-        case .vector, .whole, .steelWhole: 1
+            product.encode(
+                pass, x: arrays[0], weight: arrays[1], bias: bias == nil ? nil : arrays[2], out: out, parts: arrays[3]
+            )
         }
     }
 
@@ -707,41 +913,28 @@ final class ExactKernelTests: XCTestCase {
                 // Over 384 rows, and the split that the first upsampling of eight frames takes.
                 (800, 1_152, 96, false), (272, 24_576, 768, false),
             ] {
-                let choice = try checkDenseProduct(library, rows: rows, inputs: inputs, outputs: outputs, biased: biased)
+                let gap = inputs > 4_096 ? 97 : 5
+                let x = (0 ..< rows * inputs).map { $0 % gap == 0 ? Self.whole($0) : 0 }
+                let weight = (0 ..< outputs * inputs).map { Self.whole($0 &* 3) }
+                let bias = (0 ..< outputs).map { Self.whole($0 + 1) }
+                let actual = try multiply(
+                    library, rows: rows, inputs: inputs, outputs: outputs, x: x, weight: weight, bias: biased ? bias : nil
+                )
+                var wrong = 0
+                for row in 0 ..< rows {
+                    let columns = (0 ..< inputs).filter { x[row * inputs + $0] != 0 }
+                    for output in 0 ..< outputs {
+                        var expected = biased ? bias[output] : 0
+                        for column in columns { expected += x[row * inputs + column] * weight[output * inputs + column] }
+                        if actual[row * outputs + output] != expected { wrong += 1 }
+                    }
+                }
+                let choice = try Rules.denseProduct(rows: rows, inputs: inputs, outputs: outputs)
+                XCTAssertEqual(wrong, 0, "\(choice) \(rows)x\(inputs)x\(outputs), accelerators \(library.usesAccelerators)")
                 seen.insert(String("\(choice)".prefix { $0 != "(" }))
             }
-            XCTAssertEqual(
-                seen, library.rules.usesAccelerator ? ["vector", "whole", "split"] : ["vector", "steelWhole", "steelSplit"]
-            )
+            XCTAssertEqual(seen, ["vector", "whole", "split"])
         }
-    }
-
-    /// Every block that MLX gave GPUs without accelerators, with whole and partial tiles.
-    @MainActor
-    func testOlderGPUProductsComputeTheProduct() throws {
-        var seen = Set<String>()
-        for name in ["applegpu_g14g", "applegpu_g14s", "applegpu_g14d"] {
-            let library = try library(accelerator: false, as: name)
-            for (rows, inputs, outputs, transposed) in [
-                (16, 1_024, 32, true), (37, 1_024, 32, true), (64, 1_024, 32, true), (75, 1_024, 32, true),
-                (32, 1_024, 512, true), (37, 1_024, 512, true), (64, 1_024, 512, true), (70, 1_024, 96, true),
-                (64, 512, 1_024, true), (70, 512, 1_056, true), (260, 512, 4_096, true),
-                (32, 513, 128, false), (37, 513, 128, false), (64, 513, 128, false), (200, 513, 128, false),
-                (576, 513, 128, false), (600, 513, 160, false),
-            ] {
-                let choice = try checkDenseProduct(
-                    library, rows: rows, inputs: inputs, outputs: outputs, biased: rows.isMultiple(of: 5), transposed: transposed
-                )
-                guard case .steelSplit(let rowBlock, let outputBlock, _) = choice else {
-                    seen.insert("\(choice) \(transposed)")
-                    continue
-                }
-                let even = rows.isMultiple(of: rowBlock) && outputs.isMultiple(of: outputBlock)
-                seen.insert("\(rowBlock) \(outputBlock) \(transposed) \(even)")
-            }
-        }
-        // Five blocks of a whole product, and six of a split one with two kernels each.
-        XCTAssertEqual(seen.count, 17, "\(seen.sorted())")
     }
 
     /// The watermark multiplies the rows of a reading in blocks of 256 with the kernel of the whole
@@ -750,12 +943,10 @@ final class ExactKernelTests: XCTestCase {
     func testTiledProductsMatchTheWholeProduct() throws {
         for library in try bothPaths() {
             for (rows, inputs, outputs, tile) in [(600, 512, 2_048, 256), (800, 1_152, 96, 256), (1_300, 1_152, 96, 128)] {
-                let choice = try library.rules.denseProduct(rows: rows, inputs: inputs, outputs: outputs, transposed: true)
+                let choice = try Rules.denseProduct(rows: rows, inputs: inputs, outputs: outputs)
                 var noise = Noise(3)
                 let x = noise.floats(rows * inputs, 1), weight = noise.floats(outputs * inputs, 0.05)
-                let parts = [Float](
-                    repeating: .nan, count: rows * outputs * Self.partitions(choice, inputs: inputs)
-                )
+                let parts = [Float](repeating: .nan, count: rows * outputs * choice.parts(of: inputs).count)
                 func multiply(_ tile: Int) throws -> [Float] {
                     try run(library, [x, weight, parts], outputs: rows * outputs) { pass, layers, arrays, out in
                         for first in stride(from: 0, to: rows, by: tile) {
@@ -895,7 +1086,7 @@ final class ExactKernelTests: XCTestCase {
             ) { pass, layers, arrays, out in
                 func part(_ index: Int) -> UInt64 { out + UInt64(index * width * 4) }
                 let copy = try ExactDispatch(
-                    library.pipeline("vocello_exact_copy"), threads: (width, 1, 1), per: (width, 1, 1)
+                    library.pipeline("vocello_exact_copy"), threads: (width, 1, 1), per: (256, 1, 1)
                 )
                 pass.run(copy, [arrays[4], part(1)])
                 pass.run(copy, [arrays[4], part(3)])
@@ -904,11 +1095,11 @@ final class ExactKernelTests: XCTestCase {
                 ).encode(pass, x: arrays[2], weight: arrays[1], bias: nil, out: part(4), parts: 0)
                 pass.barrier()
                 pass.run(
-                    try ExactDispatch(library.pipeline("vocello_exact_recur"), groups: (width, 1, 1), per: (32, 1, 1)),
+                    try ExactDispatch(library.pipeline("vocello_exact_recur", threads: nil), groups: (width, 1, 1), per: (32, 1, 1)),
                     [arrays[0], arrays[2], arrays[3], part(1), part(0)]
                 )
                 pass.run(
-                    try ExactDispatch(library.pipeline("separate_gates"), threads: (width, 1, 1), per: (width, 1, 1)),
+                    try ExactDispatch(library.pipeline("separate_gates"), threads: (width, 1, 1), per: (256, 1, 1)),
                     [arrays[3], part(4), part(3), part(2)]
                 )
             }
@@ -935,9 +1126,9 @@ final class ExactKernelTests: XCTestCase {
     /// The recorded 3.2.1 requests, which are private, are the evidence of parity.
     @MainActor
     func testWatermarkFollowsTheProductEngine() async throws {
-        var digests: [UInt64] = []
-        for library in try bothPaths() { digests.append(try await checkWatermarkFollowsTheProductEngine(library)) }
-        checkDigests(digests, [11_577_016_217_784_719_554, 3_030_547_628_904_633_504])
+        for library in try bothPaths() {
+            checkDigests([try await checkWatermarkFollowsTheProductEngine(library)], [11_577_016_217_784_719_554], library)
+        }
     }
 
     /// Returns a digest of the results.
@@ -1097,20 +1288,14 @@ final class ExactKernelTests: XCTestCase {
         }
         XCTAssertEqual(places.map(\.bitPattern), [2_047, 5, 0, 513])
 
-        // The mel filters are stored by input. A short sample splits them, in up to three parts.
-        for (rows, splits) in [(256, true), (300, !library.rules.usesAccelerator), (600, false)] {
+        // The mel filters are stored by input. A short sample splits them in three parts.
+        for (rows, parts) in [(256, 3), (300, 1), (600, 1)] {
             let (inputs, outputs) = (513, 128)
-            let choice = try library.rules.denseProduct(rows: rows, inputs: inputs, outputs: outputs, transposed: false)
+            XCTAssertEqual(try Rules.denseProduct(rows: rows, inputs: inputs, outputs: outputs).parts(of: inputs).count, parts)
             let x = (0 ..< rows * inputs).map(Self.whole), weight = (0 ..< inputs * outputs).map { Self.whole($0 &* 3) }
-            let parts = [Float](repeating: .nan, count: rows * outputs * 3)
-            let actual = try run(library, [x, weight, parts], outputs: rows * outputs) { pass, layers, arrays, out in
-                let product = try ExactDenseProduct(
-                    library, layers.parameters, choice, rows: rows, inputs: inputs, outputs: outputs, biased: false, transposed: false
-                )
-                XCTAssertEqual(product.partBytes > 0, splits, "\(rows) rows")
-                XCTAssertLessThanOrEqual(product.partBytes, parts.count * 4)
-                product.encode(pass, x: arrays[0], weight: arrays[1], bias: nil, out: out, parts: arrays[2])
-            }
+            let actual = try multiply(
+                library, rows: rows, inputs: inputs, outputs: outputs, x: x, weight: weight, bias: nil, transposed: false
+            )
             var wrong = 0
             for row in 0 ..< rows {
                 for output in 0 ..< outputs {
@@ -1127,12 +1312,11 @@ final class ExactKernelTests: XCTestCase {
     /// which are private, are the evidence of parity.
     @MainActor
     func testSpeakerEncoderFollowsTheProductEngine() async throws {
-        var digests: [UInt64] = []
-        for library in try bothPaths() { digests += try await checkSpeakerEncoderFollowsTheProductEngine(library) }
-        checkDigests(digests, [
-            15_651_584_788_425_936_565, 15_379_273_744_348_471_709, 7_938_424_638_562_313_754,
-            12_558_031_558_562_587_939, 7_654_126_826_524_944_864, 1_839_633_592_525_119_459,
-        ])
+        for library in try bothPaths() {
+            checkDigests(try await checkSpeakerEncoderFollowsTheProductEngine(library), [
+                15_651_584_788_425_936_565, 15_379_273_744_348_471_709, 7_938_424_638_562_313_754,
+            ], library)
+        }
     }
 
     /// The weights are read as BF16, so a file with another type of the same size must be refused.
@@ -1196,10 +1380,8 @@ final class ExactKernelTests: XCTestCase {
         return digests
     }
 
-    /// Weights in the shapes of the real encoder. With `mirrored`, each row that enters the first transformer
-    /// layer repeats its first half, and the value weights of that layer cancel the halves. Only rounding is
-    /// left of the values then, and `mirrored` is the size of the weights that read them.
-    static func writeSyntheticEncoder(mirrored: Float? = nil) throws -> URL {
+    /// Weights in the shapes of the real encoder.
+    static func writeSyntheticEncoder() throws -> URL {
         var weights = SyntheticWeights("encoder.", block: 1_024 * 512 * 16, seed: 0xC0DE)
         weights.layer("encoder.layers.0.conv", [64, 1, 7], 0.5, bias: 64)
         for (index, rate) in [4, 5, 6, 8].enumerated() {
@@ -1229,52 +1411,16 @@ final class ExactKernelTests: XCTestCase {
                 weights.add("\(name).layers.\(index).codebook.cluster_usage", [2_048], 0.02, around: 0.05)
             }
         }
-        if let mirrored {
-            var noise = Noise(0xC0DF)
-            func twice(_ count: Int, _ size: Float, around middle: Float = 0) -> [Float] {
-                let half = noise.floats(count, size, around: middle)
-                return half + half
-            }
-            let name = "encoder_transformer.layers.0"
-            weights.set("encoder.layers.14.conv.weight", [512, 1_024, 3], twice(256 * 1_024 * 3, 0.03))
-            weights.set("encoder.layers.14.conv.bias", [512], twice(256, 0.01))
-            weights.set("\(name).input_layernorm.weight", [512], twice(256, 0.2, around: 1))
-            weights.set("\(name).input_layernorm.bias", [512], twice(256, 0.01))
-            weights.set("\(name).self_attn.v_proj.weight", [512, 512], (0 ..< 512).flatMap { _ in
-                let half = noise.floats(256, 0.05)
-                return half + half.map { -$0 }
-            })
-            weights.set("\(name).self_attn.o_proj.weight", [512, 512], noise.floats(512 * 512, mirrored))
-        }
         return try weights.write()
-    }
-
-    /// 3.2.1 made query, key and value of a layer in one product of 1,536 outputs, and its size chose the kernel.
-    /// Without the accelerators MLX splits a product of 512 outputs into two sums, and here those cancel exactly:
-    /// the layer would add nothing, whatever reads its values. One sum over the whole row leaves its rounding.
-    @MainActor
-    func testSpeechEncoderMakesItsProjectionsTogetherAs321() throws {
-        let library = try library(accelerator: false)
-        var noise = Noise(14)
-        let pcm = noise.floats(40_000, 0.4)
-        let codes = try [Float(0), 1e6].map { size in
-            let url = try Self.writeSyntheticEncoder(mirrored: size)
-            defer { try? FileManager.default.removeItem(at: url) }
-            return try ExactMimiEncoder(
-                weights: MappedSafetensors(url: url, device: library.runtime.device), library: library
-            ).encode(pcm)
-        }
-        XCTAssertEqual(codes[0].count, 21)
-        XCTAssertNotEqual(codes[0], codes[1])
     }
 
     @MainActor
     func testSpeechEncoderFollowsTheProductEngine() async throws {
-        var digests: [UInt64] = []
-        for library in try bothPaths() { digests += try await checkSpeechEncoderFollowsTheProductEngine(library) }
-        checkDigests(digests, [
-            14_784_594_240_374_777_773, 1_400_500_102_621_235_414, 3_025_023_377_553_261_818, 12_950_813_945_825_219_898,
-        ])
+        for library in try bothPaths() {
+            checkDigests(try await checkSpeechEncoderFollowsTheProductEngine(library), [
+                14_784_594_240_374_777_773, 1_400_500_102_621_235_414,
+            ], library)
+        }
     }
 
     /// Returns a digest of the results for each list of lengths.
@@ -1409,25 +1555,26 @@ final class ExactKernelTests: XCTestCase {
     }
 
     /// MLX laid out the input of every output row, with zeros in most places, and multiplied that. The joined
-    /// kernels skip the zeros. They must still add in its order and in its parts.
+    /// kernels skip the zeros. They must still add in its order and in its parts, with and without accelerators.
     @MainActor
     func testJoinedUpsamplingsMatchTheirSeparateSteps() throws {
-        var noise = Noise(43), passes: Set<Bool> = []
-        for library in try bothPaths() + [library(accelerator: false, as: "applegpu_g14d")] {
+        var passes: Set<Bool> = [], digests: Set<UInt64> = []
+        for library in try bothPaths() {
+            var noise = Noise(43), digest: UInt64 = 0xCBF2_9CE4_8422_2325
             let spare = try library.runtime.makeSharedBuffer(byteCount: 8 << 20)
             for (inputs, outputs, taps, step) in [
-                (128, 64, 16, 8), (256, 128, 10, 5), (192, 96, 6, 3), (64, 32, 4, 2), (128, 64, 2, 2), (128, 128, 2, 2),
+                (128, 64, 16, 8), (256, 128, 10, 5), (192, 96, 6, 3), (64, 32, 6, 3), (128, 64, 2, 2), (128, 128, 2, 2),
             ] {
                 let filter = noise.floats(outputs * taps * inputs, 0.2), width = taps * inputs
                 let filed = Self.filed(filter, outputs, taps, inputs, transposed: true)
                 let bias = noise.floats(outputs, 0.1)
                 let rate = noise.floats(outputs, 2, around: 3), share = noise.floats(outputs, 0.4, around: 0.5)
-                // The kernel computes one row more than MLX counted. With 11 and 62 rows that would change the parts.
+                // The kernel computes one row more than MLX counted. With 62 rows that would change the parts.
                 for rows in [1, 5, 11, 40, 62] {
                     // Rows of zeros on both sides stand for those that are not there.
                     let none = [Float](repeating: 0, count: inputs), x = none + noise.floats(rows * inputs, 2) + none
                     let made = (rows - 1) * step + taps, count = made * outputs
-                    let choice = try library.rules.denseProduct(rows: made, inputs: width, outputs: outputs, transposed: true)
+                    let choice = try Rules.denseProduct(rows: made, inputs: width, outputs: outputs)
                     let laid = (0 ..< made * taps).flatMap { index -> ArraySlice<Float> in
                         // An input row adds to `taps` output rows, one for each tap.
                         let place = index / taps - index % taps
@@ -1446,6 +1593,7 @@ final class ExactKernelTests: XCTestCase {
                         )
                     }
                     XCTAssertTrue(expected.allSatisfy(\.isFinite) && expected[..<count] != expected[count...])
+                    digest = Self.digest(digest, expected.map(\.bitPattern))
                     for isOrdered in [true, false] {
                         // All rows, then those after the first input row, which a later step already knows.
                         for known in [0, 1] where rows > known {
@@ -1477,8 +1625,10 @@ final class ExactKernelTests: XCTestCase {
                     }
                 }
             }
+            digests.insert(digest)
         }
         XCTAssertEqual(passes, [true, false])
+        XCTAssertEqual(digests.count, 1, "The accelerators give other values")
     }
 
     /// The joined kernels cover the layers of the two networks. Other shapes would give wrong values or trap.
@@ -1509,11 +1659,11 @@ final class ExactKernelTests: XCTestCase {
         XCTAssertThrowsError(try upsampling(outputs: 48))
         XCTAssertThrowsError(try upsampling(taps: 12))
         XCTAssertThrowsError(try upsampling(taps: 1, stride: 1))
+        XCTAssertThrowsError(try upsampling(taps: 4, stride: 2))
+        XCTAssertNoThrow(try upsampling(taps: 4, stride: 2, isOrdered: true))
         XCTAssertThrowsError(try upsampling(taps: 18, stride: 9))
         XCTAssertNoThrow(try upsampling(taps: 18, stride: 9, isOrdered: true))
         XCTAssertThrowsError(try upsampling(rows: 0))
-        // The rules would cut these 192 inputs into 16 parts.
-        XCTAssertThrowsError(try upsampling(inputs: 96, outputs: 32, taps: 2, stride: 2))
     }
 
     struct Noise {
@@ -1525,6 +1675,14 @@ final class ExactKernelTests: XCTestCase {
         }
         mutating func floats(_ count: Int, _ size: Float, around middle: Float = 0) -> [Float] {
             (0 ..< count).map { _ in middle + size * Float(Int32(bitPattern: next())) / Float(1 << 31) }
+        }
+        mutating func halves(_ count: Int) -> [UInt16] { spread(count).map(ExactLayerBuilder.bfloat16) }
+        /// Values from 2^-8 to 2^4 that have all their digits, and a few zeros.
+        mutating func spread(_ count: Int) -> [Float] {
+            (0 ..< count).map { _ in
+                let bits = next(), exponent = 119 + (next() >> 16) % 12
+                return exponent == 119 && bits >> 30 == 0 ? 0 : Float(bitPattern: bits & 0x807F_FFFF | exponent << 23)
+            }
         }
     }
 
@@ -1551,15 +1709,6 @@ final class ExactKernelTests: XCTestCase {
                 values += noise.floats(count, size, around: middle)
             }
             header[prefix + name] = ["dtype": "F32", "shape": shape, "data_offsets": [start * 4, (start + count) * 4]]
-        }
-
-        /// Gives a tensor these values.
-        mutating func set(_ name: String, _ shape: [Int], _ floats: [Float]) {
-            values += [Float](repeating: 0, count: (64 - values.count % 64) % 64)
-            header[prefix + name] = [
-                "dtype": "F32", "shape": shape, "data_offsets": [values.count * 4, (values.count + floats.count) * 4],
-            ]
-            values += floats
         }
 
         mutating func layer(_ name: String, _ weight: [Int], _ size: Float = 0.01, bias: Int? = nil) {
@@ -1639,9 +1788,9 @@ final class ExactKernelTests: XCTestCase {
     /// The recorded 3.2.1 requests, which are private, are the evidence of parity.
     @MainActor
     func testDecoderStepsCarryTheirState() throws {
-        var digests: [UInt64] = []
-        for library in try bothPaths() { digests.append(try checkDecoderStepsCarryTheirState(library)) }
-        checkDigests(digests, [9_563_138_260_588_341_320, 1_439_887_169_353_336_799])
+        for library in try bothPaths() {
+            checkDigests([try checkDecoderStepsCarryTheirState(library)], [9_563_138_260_588_341_320], library)
+        }
     }
 
     /// Returns a digest of the results.
@@ -1861,91 +2010,67 @@ final class ExactKernelTests: XCTestCase {
         XCTAssertEqual(states(), [.volatile, .volatile])
     }
 
-    /// Max and Ultra GPUs attend to 1,024 keys or more in two passes. Another partition of
-    /// the same sums may only round differently.
+    /// The Talker attends to 4,096 keys or more in two passes. Another partition of the same sums may
+    /// only round differently.
     @MainActor
     func testAttentionInTwoPassesFollowsOnePass() throws {
         let library = try library(accelerator: false), runtime = library.runtime
-        // Its mask uses the last places of the argument table, which the default runtime must have.
+        // The default runtime must have the places that the kernels bind.
         let folder = TestMetal4Runtime.shaderSourceDirectoryURL
         XCTAssertGreaterThanOrEqual(
             try Metal4Runtime(shaderSourceDirectoryURL: folder).maxArgumentBuffers, ExactKernelLibrary.argumentBuffers
         )
         let narrow = try TestMetal4Runtime.make(maxArgumentBuffers: ExactKernelLibrary.argumentBuffers - 1)
-        XCTAssertThrowsError(
-            try ExactKernelLibrary(runtime: narrow, rules: library.rules, base: [], accelerator: [])
-        ) { error in
+        XCTAssertThrowsError(try ExactKernelLibrary(runtime: narrow, base: [], accelerator: [])) { error in
             guard case Metal4Error.invalidInput = error else { return XCTFail("\(error)") }
         }
         XCTAssertThrowsError(try ExactTalker(engine: try talkerEngine(narrow), library: library)) { error in
             guard case Metal4Error.invalidInput(let reason) = error else { return XCTFail("\(error)") }
             XCTAssertTrue(reason.contains("runtime"), reason)
         }
-        let (keys, capacity) = (1_100, 1_280)
-        var noise = Noise(21), digests: [UInt64] = []
-        for (scalar, dim, heads, keyHeads, counts) in [
-            (ExactScalar.float32, 64, 16, 16, [1, 4, 7, 8]), (.bfloat16, 128, 16, 8, [1]),
-        ] {
-            let bytes = scalar == .float32 ? 4 : 2
-            func random(_ count: Int) throws -> any MTLBuffer {
-                let values = (0 ..< count).map { _ in Float(noise.next() % 2_001) / 1_000 - 1 }
-                return scalar == .float32
-                    ? try runtime.makeSharedBuffer(copying: values)
-                    : try runtime.makeSharedBuffer(copying: values.map(ExactLayerBuilder.bfloat16))
-            }
-            let cached = try [random(keyHeads * capacity * dim), random(keyHeads * capacity * dim)]
-            for rows in counts {
-                let query = try random(heads * rows * dim), count = heads * rows * dim
-                let mask = rows == 1 ? nil : try ExactMimiDecoder.causalMask(runtime, rows: rows, keys: keys)
-                let parameters = try ExactParameters(runtime)
-                let layers = ExactLayerBuilder(library: library, parameters: parameters, epsilon: 0, scalar: scalar)
-                let one = try layers.vectorAttention(
-                    heads: heads, keyHeads: keyHeads, dim: dim, rows: rows, keys: keys, capacity: capacity, mask: mask
-                )
-                let two = try [64, 128].map {
-                    try layers.twoPassAttention(
-                        heads: heads, keyHeads: keyHeads, dim: dim, rows: rows, keys: keys, capacity: capacity,
-                        blocks: $0, mask: mask
-                    )
-                }
-                XCTAssertEqual(two.allSatisfy { ($0.join == nil) == (rows == 1) }, true)
-                let outputs = try (0 ..< 3).map { _ in try runtime.makeSharedBuffer(byteCount: count * bytes) }
-                let partial = try [128 * count * bytes, 128 * heads * rows * 4, 128 * heads * rows * 4]
-                    .map { try runtime.makeSharedBuffer(byteCount: $0) }
-                let inputs = [query] + cached
-                try runtime.submitAndWait(
-                    temporaryBuffers: inputs + outputs + partial + [parameters.buffer] + (mask.map { [$0] } ?? [])
-                ) { encoder, table in
-                    let pass = ExactPass(encoder: encoder, table: table)
-                    pass.run(one.product, (inputs + [outputs[0]]).map(\.gpuAddress))
-                    for (passes, output) in zip(two, outputs.dropFirst()) {
-                        pass.run(passes.first, (inputs + partial).map(\.gpuAddress))
-                        pass.barrier()
-                        pass.run(passes.second, (partial + [output]).map(\.gpuAddress))
-                        pass.barrier()
-                    }
-                }
-                let results = outputs.map { buffer in
-                    (0 ..< count).map { index in
-                        scalar == .float32
-                            ? unsafe buffer.contents().load(fromByteOffset: index * 4, as: Float.self)
-                            : Float(bitPattern: UInt32(unsafe buffer.contents().load(fromByteOffset: index * 2, as: UInt16.self)) << 16)
-                    }
-                }
-                let peak = results[0].map(abs).max() ?? 0
-                XCTAssertGreaterThan(peak, 0.01)
-                for result in results.dropFirst() {
-                    let error = zip(results[0], result).map { abs($0 - $1) }.max() ?? .infinity
-                    XCTAssertLessThan(error, peak * (scalar == .float32 ? 1e-4 : 0.02), "\(scalar), \(rows) rows")
-                    digests.append(Self.digest(0xCBF2_9CE4_8422_2325, result.map(\.bitPattern)))
-                }
+        // A pipeline has the threads that it asks for, also on a GPU that allows more by itself.
+        let add = try library.pipeline("vocello_exact_add")
+        XCTAssertEqual(add.maxTotalThreadsPerThreadgroup, 256)
+        XCTAssertThrowsError(try ExactDispatch(add, threads: (512, 1, 1), per: (512, 1, 1)))
+        let (keys, capacity, dim, heads, keyHeads) = (4_100, 4_352, 128, 16, 8), count = heads * dim
+        var noise = Noise(21)
+        func random(_ count: Int) throws -> any MTLBuffer {
+            let values = (0 ..< count).map { _ in Float(noise.next() % 2_001) / 1_000 - 1 }
+            return try runtime.makeSharedBuffer(copying: values.map(ExactLayerBuilder.bfloat16))
+        }
+        let cached = try [random(keyHeads * capacity * dim), random(keyHeads * capacity * dim)]
+        let inputs = [try random(count)] + cached, parameters = try ExactParameters(runtime)
+        let layers = ExactLayerBuilder(library: library, parameters: parameters, epsilon: 0, scalar: .bfloat16)
+        let one = try layers.vectorAttention(
+            heads: heads, keyHeads: keyHeads, dim: dim, rows: 1, keys: keys, capacity: capacity, mask: nil
+        )
+        let two = try [32, 64].map {
+            try layers.twoPassAttention(heads: heads, keyHeads: keyHeads, dim: dim, keys: keys, capacity: capacity, blocks: $0)
+        }
+        let outputs = try (0 ..< 3).map { _ in try runtime.makeSharedBuffer(byteCount: count * 2) }
+        let partial = try [64 * count * 2, 64 * heads * 4, 64 * heads * 4].map { try runtime.makeSharedBuffer(byteCount: $0) }
+        try runtime.submitAndWait(temporaryBuffers: inputs + outputs + partial + [parameters.buffer]) { encoder, table in
+            let pass = ExactPass(encoder: encoder, table: table)
+            pass.run(one.product, (inputs + [outputs[0]]).map(\.gpuAddress))
+            for (passes, output) in zip(two, outputs.dropFirst()) {
+                pass.run(passes.first, (inputs + partial).map(\.gpuAddress))
+                pass.barrier()
+                pass.run(passes.second, (partial + [output]).map(\.gpuAddress))
+                pass.barrier()
             }
         }
-        checkDigests(digests, [
-            18_198_583_632_244_809_251, 12_990_019_705_169_416_154, 14_437_013_453_426_439_165, 16_730_352_711_093_657_317,
-            14_230_500_808_867_031_163, 17_995_749_840_552_541_376, 14_314_804_249_139_381_763, 18_128_768_699_927_528_512,
-            10_313_079_364_188_160_805, 2_926_117_286_377_603_877,
-        ])
+        let results = outputs.map { (buffer: any MTLBuffer) -> [Float] in
+            (buffer.read(count) as [UInt16]).map { Float(bitPattern: UInt32($0) << 16) }
+        }
+        let peak = results[0].map(abs).max() ?? 0
+        XCTAssertGreaterThan(peak, 0.01)
+        for result in results.dropFirst() {
+            let error = zip(results[0], result).map { abs($0 - $1) }.max() ?? .infinity
+            XCTAssertLessThan(error, peak * 0.02)
+        }
+        checkDigests(results.dropFirst().map { Self.digest(0xCBF2_9CE4_8422_2325, $0.map(\.bitPattern)) }, [
+            17_367_271_536_488_858_405, 12_693_474_711_238_066_981,
+        ], library)
     }
 
     /// The analysis of a very short voice sample has no mask. A row must still see only itself and the
@@ -1967,35 +2092,6 @@ final class ExactKernelTests: XCTestCase {
             XCTAssertTrue(causal == (try attend(ExactMimiDecoder.causalMask(library.runtime, rows: rows, keys: rows), causal: false)))
             XCTAssertEqual(causal == (try attend(nil, causal: false)), rows == 1, "\(rows) rows")
         }
-    }
-
-    /// From 1,024 frames on, an Ultra GPU takes the other attention kernels.
-    @MainActor
-    func testDecoderContinuesPastTheAttentionLimitOfUltraGPUs() throws {
-        let url = try Self.writeSyntheticDecoder()
-        defer { try? FileManager.default.removeItem(at: url) }
-        var noise = Noise(10)
-        let frames = (0 ..< 1_048).map { _ in (0 ..< 16).map { _ in noise.next() % 2_048 } }
-        let steps = [Int](repeating: 25, count: 40) + [8, 8, 8, 8, 1, 7, 8]
-        let ends = try ["applegpu_g14g", "applegpu_g14d"].map { name in
-            let library = try library(accelerator: false, as: name)
-            XCTAssertEqual(
-                library.rules.attention(rows: 8, keys: 1_024, queryHeads: 16, keyHeads: 16),
-                name.hasSuffix("d") ? .twoPass(blocks: 128) : .vector
-            )
-            let weights = try MappedSafetensors(
-                file: SafetensorsFile(url: url), device: library.runtime.device, tensorPrefix: "decoder."
-            )
-            let decoder = try ExactMimiDecoder(weights: weights, library: library)
-            return try steps.flatMap { try decoder.decode(Array(frames[decoder.offset ..< decoder.offset + $0])) }
-                .suffix(32 * ExactMimiDecoder.samplesPerFrame)
-        }
-        let peak = ends[0].map(abs).max() ?? 0
-        XCTAssertGreaterThan(peak, 0.01)
-        let error = zip(ends[0], ends[1]).map { abs($0 - $1) }.max() ?? .infinity
-        XCTAssertLessThan(error, peak * 0.01)
-        // The first GPU also takes other products, so only the digest shows which attention ran.
-        checkDigests([Self.digest(0xCBF2_9CE4_8422_2325, ends[1].map(\.bitPattern))], [1_798_301_080_551_608_008])
     }
 
     // MARK: - Talker
@@ -2024,15 +2120,7 @@ final class ExactKernelTests: XCTestCase {
     /// on GPU timing, so this cannot be relied on to find one.
     @MainActor
     func testTalkerFollowsTheFP32EngineAndCacheGrowthChangesNothing() throws {
-        let plain = try library(accelerator: false)
-        let digests = [try checkTalker(plain)]
-            + (try ExactKernelRules(device: plain.runtime.device).usesAccelerator
-                ? [try checkTalker(try library(accelerator: true))] : [])
-        // The tolerance cannot see a lost rounding. These come from the code that
-        // reproduced the recorded 3.2.1 request on this GPU. Others choose other kernels.
-        if plain.runtime.device.architecture.name == "applegpu_g18g" {
-            XCTAssertEqual(digests, [15_085_926_092_204_301_322, 1_577_325_743_316_644_410])
-        }
+        for library in try bothPaths() { checkDigests([try checkTalker(library)], [1_577_325_743_316_644_410], library) }
     }
 
     /// Returns a digest of every score and state.
@@ -2078,34 +2166,35 @@ final class ExactKernelTests: XCTestCase {
         return digest
     }
 
-    /// A Max GPU takes the same kernels as the base one, except for attention from 1,024 rows on.
+    /// From 4,096 rows on, the attention of a step has other kernels.
     @MainActor
-    func testTalkerContinuesPastTheAttentionLimitOfMaxGPUs() throws {
-        let prompt = 1_021, count = prompt + 6
-        let engine = try talkerEngine(library(accelerator: false).runtime), hidden = engine.configuration.hiddenSize
-        var noise = Noise(12)
-        let embeddings = noise.floats(count * hidden, 1).map(ExactLayerBuilder.bfloat16)
-        func float(_ value: UInt16) -> Float { Float(bitPattern: UInt32(value) << 16) }
-        let runs = try ["applegpu_g14g", "applegpu_g14s"].map { name in
-            let talker = try ExactTalker(engine: engine, library: try library(accelerator: false, as: name))
-            return try ([0 ..< prompt] + (prompt ..< count).map { $0 ..< $0 + 1 }).map { range in
-                let output = try talker.run(
-                    embeddings: Array(embeddings[range.lowerBound * hidden ..< range.upperBound * hidden]), rows: range.count
+    func testTalkerContinuesPastTheLimitOfOnePass() throws {
+        let prompt = 4_093, count = prompt + 6
+        for library in try bothPaths() {
+            let engine = try talkerEngine(library.runtime), hidden = engine.configuration.hiddenSize
+            let heads = engine.configuration
+            XCTAssertEqual(
+                [4_095, 4_096].map { Rules.attention(rows: 1, keys: $0, queryHeads: heads.numQHeads, keyHeads: heads.numKVHeads) },
+                [.vector, .twoPass(blocks: 32)]
+            )
+            var noise = Noise(12), digest: UInt64 = 0xCBF2_9CE4_8422_2325
+            let embeddings = noise.floats(count * hidden, 1).map(ExactLayerBuilder.bfloat16)
+            func float(_ value: UInt16) -> Float { Float(bitPattern: UInt32(value) << 16) }
+            let talker = try ExactTalker(engine: engine, library: library)
+            for range in [0 ..< prompt] + (prompt ..< count).map({ $0 ..< $0 + 1 }) {
+                let input = Array(embeddings[range.lowerBound * hidden ..< range.upperBound * hidden])
+                let output = try talker.run(embeddings: input, rows: range.count)
+                digest = Self.digest(Self.digest(digest, output.hidden), output.logits)
+                let (reference, _) = try engine.talkerForward(
+                    inputEmbeddings: input.map(float), seqLen: range.count, cacheMode: .linear
                 )
-                return output.hidden + output.logits
+                let expected = Array(reference.suffix(output.logits.count)), scale = expected.map(abs).max() ?? 0
+                XCTAssertGreaterThan(scale, 0)
+                let error = zip(output.logits, expected).map { abs(float($0) - $1) }.max() ?? .infinity
+                XCTAssertLessThan(error, scale * 0.05, "\(range.upperBound) rows")
             }
+            checkDigests([digest], [5_218_946_345_086_779_188], library)
         }
-        for (index, (base, max)) in zip(runs[0], runs[1]).enumerated() {
-            guard prompt + index >= 1_024 else {
-                XCTAssertEqual(base, max, "\(prompt + index) rows")
-                continue
-            }
-            XCTAssertNotEqual(base, max, "\(prompt + index) rows")
-            let peak = base.map { abs(float($0)) }.max() ?? 0
-            XCTAssertGreaterThan(peak, 0)
-            XCTAssertLessThan(zip(base, max).map { abs(float($0) - float($1)) }.max() ?? .infinity, peak * 0.05)
-        }
-        checkDigests([Self.digest(0xCBF2_9CE4_8422_2325, runs[1].flatMap { $0 })], [4_771_938_754_263_119_513])
     }
 
     /// Every submission adds to the sum that the one before it left, many times. Without
@@ -2113,9 +2202,8 @@ final class ExactKernelTests: XCTestCase {
     @MainActor
     func testChainedSubmissionsRunInOrderWithoutAWait() throws {
         // A runtime of its own, because the number of submissions cannot be lowered again.
-        let rules = try library(accelerator: false).rules, base = try XCTUnwrap(Self.shared).1
         let runtime = try TestMetal4Runtime.make(), count = 1 << 20, rounds = 24
-        let library = try ExactKernelLibrary(runtime: runtime, rules: rules, base: base, accelerator: [])
+        let library = try ExactKernelLibrary(runtime: runtime, base: shared().base, accelerator: [])
         XCTAssertEqual(runtime.maxInFlightSubmissions, 2)
         XCTAssertEqual(runtime.commandSlotCount, 3)
         try runtime.allowInFlightSubmissions(4)
@@ -2351,12 +2439,12 @@ final class ExactKernelTests: XCTestCase {
             )
             sort = try blocks.isEmpty ? [
                 ExactDispatch(
-                    library.pipeline("carg_block_sort_float32_uint32_bn512_tn4"),
+                    library.pipeline("carg_block_sort_float32_uint32_bn512_tn4", threads: nil),
                     [(2, count), (3, one), (4, one), (5, unused), (6, unused)], groups: (1, 1, 1), per: group
                 ),
             ] : [
                 ExactDispatch(
-                    library.pipeline("sort_mbsort_float32_uint32_bn512_tn4"),
+                    library.pipeline("sort_mbsort_float32_uint32_bn512_tn4", threads: nil),
                     [(3, count), (4, one), (5, one), (6, one), (7, size)], groups: (2, 1, 1), per: group
                 ),
                 ExactDispatch(
@@ -2364,7 +2452,7 @@ final class ExactKernelTests: XCTestCase {
                     [(3, count), (4, two), (5, two)], groups: (1, 1, 1), per: (3, 1, 1)
                 ),
                 ExactDispatch(
-                    library.pipeline("merge_mbsort_float32_uint32_bn512_tn4"),
+                    library.pipeline("merge_mbsort_float32_uint32_bn512_tn4", threads: nil),
                     [(5, count), (6, two), (7, two)], groups: (2, 1, 1), per: group
                 ),
             ]
@@ -2373,10 +2461,10 @@ final class ExactKernelTests: XCTestCase {
                 threads: threads, per: (256, 1, 1)
             )
             sum = try ExactDispatch(
-                library.pipeline("all_reduce_sumfloat32"), [(2, size), (3, size)], threads: quarter, per: quarter
+                library.pipeline("all_reduce_sumfloat32", threads: 1_024), [(2, size), (3, size)], threads: quarter, per: quarter
             )
             scan = try ExactDispatch(
-                library.pipeline("contig_scan_exclusive_sum_float32_float32"), [(2, size)], threads: quarter, per: quarter
+                library.pipeline("contig_scan_exclusive_sum_float32_float32", threads: 1_024), [(2, size)], threads: quarter, per: quarter
             )
         }
 
@@ -2479,9 +2567,8 @@ final class ExactKernelTests: XCTestCase {
             }
             digests.append(digest)
         }
-        // The order of the FP32 additions decides these. They come from the code that
-        // reproduced every recorded 3.2.1 draw on this GPU.
-        if runtime.device.architecture.name == "applegpu_g18g" { XCTAssertEqual(digests, [1_174_566_153_410_243_195, 14_328_330_929_664_190_056]) }
+        // The order of the FP32 additions decides these.
+        checkDigests(digests, [1_174_566_153_410_243_195, 14_328_330_929_664_190_056], library)
         XCTAssertThrowsError(try ExactSampler(
             library, ExactParameters(runtime), vocabulary: 2_048, settings: .init(repetitionPenalty: 1.05), constants: .source
         ))
@@ -2609,7 +2696,7 @@ final class ExactKernelTests: XCTestCase {
         let layers = ExactLayerBuilder(library: library, parameters: parameters, epsilon: 1e-6)
         for position in 0 ..< stride {
             let single = try ExactDispatch(
-                library.pipeline("rope_single_bfloat16", [.flag(1, true), .flag(2, false), .flag(3, false)]),
+                library.pipeline("rope_single_bfloat16", [.flag(1, true), .flag(2, false), .flag(3, false)], threads: 1_024),
                 [
                     (2, try parameters.add(Int32(position))), (3, try parameters.add(Float(1))),
                     (4, try parameters.add(Int64(dim))), (10, try parameters.add(log2(base))),
@@ -2684,8 +2771,7 @@ final class ExactKernelTests: XCTestCase {
         }
         XCTAssertGreaterThan(drawn.count, 12)
         XCTAssertGreaterThanOrEqual(agreed, compared - 1)
-        // From the code that reproduced the recorded 3.2.1 request on this GPU.
-        if library.runtime.device.architecture.name == "applegpu_g18g" { XCTAssertEqual(digest, 9_150_727_048_637_856_913) }
+        checkDigests([digest], [9_150_727_048_637_856_913], library)
     }
 
     @MainActor
@@ -2742,24 +2828,21 @@ final class ExactKernelTests: XCTestCase {
     /// the FP32 engine within BF16 error.
     @MainActor
     func testPromptPlacesAndAddsEveryRow() throws {
-        let plain = try library(accelerator: false)
-        var digests = [try checkPrompt(plain, text: 40, route: .split(partitions: 8)), try checkPrompt(plain, text: 520, route: .steel)]
-        if try ExactKernelRules(device: plain.runtime.device).usesAccelerator {
-            digests.append(try checkPrompt(try library(accelerator: true), text: 520, route: .accelerated(rowBlock: 64)))
-        }
-        // From the code that reproduced two recorded 3.2.1 prompts on this GPU.
-        if plain.runtime.device.architecture.name == "applegpu_g18g" {
-            XCTAssertEqual(digests, [6_920_195_912_087_687_111, 2_707_513_096_388_628_885, 2_707_513_096_388_628_885])
+        for library in try bothPaths() {
+            checkDigests([
+                try checkPrompt(library, text: 40, route: .split(partitions: 8)),
+                try checkPrompt(library, text: 520, route: .accelerated(rowBlock: 64)),
+            ], [6_920_195_912_087_687_111, 2_707_513_096_388_628_885], library)
         }
     }
 
     /// Returns a digest of the prompts built with this many text tokens.
     @MainActor
-    private func checkPrompt(_ library: ExactKernelLibrary, text count: Int, route: ExactKernelRules.Product) throws -> UInt64 {
+    private func checkPrompt(_ library: ExactKernelLibrary, text count: Int, route: Rules.Product) throws -> UInt64 {
         var digest: UInt64 = 0xCBF2_9CE4_8422_2325
         let engine = try talkerEngine(library.runtime)
         let width = engine.configuration.hiddenSize, frames = 5
-        XCTAssertEqual(try library.rules.product(rows: count, inputs: width, outputs: width), route)
+        XCTAssertEqual(try Rules.product(rows: count, inputs: width, outputs: width), route)
         func float(_ value: UInt16) -> Float { Float(bitPattern: UInt32(value) << 16) }
         func sum(_ a: [UInt16], _ b: [UInt16]) -> [UInt16] { zip(a, b).map(ExactLayerBuilder.sum) }
         func table(_ group: Int, _ index: Int32) throws -> [UInt16] { try Self.codeRow(engine, group: group, Int(index)) }
@@ -2825,9 +2908,8 @@ final class ExactKernelTests: XCTestCase {
         func sum(_ a: [UInt16], _ b: [UInt16]) -> [UInt16] { zip(a, b).map(ExactLayerBuilder.sum) }
         // A script alone, or an instruction without the role behind it, takes another
         // kernel than the longer list. So projecting the wrong list changes the rows.
-        let limit = library.rules.rowLimit(inputs: width, outputs: width)
-        let text = script(limit - 5), turn = Self.role + text + Self.ending, instruction = Array(script(limit - 3).reversed())
-        func kernel(_ rows: Int) throws -> ExactKernelRules.Product { try library.rules.product(rows: rows, inputs: width, outputs: width) }
+        let text = script(28), turn = Self.role + text + Self.ending, instruction = Array(script(30).reversed())
+        func kernel(_ rows: Int) throws -> Rules.Product { try Rules.product(rows: rows, inputs: width, outputs: width) }
         XCTAssertNotEqual(try kernel(text.count), try kernel(turn.count))
         XCTAssertNotEqual(try kernel(instruction.count), try kernel(instruction.count + Self.role.count))
         func build(_ text: ExactPrompt.Request.Text, instruction: [Int32] = [], speaker: ExactPrompt.Request.Speaker? = .token(17)) throws -> ExactPrompt.Output {
@@ -2876,11 +2958,8 @@ final class ExactKernelTests: XCTestCase {
         XCTAssertEqual(short.rows, opening + 1)
         XCTAssertEqual(shortWhole.count, opening + 3)
         XCTAssertEqual(sum(short.following, codecPad), shortWhole[opening + 1])
-        // From the code that gave the finished audio of 3.2.1 in these modes on this GPU.
-        if library.runtime.device.architecture.name == "applegpu_g18g" {
-            let made = [whole.embeddings, streamed.embeddings, streamed.following, instructed.embeddings]
-            XCTAssertEqual(made.reduce(0xCBF2_9CE4_8422_2325) { Self.digest($0, $1) }, 5_407_507_536_547_474_981)
-        }
+        let made = [whole.embeddings, streamed.embeddings, streamed.following, instructed.embeddings]
+        checkDigests([made.reduce(0xCBF2_9CE4_8422_2325) { Self.digest($0, $1) }], [5_407_507_536_547_474_981], library)
 
         for bad in [Self.role + Self.ending, [1, 2, 4] + text + Self.ending, Self.role + text + [9, 3, 1, 2, 4], []] {
             XCTAssertThrowsError(try build(.whole(bad)))
@@ -2947,7 +3026,11 @@ final class ExactKernelTests: XCTestCase {
     /// the pad, and the predictor gets the keys in the order that 3.2.1 split them.
     @MainActor
     func testGeneratorRunsFromItsSeedAndStopsAtTheEndToken() throws {
-        let library = try library(accelerator: false)
+        for library in try bothPaths() { try checkGenerator(library) }
+    }
+
+    @MainActor
+    private func checkGenerator(_ library: ExactKernelLibrary) throws {
         func generator(end: Int = 2_150, frames: Int = 8) throws -> ExactGenerator {
             try ExactGenerator(
                 engine: try talkerEngine(library.runtime, vocabulary: 3_072, endToken: end), library: library,
@@ -2993,25 +3076,20 @@ final class ExactKernelTests: XCTestCase {
         }
 
         // Name a drawn code as the end token. The speech ends there or never draws it.
-        let onThisGPU = library.runtime.device.architecture.name == "applegpu_g18g"
         let codes = first.frames.map { $0[0] }
         let stop = try XCTUnwrap((2 ..< codes.count).first { !codes[..<$0].contains(codes[$0]) })
         let ended = try generator(end: Int(codes[stop])).run(input, seed: 7)
         XCTAssertEqual(ended.ended, ended.frames.count < 8)
         XCTAssertFalse(ended.frames.contains { $0[0] == codes[stop] })
-        // Another end token changes which tokens can be drawn, so only this GPU is
-        // known to keep the earlier frames.
-        if onThisGPU { XCTAssertEqual(ended.frames, Array(first.frames[..<stop])) }
+        // Another end token changes which tokens can be drawn, but not the ones drawn here.
+        XCTAssertEqual(ended.frames, Array(first.frames[..<stop]))
         // Neither of the first two frames can end the speech.
         for frame in 0 ..< 2 {
             let early = try generator(end: Int(codes[frame]), frames: 2).run(input, seed: 7)
             XCTAssertFalse(early.ended)
             XCTAssertEqual(early.frames.count, 2)
         }
-        // From the code that reproduced the recorded 3.2.1 request on this GPU.
-        if onThisGPU {
-            XCTAssertEqual(Self.digest(0xCBF2_9CE4_8422_2325, first.frames.flatMap { $0 }), 8_650_896_725_940_759_220)
-        }
+        checkDigests([Self.digest(0xCBF2_9CE4_8422_2325, first.frames.flatMap { $0 })], [11_301_300_676_930_001_107], library)
 
         var grown: [[UInt32]] = []
         // Frames that wait on the GPU change nothing, nor does a take that was left in the middle.
@@ -3092,8 +3170,8 @@ final class ExactKernelTests: XCTestCase {
         let stop = try XCTUnwrap((6 ..< codes.count).first { !codes[..<$0].contains(codes[$0]) })
         let ended = try check(generator(end: Int(codes[stop]))).outputs
         XCTAssertTrue(ended.allSatisfy { $0.ended == ($0.frames.count < 23) })
-        // Another end token changes which tokens can be drawn. The earlier frames stay on the GPU this was tried on.
-        if runtime.device.architecture.name == "applegpu_g18g" { XCTAssertEqual(ended[1].frames, Array(whole[1].frames[..<stop])) }
+        // Another end token changes which tokens can be drawn. The earlier frames stay, here at least.
+        XCTAssertEqual(ended[1].frames, Array(whole[1].frames[..<stop]))
 
         // A take that ends early leaves nothing behind.
         struct Enough: Error {}
@@ -3119,6 +3197,21 @@ final class ExactKernelTests: XCTestCase {
                 try await cancelled.value
                 XCTFail("A cancelled take finished")
             } catch is CancellationError {}
+            XCTAssertFalse(runtime.hasInFlightSubmissions)
+        }
+        // A long prompt goes to the GPU in parts. After the first one it stops for a caller that has enough.
+        let long = request(.clone(script(100), codes: (0 ..< 10).flatMap { _ in voice }), nil)
+        for (cancelled, parts) in [(true, 1), (false, 2)] {
+            let submissions = Metal4SubmissionProfile(originUptime: .nan, sampleFrames: false)
+            do {
+                _ = try runtime.observingBuffers(nil, timing: submissions) {
+                    try speech.run(long, seed: 5, progress: ExactProgress(runtime, isCancelled: { cancelled })) { _ in }
+                }
+                XCTAssertFalse(cancelled, "A cancelled take finished")
+            } catch is CancellationError {
+                XCTAssertTrue(cancelled)
+            }
+            XCTAssertEqual(submissions.snapshot().submissions.count { $0.phase == .prefill }, parts)
             XCTAssertFalse(runtime.hasInFlightSubmissions)
         }
         var again: [[Float]] = []

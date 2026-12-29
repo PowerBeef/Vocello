@@ -22,6 +22,9 @@ NAX_TEST = "MimiCodecMetal4Tests/testApple10NAXMimiKernelsMatchCPUAndTiledRefere
 ACCELERATOR_TESTS = (
     NAX_TEST,
     "ExactKernelTests/testAcceleratorProductsComputeTheProduct",
+    "ExactKernelTests/testAcceleratorsThatAddInAnotherWayAreLeftAlone",
+    "ExactKernelTests/testBlockAttentionIsTheSameWithoutAcceleratorsOrMask",
+    "ExactKernelTests/testQuantizedProductsAreTheSameWithoutAccelerators",
 )
 # Both functions require a Metal 4 device. The first compiles and inspects
 # the actual bundled shaders, the second dispatches the GPU known-answer test.

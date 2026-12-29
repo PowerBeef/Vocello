@@ -76,7 +76,7 @@ separates waveform reconstruction from the choice of codes.
 The 4.0 candidate executes Qwen3-TTS on Metal 4. Public 3.2.1 uses the earlier MLX
 implementation. Both read the same three [hybrid artifacts](hybrid-model.md).
 On `main` the Mac app and the CLI run the [exact path](../ARCHITECTURE.md#exact-321-path), which
-gives the samples of 3.2.1 on the same kind of chip. The iPhone app still runs the first Metal 4 path.
+gives the samples of 3.2.1 on a Mac with neural accelerators. The iPhone app still runs the first Metal 4 path.
 Measurements below that name a commit before December 28, 2026 describe that first path, also on the Mac.
 The [product contract](../../Sources/Resources/qwenvoice_contract.json) defines the speaker
 inventory, default speaker (`aiden`), variant IDs and required files. Follow
@@ -109,7 +109,7 @@ also prevents publication. A refused benchmark take remains a recorded outcome.
 
 Each request uses its supplied seed or a freshly resolved effective UInt64. On the Mac the
 exact path draws everything from one Threefry key of that seed, as 3.2.1 did. A seed of 3.2.1 therefore
-gives the same samples on the same kind of chip, and other samples on another kind, as in 3.2.1 itself.
+gives the samples that 3.2.1 gave on a Mac with neural accelerators. On other chips 3.2.1 itself could give others.
 The iPhone engine uses Philox4x32-10 on the GPU and a second seed for the predictor, which the
 [bridge](../../Sources/QwenVoiceCore/Metal4GenerationBridge.swift) derives by wrapping addition of
 `0x9E37_79B9_7F4A_7C15`. There a seed of 3.2.1 gives another reading. Keep benchmark seeds fixed and compare like-for-like runtime identities.
@@ -2068,7 +2068,7 @@ How the target text reaches the talker is generation semantics. The token-level 
 Every request carries an effective seed (requested or random) and runs on its own MLX random state;
 the sampling algorithm version is 2 (`Generation.swift:79-91`). Seeded takes are deterministic on one
 build: a rerun of a fixed seed reproduced its PCM byte for byte in the RF-18 screens. 4.0 on the Mac
-reproduces the takes of 3.2.1 on the same kind of chip. The iPhone's 4.0 engine does not. A seed does not
+reproduces the takes that 3.2.1 made on a Mac with neural accelerators. The iPhone's 4.0 engine does not. A seed does not
 reproduce takes across these changes of 3.x either (this list is the one the other guides link to):
 
 - D3 float32 sampling (`c62390d6`, 2026-10-13, RF-14);

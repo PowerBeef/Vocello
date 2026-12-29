@@ -243,7 +243,7 @@ extension ExactKernelTests {
         let first = try check(ryan, model, "voice")
         XCTAssertEqual(first.codes.count, 23)
         XCTAssertEqual(first.finishReason, .maximumTokens)
-        try check(take(Self.design, streamsText: true, first: 7), model, "design in the steps of a phone")
+        try check(take(Self.design, streamsText: true), model, "design")
         try check(take(Self.design, first: 5), model, "design in the steps of the benchmark")
         try check(take(.voiceClone(Self.voice)), model, "clone")
         try check(take(.voiceClone(Self.voice), streaming: false), model, "clone at once")
@@ -322,7 +322,7 @@ extension ExactKernelTests {
         let codes = first.codes.map { $0[0] }
         let stop = try XCTUnwrap((6 ..< codes.count).first { !codes[..<$0].contains(codes[$0]) })
         let ended = try check(ryan, try self.model(library, end: Int(codes[stop])), "to the end")
-        if runtime.device.architecture.name == "applegpu_g18g" { XCTAssertEqual(ended.finishReason, .endOfSequence) }
+        XCTAssertEqual(ended.finishReason, .endOfSequence)
     }
 
     @MainActor
@@ -388,6 +388,7 @@ extension ExactKernelTests {
             ("another space", take(clone, spaces: false)),
             ("a watermark", take(Self.ryan, marks: true)),
             ("another first step", take(Self.ryan, first: 6)),
+            ("the steps of a phone", take(Self.design, first: 7)),
             ("doubled steps", take(Self.ryan, later: 8)),
             ("equal steps", take(clone, later: 4)),
             ("later text at once", take(Self.ryan, streamsText: true, streaming: false)),

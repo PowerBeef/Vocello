@@ -40,7 +40,7 @@ compiled shaders. Follow the [model guide](qwen3-tts-guide.md) for sampling and 
 **Two codecs.** The Mac app and the CLI encode voice samples and decode codes with MLX's own FP32 kernels
 ([`ExactMimiEncoder`](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/ExactMimiEncoder.swift),
 [`ExactMimiDecoder`](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/ExactMimiDecoder.swift)).
-They give the samples of 3.2.1 on the same kind of chip. The iPhone app still uses the first Metal 4 codec,
+They give the samples of 3.2.1 on a Mac with neural accelerators. The iPhone app still uses the first Metal 4 codec,
 with FP16 matrices, which sounds different from 3.2.1 for the same codes. See the
 [parity plan](claude-takeover-plan.md#where-the-plan-stands).
 
@@ -145,17 +145,17 @@ on actual cloned speech.
 computes `max(1, Int(effectiveInterval * 12.5))` codec frames for the first chunk. Truncation matters.
 [`NativeMemoryPolicyResolver`](../../Sources/QwenVoiceCore/NativeMemoryPolicyResolver.swift)
 resolves the interval before the bridge constructs a request. The number of frames in a step changes the
-samples, so the Mac keeps the steps of 3.2.1: later chunks are twice as long as the first, except for a
-Built-in Voice, where they are equally long. The iPhone doubles them in every mode.
+samples, so every Mac takes the steps of 3.2.1 on a Mac with more than 10 GB of memory: later chunks are twice as
+long as the first, except for a Built-in Voice, where they are equally long. The iPhone doubles them in every mode.
 
-| Request | Interval | First / later frames | Built-in Voice on the Mac |
+| Request | Interval | First / later frames | Built-in Voice |
 | --- | ---: | ---: | ---: |
-| Mac with more than 10 GB, from the app, `run` or `generate` | 0.32 s (`appStreamingInterval`) | 4 / 8 | 4 / 4 |
-| The same Mac, no interval named (only `vocello bench`) | 0.4 s | 5 / 10 | 5 / 5 |
-| 8 GB Mac or iPhone | at least 0.6 s | 7 / 14 | 7 / 7 |
+| Mac, from the app, `run` or `generate` | 0.32 s (`appStreamingInterval`) | 4 / 8 | 4 / 4 |
+| Mac, no interval named (only `vocello bench`) | 0.4 s | 5 / 10 | 5 / 5 |
+| iPhone | at least 0.6 s | 7 / 14 | 7 / 14 |
 
 [`ExactMimiDecoder.FirstStep`](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/ExactMimiDecoder.swift)
-lists the first steps that 3.2.1 used, and the exact path refuses any other. The host refuses a request with
+lists the first steps of the Mac, and the exact path refuses any other. The host refuses a request with
 `batchTotal`, as 3.2.1 did, so its interval of 0.8 s is never used.
 
 The first streaming chunk is decoded synchronously. Later steps can overlap decoder work

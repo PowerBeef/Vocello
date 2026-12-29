@@ -1,8 +1,8 @@
 import Foundation
 import Metal
 
-/// Speaks as shipped Vocello 3.2.1 did: the same request and seed give the same samples on the
-/// same kind of chip.
+/// Speaks as shipped Vocello 3.2.1 did on a Mac with neural accelerators: the same request and seed
+/// give the same samples. It makes the same choices on every device.
 ///
 /// It takes the requests of `Metal4Qwen3Synthesizer` and gives its results. A request that 3.2.1
 /// could not get, or handled in a way that is not ported, is refused and never approximated.

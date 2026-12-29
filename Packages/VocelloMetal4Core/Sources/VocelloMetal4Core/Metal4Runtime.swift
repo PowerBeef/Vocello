@@ -530,6 +530,13 @@ public final class Metal4Runtime {
     public private(set) var validatedPipelineCount = 0
     /// The kernels of 3.2.1, while something uses them.
     weak var exactLibrary: ExactKernelLibrary?
+    /// Checks of these kernels that the GPU did not finish, with the queue, kernel and memory that it may still use.
+    var unfinishedChecks: [(queue: Metal4Runtime, check: ExactDispatch)] = []
+    /// Whether these kernels may use the GPU's neural accelerators. An M6 gives the same samples
+    /// without them. Set it before the first model opens.
+    public var allowsNeuralAccelerators = true
+    /// Whether they do. Nil while nothing uses these kernels.
+    public var usesNeuralAccelerators: Bool? { exactLibrary?.usesAccelerators }
     public private(set) var peakStaticThreadgroupBytes = 0
     private var attachedResidencySets: [ObjectIdentifier: any MTLResidencySet] = [:]
     /// Set once a GPU submission times out or reports a Metal driver commit-feedback fault,
@@ -546,7 +553,7 @@ public final class Metal4Runtime {
         device: (any MTLDevice)? = nil,
         precompiledLibraryURL: URL? = nil,
         shaderSourceDirectoryURL: URL? = nil,
-        maxArgumentBuffers: Int = 18
+        maxArgumentBuffers: Int = 16
     ) throws {
         guard let resolvedDevice = device ?? MTLCreateSystemDefaultDevice() else {
             throw Metal4Error.noMetalDevice
@@ -594,6 +601,18 @@ public final class Metal4Runtime {
         self.slots = try (0 ... 2).map { _ in
             try Self.makeSlot(resolvedDevice, argumentBuffers: max(1, maxArgumentBuffers))
         }
+    }
+
+    /// A queue of its own beside another runtime, for work that may fail. A failed runtime takes no more work.
+    init(beside other: Metal4Runtime) throws {
+        (device, capabilities, compiler) = (other.device, other.capabilities, other.compiler)
+        (functionOwners, shaderLibrarySource) = (other.functionOwners, other.shaderLibrarySource)
+        maxArgumentBuffers = other.maxArgumentBuffers
+        guard let queue = other.device.makeMTL4CommandQueue(), let event = other.device.makeSharedEvent() else {
+            throw Metal4Error.resourceCreationFailed("A second queue or its event returned nil")
+        }
+        (self.queue, sharedEvent) = (queue, event)
+        slots = try (0 ... 2).map { _ in try Self.makeSlot(other.device, argumentBuffers: other.maxArgumentBuffers) }
     }
 
     private static func makeSlot(_ device: any MTLDevice, argumentBuffers: Int) throws -> SubmissionSlot {
@@ -698,6 +717,8 @@ public final class Metal4Runtime {
             special.constantValues = values
             pipeDesc.computeFunctionDescriptor = special
         }
+        // Without this a GPU may allow fewer threads, as many as fit the registers that it gave each one.
+        if let requiredThreads, requiredThreads > 32 { pipeDesc.maxTotalThreadsPerThreadgroup = requiredThreads }
 
         let state: any MTLComputePipelineState
         do {

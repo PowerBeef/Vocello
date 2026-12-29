@@ -2702,6 +2702,16 @@ for index, row in enumerate(rows):
         XCTAssertEqual(rejection?.failureCode, .audioQualityRejected)
     }
 
+    func testOnlyADebugRunLeavesTheNeuralAcceleratorsOut() {
+        for (environment, allowed) in [
+            ([:], true), (["QWENVOICE_NEURAL_ACCELERATORS": "off"], true),
+            (["QWENVOICE_DEBUG": "1", "QWENVOICE_NEURAL_ACCELERATORS": "on"], true),
+            (["QWENVOICE_DEBUG": "1", "QWENVOICE_NEURAL_ACCELERATORS": "off"], !RuntimeDebugGate.internalDiagnosticsAvailable),
+        ] as [([String: String], Bool)] {
+            XCTAssertEqual(Metal4SpeechEngineActor.allowsNeuralAccelerators(environment: environment), allowed)
+        }
+    }
+
     func testMetal4RuntimeLoadsAOTPrecompiledMetallibWithoutRawMetalSources() throws {
         // The engine's own kernels, then those that shipped 3.2.1 ran.
         let testBundle = Bundle(for: Self.self)

@@ -28,7 +28,7 @@ final class ExactSpeech {
             decoder.reset()
         }
         decoder.reset()
-        try progress.prompt { try generator.start(request, seed: seed) }
+        try progress.prompt { try generator.start(request, seed: seed, progress: progress) }
         if case .clone(_, let codes) = request.text {
             // The GPU already makes the first frame.
             progress.mark(.primeBegin)
@@ -78,7 +78,7 @@ final class ExactSpeech {
     ) throws -> (output: ExactGenerator.Output, samples: [Float]) {
         let progress = progress ?? ExactProgress(generator.runtime)
         defer { generator.stop() }
-        try progress.prompt { try generator.start(request, seed: seed) }
+        try progress.prompt { try generator.start(request, seed: seed, progress: progress) }
         progress.mark(.prefillBegin)
         var frames: [[UInt32]] = []
         while let frame = try progress.frame({ try generator.next() }) { frames.append(frame) }

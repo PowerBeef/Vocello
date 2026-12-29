@@ -265,7 +265,7 @@ final class GenerationPlanShadowMapperTests: XCTestCase {
             text: "Private generation text.",
             outputPath: outputPath,
             shouldStream: true,
-            streamingInterval: 0.6,
+            streamingInterval: 0.4,
             languageHint: "english",
             payload: payload,
             generationID: generationID,
@@ -292,7 +292,7 @@ final class GenerationPlanShadowMapperTests: XCTestCase {
                 unloadAfterIdleSeconds: 120
             ),
             talkerKVGeneratedWindow: talkerKVGeneratedWindow,
-            chunkPolicy: .currentConstrainedTierDefault(for: mode),
+            chunkPolicy: .currentShippingDefault(for: mode, effectiveStreamingInterval: 0.4),
             samplingPolicy: Qwen3SamplingPolicy(
                 algorithmVersion: 2,
                 effectiveSeed: effectiveSeed,

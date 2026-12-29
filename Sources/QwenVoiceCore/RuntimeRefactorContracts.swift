@@ -138,27 +138,10 @@ public struct StreamChunkPolicy: Codable, Hashable, Sendable {
         as321 && mode == .custom ? first : first * 2
     }
 
-    /// Shadow representation of the shipping 8 GB Mac/iPhone defaults.
-    ///
-    /// `NativeMemoryPolicyResolver` floors the interval at 0.6 seconds on
-    /// constrained tiers, and this mapper truncates `0.6 * 12.5` to seven codec
-    /// frames (`currentShippingDefault` below).
-    public static func currentConstrainedTierDefault(for mode: GenerationMode) -> Self {
-        let firstFrames = 7
-        let laterFrames = laterFrames(after: firstFrames, for: mode)
-        return Self(
-            firstCodecFrames: firstFrames,
-            laterCodecFrames: laterFrames,
-            pendingFrameLimit: laterFrames,
-            materializationLeadSteps: 0,
-            evaluationPolicy: .full
-        )
-    }
-
     /// Shadow representation of the shipping Qwen codec-frame schedule for an
     /// already-resolved streaming interval. Qwen emits at 12.5 codec frames per
     /// second. The truncation here is the shipping policy and must stay: `0.6 * 12.5`
-    /// is exactly 7.5 in Double, so rounding would move the constrained tier from 7 to 8
+    /// is exactly 7.5 in Double, so rounding would move the iPhone from 7 to 8
     /// frames. The owned runtime converts the frames it receives back exactly
     /// (`compatibilityStreamingInterval` and `Qwen3StreamChunkSchedule.codecFrames`,
     /// engine audit A-15).

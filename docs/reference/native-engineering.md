@@ -47,14 +47,24 @@ the slot. Keep MLX out of the product and use signed 3.2.1 for independent compa
   of their additions. Never join MLX's norms, rotary step or vector attention: they are compiled with fast math,
   where the compiler picks that order. Pass a row count through `ExactKernelRules` instead of choosing a
   kernel in the caller.
+- The samples must not depend on the device. `ExactKernelRules` holds the choices of the reference for all of them. Take no
+  kernel, group size or decoding step from the GPU, the system or the memory, because the size of a group can decide the
+  order of a sum.
+- A product that 3.2.1 made on the neural accelerators needs two kernels with the same bits: MLX's own, and an ordinary one
+  that adds by the rule in `ExactAddition.h`. Compare the two in a test.
+- This Mac's compiler accepts code that the compilers for older GPUs refuse. `testCompilersOfOlderGPUsAcceptEveryKernel`
+  compiles `Base` for M1 to M4. Keep it passing. State in `ExactKernelLibrary.pipeline` how many threads a group needs if
+  that is more than 256, because an M1 or M2 can allow fewer by itself.
+- Keep one submission well below a second, also without the accelerators. The system stops GPU work that runs too long, and an
+  older GPU is slower than the one of this Mac.
 - Refuse an input that 3.2.1 handled in a way the port does not reproduce. Never approximate it.
 - Replace a buffer in a residency set that stays attached, and commit the set. A set that is detached while
   GPU work runs keeps its buffers until that work ends.
 - Keep state of many megabytes in Metal buffers, not in Swift arrays. macOS can keep large freed arrays for more
   than a minute, and they still count for the process. Mark state that can be made again as volatile, and check
   for `.empty` before you read it.
-- Synthetic tests check the arithmetic against independent CPU values and pin digests on the recorded
-  GPU. The evidence against 3.2.1 comes from private replays, so repeat the replay after a change.
+- Synthetic tests check the arithmetic against independent CPU values and pin digests that every GPU must give, with its
+  accelerators and without them. The evidence against 3.2.1 comes from private replays, so repeat the replay after a change.
 - The Mac app and the CLI speak through `ExactSynthesizer` and `ExactAudioSeal`. The iPhone app keeps the
   first path until the maintainer asks for the change. For the Mac hosts the maintainer accepted the exact
   match in place of the RF-57 screen. Any other change of samples still needs that screen.

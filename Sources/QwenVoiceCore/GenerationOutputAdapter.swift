@@ -2655,21 +2655,6 @@ struct StreamingExecutionContext: Sendable {
         return nil
     }
 
-    private static func adaptiveStreamingInterval(
-        for request: GenerationRequest,
-        memoryPolicy: NativeMemoryPolicy
-    ) -> Double {
-        if request.batchTotal != nil {
-            return 0.8
-        }
-        switch memoryPolicy.deviceClass {
-        case .floor8GBMac, .iPhonePro:
-            return 0.6
-        case .mid16GBMac, .highMemoryMac:
-            return 0.4
-        }
-    }
-
     static func isReadableWAV(at url: URL) -> Bool {
         guard let file = try? AVAudioFile(forReading: url) else { return false }
         return file.fileFormat.sampleRate > 0 && file.length > 0

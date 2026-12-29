@@ -1,12 +1,24 @@
 // The upsamplings of the speech decoder and the watermark on the neural accelerators, with the steps
-// that followed them. The order of the additions is explained in Base/ExactDecoder.metal.
+// that followed them. The order of the additions is explained in Base/ExactUpsampling.metal.
 #include "../Upstream/utils.h"
 #include "../Upstream/steel/gemm/gemm_nax.h"
 
 #pragma METAL fp contract(off)
 #include "../ExactFinish.h"
+#include "../ExactTall.h"
 
 using namespace mlx::steel;
+
+/// The longest filter that SIMD groups can share.
+constant constexpr short exact_most_taps = 16;
+
+/// Adds a finished part of MLX's sum to the parts before it.
+template <typename Tile>
+METAL_FUNC void exact_close(thread Tile& total, thread Tile& sum) {
+    STEEL_PRAGMA_UNROLL
+    for (short i = 0; i < Tile::kNumFrags; i++) { total.val_frags[i] += sum.val_frags[i]; }
+    sum.clear();
+}
 
 /// Gives each value of a tile that starts at `row` and `column` to `finish`.
 template <typename Tile>
@@ -80,35 +92,9 @@ METAL_FUNC void exact_finish(
     exact_finish(total, ExactFinish{bias, signal, rate, share, out}, p, row, column, phase);
 }
 
-/// sum + a * transpose(b), for 32 rows, 16 outputs and 16 inputs. The pinned MLX has this shape too, but
-/// describes it to Metal with rows and outputs swapped. No product of 3.2.1 took it.
-METAL_FUNC void exact_multiply_tall(
-    thread NAXTile<float, 2, 1>& sum, const thread NAXTile<float, 2, 1>& a, const thread NAXTile<float, 1, 1>& b) {
-    constexpr auto shape = mpp::tensor_ops::matmul2d_descriptor(
-        32, 16, 16, false, true, true, mpp::tensor_ops::matmul2d_descriptor::mode::multiply_accumulate);
-    mpp::tensor_ops::matmul2d<shape, metal::execution_simdgroup> product;
-    auto left = product.template get_left_input_cooperative_tensor<float, float, float>();
-    auto right = product.template get_right_input_cooperative_tensor<float, float, float>();
-    auto result = product.template get_destination_cooperative_tensor<
-        metal::remove_addrspace_t<decltype(left)>, metal::remove_addrspace_t<decltype(right)>, float>();
-    constexpr short held = NAXTile<float, 2, 1>::kElemsPerFrag;
-    STEEL_PRAGMA_UNROLL
-    for (short i = 0; i < held; i++) {
-        left[i] = a.val_frags[0][i];
-        left[held + i] = a.val_frags[1][i];
-        right[i] = b.val_frags[0][i];
-        result[i] = sum.val_frags[0][i];
-        result[held + i] = sum.val_frags[1][i];
-    }
-    product.run(left, right, result);
-    STEEL_PRAGMA_UNROLL
-    for (short i = 0; i < held; i++) {
-        sum.val_frags[0][i] = result[i];
-        sum.val_frags[1][i] = result[held + i];
-    }
-}
-
-/// `vocello_exact_upsample_shared` in Base/ExactDecoder.metal, on the accelerators.
+/// For a long filter in the order of the model file, with two rows for each output. The taps lie side by side in
+/// memory, so SIMD groups, one for each phase, share a copy of them for 16 inputs and 16 outputs, and
+/// fetch the next one while they use it.
 [[kernel, max_total_threads_per_threadgroup(256)]] void vocello_exact_upsample_shared_accelerated(
     device const float* x [[buffer(0)]],
     device const float* filter [[buffer(1)]],

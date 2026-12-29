@@ -196,7 +196,7 @@ public final class ExactAudioSeal {
         // The row before the first, then the cell of each layer.
         let zeros = [Float](repeating: 0, count: (1 + layers.count) * hidden)
         let cells = try runtime.makeSharedBuffer(copying: zeros, label: "Exact.WatermarkCells")
-        let choice = try library.rules.denseProduct(rows: frames, inputs: hidden, outputs: gates, transposed: true)
+        let choice = try ExactKernelRules.denseProduct(rows: frames, inputs: hidden, outputs: gates)
         let (sequence, state, projected) = (work.sequence.gpuAddress, work.state.gpuAddress, work.a.gpuAddress)
         for (index, layer) in layers.enumerated() {
             let source = index == 0 ? sequence : state
@@ -212,7 +212,7 @@ public final class ExactAudioSeal {
                     )
                     try step.addBias(layer.bias, to: projected, rows, gates)
                     let advance = try ExactDispatch(
-                        library.pipeline("vocello_exact_recur"), groups: (hidden, 1, 1), per: (32, 1, 1)
+                        library.pipeline("vocello_exact_recur", threads: nil), groups: (hidden, 1, 1), per: (32, 1, 1)
                     )
                     for row in first ..< first + rows {
                         let out = state.floats(row * hidden)

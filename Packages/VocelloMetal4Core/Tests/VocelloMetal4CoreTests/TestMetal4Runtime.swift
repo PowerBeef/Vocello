@@ -212,7 +212,7 @@ enum TestMetal4Runtime {
 
     static func make(
         device: (any MTLDevice)? = nil,
-        maxArgumentBuffers: Int = 18
+        maxArgumentBuffers: Int = 16
     ) throws -> Metal4Runtime {
         guard let resolved = device ?? MTLCreateSystemDefaultDevice(),
               Metal4Capabilities(device: resolved).supportsMetal4 else {

@@ -105,7 +105,7 @@ struct ExactLinear {
         ) : nil
         let suffix = "bfloat16_t_gs_64_b_\(bits)"
         var fixed = [(5, try parameters.add(Int32(inputs))), (6, try parameters.add(Int32(outputs)))]
-        let choice = try library.rules.product(rows: rows, inputs: inputs, outputs: outputs)
+        let choice = try ExactKernelRules.product(rows: rows, inputs: inputs, outputs: outputs)
         if choice != .vector { fixed.append((7, try parameters.add(Int32(rows)))) }
 
         switch choice {
@@ -121,10 +121,10 @@ struct ExactLinear {
                 groups: ((rows + count - 1) / count, (outputs + 7) / 8, 1), per: (32, 2, 1)
             )
             (sum, partBytes) = (nil, 0)
-        case .steel:
+        case .accelerated where !library.usesAccelerators:
             product = try ExactDispatch(
-                try library.pipeline("affine_qmm_t_\(suffix)_alN_true_batch_0"), fixed,
-                groups: (outputs / 32, (rows + 31) / 32, 1), per: (32, 2, 2)
+                try library.pipeline("vocello_exact_quantized_product_\(bits)", threads: nil), fixed,
+                groups: (outputs / 32, (rows + 63) / 64, 1), per: (128, 1, 1)
             )
             (sum, partBytes) = (nil, 0)
         case .accelerated(let block):
@@ -155,10 +155,10 @@ extension ExactDispatch {
         guard rows < 32 else {
             throw Metal4Error.invalidInput("Exact kernels do not support a column sum over this many rows.")
         }
-        let state = try library.pipeline("col_reduce_small_1_reduce_sum\(scalar)")
-        let lanes = min(8, min(state.maxTotalThreadsPerThreadgroup / 32, rows))
+        // The threads that share a column decide which rows are added first.
+        let lanes = min(8, rows)
         return try ExactDispatch(
-            state,
+            library.pipeline("col_reduce_small_1_reduce_sum\(scalar)"),
             [
                 (2, try parameters.add(UInt64(rows))), (3, try parameters.add(Int64(width))),
                 (4, try parameters.add(Int32(1))), (5, try parameters.add(Int64(width))),
@@ -300,7 +300,7 @@ struct ExactLayerBuilder {
     func norm(rows: Int, width: Int) throws -> ExactDispatch {
         let threads = (width / 4 + 31) / 32 * 32
         return try ExactDispatch(
-            try library.pipeline("rmsbfloat16"),
+            try library.pipeline("rmsbfloat16", threads: 1_024),
             [
                 (3, try parameters.add(epsilon)), (4, try parameters.add(UInt32(width))),
                 (5, try parameters.add(UInt32(1))),
@@ -329,7 +329,7 @@ struct ExactLayerBuilder {
     ) throws -> ExactDispatch {
         let per = (dim / 2, min(rows, 16), heads / 4)
         return try ExactDispatch(
-            library.pipeline("rope_\(scalar.blockName)", [.flag(1, true), .flag(2, pairs), .flag(3, false)]),
+            library.pipeline("rope_\(scalar.blockName)", [.flag(1, true), .flag(2, pairs), .flag(3, false)], threads: 1_024),
             [
                 (2, try parameters.add(Int32(first))), (3, try parameters.add(Float(1))),
                 (4, try parameters.add([Int64(dim), Int64(heads * dim), 1])),
@@ -363,46 +363,40 @@ struct ExactLayerBuilder {
         let product = try ExactDispatch(
             library.pipeline(
                 "sdpa_vector_\(scalar.vectorName)_\(dim)_\(dim)",
-                Self.vectorConstants(masked: mask != nil, causal: causal && rows > 1)
+                Self.vectorConstants(masked: mask != nil, causal: causal && rows > 1), threads: 1_024
             ),
             bound, groups: (heads, rows, 1), per: (1_024, 1, 1)
         )
         return (product, try joinHeads(heads: heads, dim: dim, rows: rows))
     }
 
-    /// The same attention in two passes, for many keys. The first pass leaves a partial
-    /// result of `dim` values, a sum and a maximum for each block of every head and row.
+    /// The attention of one row in two passes, for many keys. The first pass leaves a partial
+    /// result of `dim` values, a sum and a maximum for each block of every head.
     func twoPassAttention(
-        heads: Int, keyHeads: Int, dim: Int, rows: Int, keys: Int, capacity: Int, blocks: Int, mask: (any MTLBuffer)?
-    ) throws -> (first: ExactDispatch, second: ExactDispatch, join: ExactDispatch?) {
+        heads: Int, keyHeads: Int, dim: Int, keys: Int, capacity: Int, blocks: Int
+    ) throws -> (first: ExactDispatch, second: ExactDispatch) {
         // MLX has another first pass for eight query heads per key head.
         guard heads != 8 * keyHeads else {
             throw Metal4Error.invalidInput("Exact attention does not support this many keys.")
         }
         let headStride = UInt64(capacity * dim), rowStride = UInt64(dim)
-        var bound = [
-            (7, try parameters.add(Int32(keys))), (8, try parameters.add(headStride)), (9, try parameters.add(rowStride)),
-            (10, try parameters.add(headStride)), (11, try parameters.add(rowStride)),
-            (12, try parameters.add(1 / Float(dim).squareRoot())),
-        ]
-        if let mask {
-            bound += [
-                (14, mask.gpuAddress), (15, try parameters.add(Int32(1))),
-                (16, try parameters.add(Int32(keys))), (17, try parameters.add(Int32(0))),
-            ]
-        }
         let first = try ExactDispatch(
             library.pipeline(
                 "sdpa_vector_2pass_1_\(scalar.vectorName)_\(dim)_\(dim)",
-                Self.vectorConstants(masked: mask != nil) + [.integer(26, Int32(blocks))]
+                Self.vectorConstants(masked: false) + [.integer(26, Int32(blocks))]
             ),
-            bound, groups: (keyHeads, 1, blocks), per: (32, heads / keyHeads, rows)
+            [
+                (7, try parameters.add(Int32(keys))), (8, try parameters.add(headStride)),
+                (9, try parameters.add(rowStride)), (10, try parameters.add(headStride)),
+                (11, try parameters.add(rowStride)), (12, try parameters.add(1 / Float(dim).squareRoot())),
+            ],
+            groups: (keyHeads, 1, blocks), per: (32, heads / keyHeads, 1)
         )
         let second = try ExactDispatch(
-            library.pipeline("sdpa_vector_2pass_2_\(scalar.vectorName)_\(dim)"),
-            [(4, try parameters.add(Int32(blocks)))], groups: (heads, rows, 1), per: (1_024, 1, 1)
+            library.pipeline("sdpa_vector_2pass_2_\(scalar.vectorName)_\(dim)", threads: 1_024),
+            [(4, try parameters.add(Int32(blocks)))], groups: (heads, 1, 1), per: (1_024, 1, 1)
         )
-        return (first, second, try joinHeads(heads: heads, dim: dim, rows: rows))
+        return (first, second)
     }
 
     /// One row is already in the layout that the next product reads.
@@ -413,12 +407,13 @@ struct ExactLayerBuilder {
         )
     }
 
-    /// Attention for more rows, which it writes as `[rows, heads, dim]`. Without a mask
-    /// a row sees itself and the rows before it.
+    /// Attention for more rows, which it writes as `[rows, heads, dim]`. A row sees itself and the
+    /// rows before it. 3.2.1 had a mask for that in the Talker and the speech decoder, which gives
+    /// the same values.
     func blockAttention(
-        heads: Int, keyHeads: Int, dim: Int, rows: Int, keys: Int, capacity: Int, mask: (any MTLBuffer)?, accelerated: Bool
+        heads: Int, keyHeads: Int, dim: Int, rows: Int, keys: Int, capacity: Int
     ) throws -> ExactDispatch {
-        let (queryBlock, keyBlock) = accelerated ? (64, 32) : (32, dim < 128 ? 32 : 16)
+        let (queryBlock, keyBlock) = (64, 32)
         let shape: [Int32] = [
             1, Int32(heads), Int32(dim), Int32(rows), Int32(keys), Int32(heads / keyHeads),
             Int32(bitPattern: (1 / Float(dim).squareRoot()).bitPattern),
@@ -433,16 +428,21 @@ struct ExactLayerBuilder {
             Int64(rows * heads * dim), Int64(dim), Int64(heads * dim),
         ]
         let words = shape + strides.flatMap { [Int32(truncatingIfNeeded: $0), Int32(truncatingIfNeeded: $0 >> 32)] }
-        let name = scalar.blockName
-        var bound = [(4, try parameters.add(words))]
-        if let mask { bound += [(5, try parameters.add([Int64(0), 0, Int64(keys)])), (6, mask.gpuAddress)] }
+        let name = scalar.blockName, bound = [(4, try parameters.add(words))]
+        guard library.usesAccelerators else {
+            return try ExactDispatch(
+                library.pipeline("vocello_exact_attention_\(name)", threads: nil), bound,
+                groups: ((rows + 3) / 4, heads, 1), per: (32, 1, 1)
+            )
+        }
         return try ExactDispatch(
             library.pipeline(
                 "steel_attention_\(name)_bq\(queryBlock)_bk\(keyBlock)_bd\(dim)_wm4_wn1_mask\(name)",
                 [
                     .flag(200, rows.isMultiple(of: queryBlock)), .flag(201, keys.isMultiple(of: keyBlock)),
-                    .flag(300, mask != nil), .flag(301, mask == nil), .flag(302, false),
-                ]
+                    .flag(300, false), .flag(301, true), .flag(302, false),
+                ],
+                threads: nil
             ),
             bound, groups: ((rows + queryBlock - 1) / queryBlock, heads, 1), per: (32, 4, 1)
         )

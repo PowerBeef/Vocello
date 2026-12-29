@@ -3,9 +3,12 @@ import Metal
 
 /// Pipelines built from the shader libraries that hold the 3.2.1 kernels.
 ///
-/// The accelerator library is compiled for macOS and iOS 26.2 because its kernels
-/// round differently when compiled for 26.0. It is opened only where MLX would
-/// have used it, so 26.0 and 26.1 never load it.
+/// 3.2.1 made its larger products on the GPU's neural accelerators. MLX's kernels for
+/// them are in a library of their own, because they round differently when compiled for
+/// macOS and iOS 26.0 instead of 26.2. It is opened only on systems and GPUs that have
+/// accelerators, and used only if these add as those of the reference did. Everywhere
+/// else kernels in ordinary arithmetic take their place. On an M6, which runs both, the
+/// two give the same values.
 final class ExactKernelLibrary {
     enum Constant: Equatable {
         case flag(Int, Bool)
@@ -21,33 +24,30 @@ final class ExactKernelLibrary {
 
     static let baseBundle = "VocelloExactShaders"
     static let acceleratorBundle = "VocelloExactAcceleratorShaders"
-    /// MLX's two-pass attention binds the most arguments. Metal does not check a binding
+    /// MLX's attention with a mask binds the most arguments. Metal does not check a binding
     /// past the end of the argument table, and it overwrites other memory.
-    static let argumentBuffers = 18
+    static let argumentBuffers = 16
 
     let runtime: Metal4Runtime
-    let rules: ExactKernelRules
-    private let base: [any MTLLibrary]
-    private let accelerator: [any MTLLibrary]
+    /// Whether the larger products run on the neural accelerators.
+    let usesAccelerators: Bool
+    private let libraries: [any MTLLibrary]
     private var pipelines: [String: any MTLComputePipelineState] = [:]
 
+    /// `accelerator` is empty where there are no accelerators. The check of these ends after `timeoutMS`.
     init(
-        runtime: Metal4Runtime, rules: ExactKernelRules, base: [any MTLLibrary], accelerator: [any MTLLibrary]
+        runtime: Metal4Runtime, base: [any MTLLibrary], accelerator: [any MTLLibrary], timeoutMS: UInt64 = 10_000
     ) throws {
-        guard !rules.usesAccelerator || !accelerator.isEmpty else {
-            throw Metal4Error.shaderLibraryUnavailable("The accelerator kernels are missing.")
-        }
         guard runtime.maxArgumentBuffers >= Self.argumentBuffers else {
             throw Metal4Error.invalidInput("Exact kernels require maxArgumentBuffers >= \(Self.argumentBuffers).")
         }
         self.runtime = runtime
-        self.rules = rules
-        self.base = base
-        self.accelerator = rules.usesAccelerator ? accelerator : []
+        usesAccelerators = try runtime.allowsNeuralAccelerators && !accelerator.isEmpty
+            && Self.addsAsReference(accelerator, runtime, timeoutMS: timeoutMS)
+        libraries = base + (usesAccelerators ? accelerator : [])
     }
 
     convenience init(runtime: Metal4Runtime) throws {
-        let rules = try ExactKernelRules(device: runtime.device)
         func open(_ bundle: String) throws -> any MTLLibrary {
             guard let url = Metal4Runtime.findPrecompiledMetallibURL(bundleName: bundle) else {
                 throw Metal4Error.shaderLibraryUnavailable("\(bundle).bundle not found.")
@@ -58,10 +58,45 @@ final class ExactKernelLibrary {
                 throw Metal4Error.shaderLibraryUnavailable("\(bundle).bundle did not load.")
             }
         }
-        try self.init(
-            runtime: runtime, rules: rules, base: [open(Self.baseBundle)],
-            accelerator: rules.usesAccelerator ? [open(Self.acceleratorBundle)] : []
-        )
+        var accelerator: [any MTLLibrary] = []
+        if #available(macOS 26.2, iOS 26.2, *), Self.hasAccelerators(architecture: runtime.device.architecture.name) {
+            accelerator = [try open(Self.acceleratorBundle)]
+        }
+        try self.init(runtime: runtime, base: [open(Self.baseBundle)], accelerator: accelerator)
+    }
+
+    /// GPUs have the accelerators that MLX used from generation 17 on, and phones from 18 on. The name
+    /// of the architecture ends with the generation and the size, as in `applegpu_g18g`.
+    static func hasAccelerators(architecture name: String) -> Bool {
+        let digits = String(name.dropLast().reversed().prefix(while: \.isNumber).reversed())
+        guard let generation = Int(digits) else { return false }
+        return generation >= (name.last == "p" ? 18 : 17)
+    }
+
+    /// Whether the accelerators give every sum that the ordinary kernels give. These follow the
+    /// accelerators of an M6, and Apple promises the same order and rounding for no other GPU or system.
+    /// The check has every shape of product that the engine makes on them. A GPU that cannot build or
+    /// finish it does without them, so it has a queue of its own: a failure stops only that one.
+    private static func addsAsReference(
+        _ libraries: [any MTLLibrary], _ runtime: Metal4Runtime, timeoutMS: UInt64
+    ) throws -> Bool {
+        let name = "vocello_exact_check_accelerated"
+        guard let library = libraries.first(where: { $0.functionNames.contains(name) }) else {
+            throw Metal4Error.missingShaderFunction(name)
+        }
+        guard let state = try? runtime.makePipeline(named: name, in: library, requiredThreads: 32) else { return false }
+        let check = try ExactDispatch(state, groups: (320, 1, 1), per: (32, 1, 1)), queue = try Metal4Runtime(beside: runtime)
+        let counts = try queue.makeSharedBuffer(copying: [UInt32](repeating: 0, count: 2), label: "Exact.Check")
+        do {
+            try queue.submitAndWait(temporaryBuffers: [counts], timeoutMS: timeoutMS) { encoder, table in
+                check.encode(encoder, table, [counts.gpuAddress])
+            }
+        } catch Metal4Error.gpuExecutionFailed, Metal4Error.gpuExecutionTimeout {
+            if !queue.drainAllInFlightSubmissions() { runtime.unfinishedChecks.append((queue, check)) }
+            return false
+        }
+        // How many sums differ, and how many there were.
+        return counts.read(2) == [0, 294_912] as [UInt32]
     }
 
     /// The library that everything on one runtime shares, so that each pipeline is built once. The
@@ -80,13 +115,19 @@ final class ExactKernelLibrary {
         }
     }
 
-    func pipeline(_ name: String, _ constants: [Constant] = []) throws -> any MTLComputePipelineState {
+    /// The more registers a kernel uses, the fewer threads an M1 or M2 allows in a group. So a pipeline asks for
+    /// the threads that it needs, and a larger group fails on every GPU.
+    ///
+    /// - Parameter threads: the most that a group of this kernel has in any call, or nil if its source says it.
+    func pipeline(
+        _ name: String, _ constants: [Constant] = [], threads: Int? = 256
+    ) throws -> any MTLComputePipelineState {
         let key = ([name] + constants.map(\.label)).joined(separator: "_")
         if let cached = pipelines[key] { return cached }
-        guard let library = (accelerator + base).first(where: { $0.functionNames.contains(name) }) else {
+        guard let library = libraries.first(where: { $0.functionNames.contains(name) }) else {
             throw Metal4Error.missingShaderFunction(name)
         }
-        let state = try runtime.makePipeline(named: name, in: library, constants: constants, requiredThreads: 32)
+        let state = try runtime.makePipeline(named: name, in: library, constants: constants, requiredThreads: threads ?? 32)
         pipelines[key] = state
         return state
     }

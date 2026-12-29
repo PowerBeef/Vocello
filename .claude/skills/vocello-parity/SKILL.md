@@ -56,10 +56,12 @@ factor loses its low 13 bits and a BF16 factor none. The products add up as (0 1
 (6 7)+(14 15), each pair as an exact sum rounded once, and the four groups go onto the FP32 sum one after the other. MLX's own
 files, compiled with a stand-in for Apple's header that follows this rule, gave the bits of the accelerators on this M6. So do
 direct kernels with this rule, in an eighth of the time. They are the one exception to the warning above, because the
-accelerator of this Mac can check them on any input. Probe, stand-in and kernels: `r400-10-emulate-dec28-01`.
+accelerator of this Mac can check them on any input. The engine has such a second kernel for every product that 3.2.1 made on
+the accelerators (`ExactAddition.h`, `ExactProducts.metal`, `ExactAttention.metal`, `ExactUpsampling.metal`). Probe and
+stand-in: `r400-10-emulate-dec28-01`. Checks of the kernels in the engine: `check/` in `r400-10-reference-dec29-01`.
 
 The ported kernels are in `Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/ExactKernels`, and
-`ExactKernelRules` holds the choices. `ExactPrompt`, `ExactTalker`, `ExactPredictor`, `ExactSampler` and
+`ExactKernelRules` holds the choices of the reference for every device. `ExactPrompt`, `ExactTalker`, `ExactPredictor`, `ExactSampler` and
 `ExactGenerator` run them, `ExactMimiDecoder` decodes the codes, `ExactSpeech` streams a take with both and
 `ExactAudioSeal` adds the watermark.
 `ExactSpeakerEncoder` and `ExactMimiEncoder` analyse a new Clone voice.
@@ -73,9 +75,10 @@ become one rounding.
   metadata-only run hashes every operation in 4 to 5 minutes. Each drawn code is one integer, so its
   value can be recovered from its hash. Recorder and scripts: `r400-10-recorder-dec26-04`, and
   `record.py` and `codes.py` in `r400-10-port-dec26-07`.
-- **Other chips.** `MLX_METAL_GPU_ARCH=applegpu_g16g` makes the signed CLI choose the kernels of that chip on this Mac.
-  Give the exact path the same name through `ExactKernelRules(architecture:systemHasAccelerator:)`. Scripts:
-  `r400-10-port-dec27-15`. Enroll voices again for each chip.
+- **Without accelerators.** `QWENVOICE_DEBUG=1 QWENVOICE_NEURAL_ACCELERATORS=off` makes the CLI run the kernels of a chip
+  without them. The samples must stay those of signed 3.2.1 on this Mac. Compare both ways after every change to an `Exact*`
+  file. What 3.2.1 chose on other chips (`MLX_METAL_GPU_ARCH`) is no reference any more.
+- **Compilers of older GPUs.** `xcrun metal-tt` compiles a library for a GPU by its name. The package test uses it for M1 to M4.
 - **Inputs.** Give the engine what 3.2.1 gave it. The app first replaced curly apostrophes and quotes
   and normalized the text (`SpokenTextPlanning.swift` at `v3.2.1`). Check token hashes before blaming
   a kernel.

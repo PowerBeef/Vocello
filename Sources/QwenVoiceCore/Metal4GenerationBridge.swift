@@ -1063,8 +1063,7 @@ enum Metal4GenerationBridge {
         )
         let effectiveInterval = NativeMemoryPolicyResolver.effectiveStreamingInterval(
             requested: request.streamingInterval,
-            request: request,
-            policy: memoryPolicy
+            request: request
         )
         let chunkPolicy = StreamChunkPolicy.currentShippingDefault(
             for: request.mode,

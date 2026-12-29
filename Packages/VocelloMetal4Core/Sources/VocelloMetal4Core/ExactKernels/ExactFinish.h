@@ -17,8 +17,6 @@ constant bool exact_has_signal = exact_adds || exact_keeps;
 constant bool exact_ordered [[function_constant(3)]];
 /// MLX summed the two taps of a phase in different parts, so one pass can take both.
 constant bool exact_together [[function_constant(4)]];
-/// The longest filter that SIMD groups can share.
-constant constexpr short exact_most_taps = 16;
 
 struct ExactFinish {
     device const float* bias;
@@ -56,11 +54,3 @@ struct ExactUpsamplingParams {
         return metal::min((tap * inputs + input) / part, parts - 1);
     }
 };
-
-/// Adds a finished part of MLX's sum to the parts before it.
-template <typename Tile>
-METAL_FUNC void exact_close(thread Tile& total, thread Tile& sum) {
-    STEEL_PRAGMA_UNROLL
-    for (short i = 0; i < Tile::kNumFrags; i++) { total.val_frags[i] += sum.val_frags[i]; }
-    sum.clear();
-}

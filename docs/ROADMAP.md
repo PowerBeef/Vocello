@@ -26,19 +26,17 @@ Narrative authority: [`docs/development-progress.md`](development-progress.md)
 
 ### Open items in detail
 
-**Progress on `R400-10` · 2026-12-28**
+**Progress on `R400-10` · 2026-12-29**
 
-**The Mac app and the CLI run the exact path.** On December 28, 2026 the maintainer accepted an exact match with 3.2.1 in place of the RF-57 screen for it. The iPhone app keeps the first Metal 4 path.
+**One reference for every chip.** 3.2.1 differed between chips, so on December 28, 2026 the maintainer made signed 3.2.1 with neural accelerators the reference for all devices. The exact path of the Mac app and the CLI now follows it. A GPU without accelerators runs ordinary kernels that give the same bits. The iPhone app keeps the first Metal 4 path.
 
-**Every recording matches on one Mac.** `vocello` repeated all 196 signed recordings on an M6, in every mode and ten languages. `compare-release` agreed: 22 of 22. 365 more matched with that Mac imitating other chips. No older device or iPhone has confirmed it.
+**Every recording matches on one Mac.** With the accelerators of an M6 on and off, `vocello` repeated all 196 signed recordings, in every mode and ten languages. `compare-release` agreed before this change: 22 of 22. No older device or iPhone has confirmed it.
 
-**Cost on that Mac.** Against 3.2.1: 22 percent less time, a quarter less GPU energy, 174 to 188 MiB instead of 2,323 to 2,831. Up to 4 percent slower than the first Metal 4 path, not faster as noted before. See the [plan](reference/claude-takeover-plan.md).
+**Cost on that Mac.** Against 3.2.1: 22 percent less time, a quarter less GPU energy, 174 to 188 MiB instead of 2,323 to 2,831. Without the accelerators a take needs 3 to 4 percent more time. See the [plan](reference/claude-takeover-plan.md).
 
-**One reference for every device.** 3.2.1 differed between chips, so the maintainer chose 3.2.1 with neural accelerators for all. With the accelerators off, the engine still gave all 174 recordings on that M6. It is not built in yet.
+**Remaining.** A smoke test of the Mac app, then real devices: an iPhone 17 Pro and an M1 to M4.
 
-**Remaining.** The one reference, a smoke test of the Mac app, then real devices.
-
-**Maintainer decisions.** The time older devices may take, when the iPhone app follows, and when 4.0 is released. Keep 3.2.1 public.
+**Maintainer decisions.** When the iPhone app follows, and when 4.0 is released. Keep 3.2.1 public.
 
 - **`R400-10`** (in-flight) — Match 3.2.1 output and retain Metal 4 performance on the same workload.
   gate: Compare independent generations with identical model files, text, voice or reference, settings and seed. For every supported device the reference is signed 3.2.1 on a Mac with neural accelerators, as the maintainer decided on December 28, 2026. Match the delivery or refusal outcome. For delivered speech, require identical sample rate, channel count, length and every final PCM sample, including complete joined recordings. Exclude file metadata. Similar scores, matching transcripts or replayed codes alone cannot establish parity. Preserve time to first audio, sustained generation speed, peak physical memory and energy efficiency against comparable optimized Metal 4 results on the same device. Report unverified cases and performance tradeoffs explicitly. MLX is the reference only.

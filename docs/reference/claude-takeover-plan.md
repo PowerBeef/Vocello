@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-28
+reviewed: 2026-12-29
 summary: Active plan and status for reaching 3.2.1 parity by porting whole MLX kernels into the Metal 4 engine, with the phases, remaining parts and open maintainer decisions.
 sourceOfTruth:
   - config/roadmap.json
@@ -20,13 +20,13 @@ improve on its readings is out of scope. `config/roadmap.json` assigns the work,
 
 ## Where the plan stands
 
-| Phase | Status on December 28, 2026 |
+| Phase | Status on December 29, 2026 |
 | --- | --- |
 | 0. Claude Code harness | Done. See the [setup](development-workflow.md#claude-code-setup-and-tool-routing) |
 | 1. Record every operation | Done for one Clone request. The other modes needed no recording |
-| 2. Port kernels by family | Done for every mode, on GPUs with and without neural accelerators |
-| 3. Run freely | On this Mac every reading matches, also through the finished CLI, and so do 365 readings with the kernel choices of other chips. `compare-release` passed on the commit that connected the products, `ef9649d9`, with 22 of 22 delivered pairs. The iPhone is **next** |
-| 4. Measure and decide | [Measured on this Mac](#cost-of-the-exact-path-on-the-mac): 22 percent less time and a quarter less GPU energy than 3.2.1, with about a fourteenth of its memory. The maintainer chose the exact path for 4.0, and the Mac app and the CLI run it. The iPhone remains |
+| 2. Port kernels by family | Done for every mode. GPUs without neural accelerators have kernels that give the bits of those accelerators |
+| 3. Run freely | On this Mac every reading matches with its neural accelerators and without them, through the finished CLI. `compare-release` passed on `ef9649d9`, before the one reference, with 22 of 22 delivered pairs. The iPhone and older Macs are **next** |
+| 4. Measure and decide | [Measured on this Mac](#cost-of-the-exact-path-on-the-mac): 22 percent less time and a quarter less GPU energy than 3.2.1, with about a fourteenth of its memory. With its accelerators off, this Mac needs 3 to 4 percent more time for a take. The maintainer chose the exact path for 4.0, and the Mac app and the CLI run it. The iPhone remains |
 
 | Part of the exact path | State |
 | --- | --- |
@@ -38,18 +38,19 @@ improve on its readings is out of scope. `config/roadmap.json` assigns the work,
 | Streaming a take, with the decoder beside the next frames (`ExactSpeech`) | Matches |
 | Silence trimming and limiter | Match. The product code is unchanged since 3.2.1 |
 | AudioSeal watermark in FP32 (`ExactAudioSeal`) | Matches |
-| Speaker encoder and Mimi encoder for new Clone voices (`ExactSpeakerEncoder`, `ExactMimiEncoder`) | Match for samples of 0.053 to 119 seconds, also inside the speech encoder: every layer has the recorded values of 3.2.1 with the kernels of five chips. 3.2.1 failed below 1,280 samples (0.053 seconds) and took at most 2 minutes |
-| Longer decoding steps of iPhones and 8 GB Macs | Match, imitated on this Mac |
+| Speaker encoder and Mimi encoder for new Clone voices (`ExactSpeakerEncoder`, `ExactMimiEncoder`) | Match for samples of 0.053 to 119 seconds, also inside the speech encoder, where every layer has the recorded values of 3.2.1. 3.2.1 failed below 1,280 samples (0.053 seconds) and took at most 2 minutes |
+| Decoding steps | Those of the reference on every device: 4 frames, then 8, or 4 for a Built-in Voice |
+| Products, attention and upsamplings without neural accelerators | Match, with the accelerators of this Mac switched off |
 | Pieces of 25 frames without streaming (`--no-stream`, `vocello batch`; `ExactMimiDecoder.decodeWhole`) | Match |
 | Long-form segments | Match. Built-in Voice and Voice Design segments stream their text, and Voice Design adds the Neutral instruction |
 | Joining the segments | Matches. Product code, checked on the segments of 3.2.1 |
 | Rotating cache | Not needed. In 3.2.1 it was a debug setting that no shipped app used |
-| Attention for 4,096 rows or more on other GPUs | Ported, not compared. A take has at most 2,048 frames |
+| Attention for 4,096 rows or more | Ported, not compared. A take has at most 2,048 frames |
 | 3.2.1 text planning in front of the engine | Matches. The product code is unchanged since 3.2.1 |
 | Requests, voices and progress of the product (`ExactSynthesizer`) | Match through the CLI, including refusals. Settings that 3.2.1 did not have are refused |
 
-"Matches" means bit for bit against recordings made on one Mac (`applegpu_g18g`), also while it imitated
-[other chips](#chips-with-and-without-neural-accelerators). No other device has run it. The Mac app and the CLI
+"Matches" means bit for bit against recordings made on one Mac (`applegpu_g18g`), the
+[reference](#one-reference-for-every-chip) for every device. No other device has run it. The Mac app and the CLI
 run the exact path. The iPhone app runs the first Metal 4 path.
 
 ### Cost of the exact path on the Mac
@@ -102,42 +103,39 @@ On December 27 the maintainer decided the order and the aim: use the neural acce
 that has them, and keep supporting older devices.
 
 MLX used the accelerators from macOS and iOS 26.2 on GPU generation 17 or later, and on phones from
-generation 18. So 3.2.1 itself gives different speech on different chips for the same request and seed.
-Today the exact path repeats what 3.2.1 gave on the same kind of chip. Ten Voice Design requests showed how much
-the chips differ: each kernel choice drew other codes from the first frame, and one text took 29.5 seconds with the
-accelerators and 17.3 as an M3/M4. The exact path repeated each of the 40 readings.
+generation 18. So 3.2.1 itself gave different speech on different chips for the same request and seed. Ten Voice Design
+requests showed how much: each kernel choice drew other codes from the first frame, and one text took 29.5 seconds with the
+accelerators and 17.3 as an M3/M4.
 
-| Device | Kernels in 3.2.1 | Compared with 3.2.1 |
+| Device | 3.2.1 | Exact path |
 | --- | --- | --- |
-| Mac with an M5 or newer | Accelerator | The M6 of this Mac, and an imitated M5 Max |
-| iPhone 17 family and newer | Accelerator | Imitated iPhone 17 |
-| Mac or iPad with an M1 to M4 | Without accelerators | Imitated M1/M2 and M3/M4, with their Max and Ultra versions |
-| iPhone 15 Pro and iPhone 16 family | Without accelerators | Both imitated |
-| Any of these on a system older than 26.2 | Without accelerators | The base chips take the same choices as an iPhone 16. An M5 Max is not compared |
+| Mac with an M5 or newer, macOS 26.2 or later | Accelerators | Accelerators, after the [start check](#one-reference-for-every-chip) |
+| Mac with an M1 to M4, or an older macOS | Kernels of its own choice | Ordinary kernels with the arithmetic of the accelerators |
+| iPhone 17 family and newer, iOS 26.2 or later | Accelerators | Accelerators, once the iPhone app runs this path |
+| Older iPhones and iPads, or an older iOS | Kernels of its own choice | The ordinary kernels, once the iPhone app runs this path |
 
-**Imitated** means that the signed 3.2.1 CLI ran on this Mac with `MLX_METAL_GPU_ARCH` naming the other chip,
-such as `applegpu_g16g`. MLX then chooses the kernels of that chip. The arithmetic is still that of the M6, so
-a run on the real device must confirm each row. Phones and 8 GB Macs also decode in longer steps. A private build of
-3.2.1 with `QWENVOICE_FORCE_MEMORY_CLASS` takes them.
-
-Vocello's own joined kernels need large thread groups. Apple's offline compiler accepts all of them for every GPU from
-the M1 and the A14 on, so they load there. Only an M6 has run them.
+Until December 28 the exact path followed 3.2.1 on the same kind of chip instead. The signed 3.2.1 CLI chose the kernels of
+another chip on this Mac when `MLX_METAL_GPU_ARCH` named it, and the exact path repeated 365 of 365 readings with those
+choices. That code is in Git at `ef9649d9`.
 
 Apple's device list names the GPU of the A19 `applegpu_g18p`, which passes MLX's test. So 3.2.1 used its
 accelerators, and no device has to choose between them and an exact match.
 
 ### One reference for every chip
 
-On December 28 the maintainer made 3.2.1 with neural accelerators the reference for every supported device: the same
-request and seed are to give the same samples on all of them. On a chip without accelerators the result will then differ
-from what 3.2.1 gave on that chip.
+On December 28 the maintainer made 3.2.1 with neural accelerators the reference for every supported device and asked to build
+it into the engine of the Mac app and the CLI. The same request and seed are to give the same samples on all of them. On a chip
+without accelerators the result now differs from what 3.2.1 gave on that chip.
 
 The reference is signed 3.2.1 as on the M6 of this Mac (`applegpu_g18g`, macOS 26.2 or later, more than 10 GB of memory). The
 kernel choices of an M5 Max gave the same samples in 15 of 15 requests. The longer decoding steps of iPhones and 8 GB Macs gave
 the same length in 16 of 16 requests and the same samples in 5. In the others the difference lay about 60 dB below the signal. So
-the reference also fixes the steps: 4 frames, then 8, or 4 for a Built-in Voice. The code does not do this yet.
+the reference also fixes the steps: 4 frames, then 8, or 4 for a Built-in Voice.
 
-**It works on this Mac without the accelerators.** MLX reached them through one operation, `matmul2d` with relaxed precision.
+The samples also depend on the model version. An app on an 8 GB Mac prefers the smaller Speed models and other Macs the Quality
+models, so compare takes of the same one.
+
+**The arithmetic of the accelerators.** MLX reached them through one operation, `matmul2d` with relaxed precision.
 Apple's header lets the hardware trade accuracy for speed there and names no rounding. A probe found the rule:
 
 - An FP32 factor loses its low 13 bits. A BF16 factor stays whole.
@@ -145,31 +143,51 @@ Apple's header lets the hardware trade accuracy for speed there and names no rou
   sum, rounded once to FP32, and so is the sum of its two pairs.
 - The groups are added to the running sum one after the other.
 
-The rule gave every bit of the accelerator for 115,343,360 random values in both formats. A stand-in for Apple's header then
-followed it on ordinary GPU cores, without a change in MLX's kernel files. With it the engine repeated 174 of 174 signed
-recordings of this Mac, 47,097,120 samples: all modes, ten languages, long texts, with and without streaming. A few results
-differ only when every product is below about 1e-33, which no recording has shown.
+The rule gave every bit of the accelerator for 115,343,360 random values in both formats. A few results differ only when every
+product is below about 1e-33, which no recording has shown.
 
-**Cost on the ordinary cores of this Mac.** The stand-in passes its values from thread to thread and is slow. Whole takes
-needed 1.5 to 2 times as long (RTF 0.33 to 0.44 instead of 0.21 to 0.22), and the first audio came after 347 to 816 ms instead of
-95 to 148. A direct kernel with the same rule also gave every bit, in both formats, and took an eighth of that time: 0.85 ms for
-an FP32 product of 1,024 x 1,024 values with 1,024 inputs, against 0.32 ms on the accelerators and 0.66 ms for the method that
-older chips use now. From this a take should need less than a tenth more time than it does now on a chip without
-accelerators. That is an estimate until such kernels run in the engine.
+**In the engine.** `ExactKernelRules` holds the choices of the reference for every device. For each product that 3.2.1 made
+on the accelerators there is a kernel in ordinary arithmetic that follows the rule: the FP32 and quantized products, the attention
+of prompts and of the codec, and the joined upsamplings. The engine takes the accelerators where 3.2.1 did. When it starts,
+they make 294,912 sums, and if one differs from the rule the engine leaves them alone. So another generation or a system update
+cannot change the samples unnoticed. The size of a thread group decides the order of some sums, so it no longer comes from the
+device. `QWENVOICE_NEURAL_ACCELERATORS=off` leaves them out in a debug run, and the telemetry records
+which kernels made a take.
+
+**Evidence, on this Mac only.** With the accelerators switched off, the finished CLI gave all 196 signed recordings of this Mac,
+72,504,557 samples, in every mode and ten languages. With them on, it gave the same.
+
+**Cost on the ordinary cores of this Mac**, through the finished CLI with the accelerators on and off. Medians of eight warm takes
+for each mode, in two rounds of opposite order. Built-in / Design / Clone:
+
+| | 3.2.1 | Exact path with accelerators | Exact path without |
+| --- | --- | --- | --- |
+| Warm RTF | 0.285 / 0.283 / 0.282 | 0.221 / 0.217 / 0.218 | 0.228 / 0.224 / 0.227 |
+| First audio, ms | 151 / 203 / 160 | 113 / 113 / 122 | 154 / 150 / 175 |
+| Peak footprint in a warm take, MiB | 2,310 / 2,575 / 2,851 | 175 / 183 / 178 | 165 / 174 / 166 |
+| GPU energy per second of audio, J | 1.88 / 1.85 / 1.84 | 1.41 / 1.37 / 1.39 | 1.54 / 1.51 / 1.57 |
+
+- Without the accelerators a take needs 3 to 4 percent more time and 10 to 13 percent more GPU energy, and the first audio comes
+  37 to 53 ms later. Against 3.2.1 with them it still takes 19 to 21 percent less time and 15 to 18 percent less GPU energy.
+- Longer prompts cost more. A text of 40 seconds starts 132 ms later, and with a voice sample of 119 seconds the prompt takes 2.3
+  seconds instead of 0.4.
+- The kernels that 3.2.1 chose for older chips had taken 1 to 6 percent more time than the accelerators on this Mac. So the one
+  reference hardly changes the total time of those chips. Their first audio comes later.
+- An older chip is slower in all of its work, so only the proportions can carry over. None has been measured.
+
+**Compilers of older GPUs.** An M6 accepts Metal code that the compilers for M1 and M2 refuse. They refused the first version of
+the quantized products, because it had BF16 vectors in a structure in threadgroup memory. Apple's offline translator showed this. A
+package test now compiles every kernel of the base library for M1 to M4. The translator cannot judge the kernels that use the
+accelerators, because it refuses them even for the M6, which runs them.
 
 What remains:
 
-1. **Build it in.** Direct kernels with this rule for the five kernel files that use the accelerators. They can go into the base
-   bundle, for GPUs without accelerators and for systems before 26.2. Every device then takes the choices of the reference, and
-   the kernels that only older chips used can go. The tests compare each new kernel with the accelerator of this Mac.
+1. **Test real devices.** A small test runs every maths function on all FP32 inputs and every kernel on fixed inputs, and compares
+   the hashes with this Mac's: first on the iPhone 17 Pro, then on a real M1 to M4 and an M5. Whatever differs is replaced by explicit
+   arithmetic.
 2. **Check the other built-in operations.** On the M6 `simd_sum` adds neighbours in a tree, and the SIMD-group matrix product
    adds one fused product after the other. Both can be written out if a chip does them differently. The risk is in the maths
    functions, and in the kernels that MLX compiled with fast math, where the compiler of each GPU picks the order.
-3. **Test real devices.** A small test runs every maths function on all FP32 inputs and every kernel on fixed inputs, and compares
-   the hashes with this Mac's: first on the iPhone 17 Pro, then on a real M1 to M4. Whatever differs is replaced by explicit
-   arithmetic.
-4. **Do not trust an accelerator of another generation.** It may round differently, now or after a system update. The same rule
-   can check it at the start and take the ordinary kernels if it does.
 
 ### What the port has taught
 
@@ -336,7 +354,7 @@ MIT notice. Do not add MLX to the product. In order:
 5. Mimi decoder in FP32, then AudioSeal and the limiter
 6. Speaker encoder and Mimi encoder, including the 39 differing Clone codes
 
-All six steps are done, for every mode and for GPUs with and without neural accelerators.
+All six steps are done for every mode. GPUs without neural accelerators have kernels that give the bits of those accelerators.
 
 The exact path stayed out of the products until Phase 3 passed on the Mac. The first Metal 4 path stays in
 the package, because the iPhone app still runs it.
@@ -366,8 +384,8 @@ audio, RTF, footprint and energy.
 
 Repeat on the iPhone 17 Pro only after the Mac passes. Its recorded GPU, `applegpu_g18p`, meets the
 same source thresholds, but its numerical results are untested. Older GPUs and OS versions before
-26.2 use other kernels, so results are stated per device class until
-[one reference](#one-reference-for-every-chip) runs on all of them.
+26.2 have kernels of their own for the [one reference](#one-reference-for-every-chip), so state results per device class until
+each has been tested.
 
 ## Checkpoints that stop the work
 
@@ -384,5 +402,5 @@ same source thresholds, but its numerical results are untested. Older GPUs and O
 | Lift the BF16, Philox and FP16-cache decisions for parity work | Done on December 26, 2026, behind an internal path that is off by default | Phase 2 |
 | Accept a sample-exact match to 3.2.1 in place of an RF-57 quality screen | Accepted on December 28, 2026 for the Mac app and the CLI, only for exact matches | Connecting the exact path to the product |
 | Switch the product to the exact path | Decided on December 28, 2026: 4.0 is to ship it, as fast, light and stable as it can be without changing a sample. The Mac app and the CLI run it since that day. **Open:** when the iPhone app follows | Phase 4 |
-| Which 3.2.1 is the reference, since it differs between chips | Decided on December 28, 2026: 3.2.1 with neural accelerators, for every device. **Open:** whether older devices may take the extra time it costs them | [One reference for every chip](#one-reference-for-every-chip) |
+| Which 3.2.1 is the reference, since it differs between chips | Decided on December 28, 2026: 3.2.1 with neural accelerators, for every device, built into the engine of the Mac app and the CLI. With its accelerators off, this Mac needs 3 to 4 percent more time for a take. | [One reference for every chip](#one-reference-for-every-chip) |
 | Free disk space from the 115 GiB of private studies | Done on December 26, 2026. 17.65 GiB of large model and audio files removed, results kept | Phase 1 |

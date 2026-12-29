@@ -32,7 +32,7 @@ Narrative authority: [`docs/development-progress.md`](development-progress.md)
 
 **Every recording matches on one Mac.** With the accelerators of an M6 on and off, `vocello` repeated all 196 signed recordings, in every mode and ten languages. `compare-release` agreed: 22 of 22. No older device or iPhone has confirmed it.
 
-**Cost on that Mac.** Against 3.2.1: 22 percent less time, a quarter less GPU energy, 174 to 188 MiB instead of 2,323 to 2,831. Without the accelerators a take needs 3 to 4 percent more time. See the [plan](reference/claude-takeover-plan.md).
+**Cost on that Mac.** Against 3.2.1: 22 percent less time, a quarter less GPU energy, a footprint of 174 to 188 MiB instead of 2,323 to 2,831, without the 2 GiB of model files. Without the accelerators a take needs 2 to 4 percent more time. See the [plan](reference/claude-takeover-plan.md).
 
 **Remaining.** A smoke test of the Mac app, then real devices: an iPhone 17 Pro and an M1 to M4.
 

@@ -70,7 +70,7 @@ Built-in / Design / Clone:
 | CPU time per second of audio, ms | 135 / 144 / 144 | 3 / 3 / 4 | 7 / 7 / 7 |
 
 - Against 3.2.1 the exact path takes 22 to 23 percent less time and about a quarter less GPU energy, with a thirteenth to a
-  sixteenth of its memory. The first audio comes 24 to 45 percent sooner.
+  sixteenth of its footprint. The first audio comes 24 to 45 percent sooner.
 - Against the first Metal 4 path it takes up to 2 percent more time here, and up to 4 in an earlier run of the same day. It
   takes 42 to 44 percent less GPU energy and 36 to 44 percent less memory, and the first audio comes 16 to 24 percent sooner.
 - **Correction.** Earlier tables gave the first path an RTF of 0.229 to 0.232, so the exact path looked 4 to 6 percent faster
@@ -79,7 +79,10 @@ Built-in / Design / Clone:
 - The energy comes from the counters of macOS: the GPU of the whole Mac, which takes 0.1 W at rest, and the CPU of the
   process. The memory chips are in neither. During a take the GPU drew 6.3 W for 3.2.1, 11 for
   the first path and 6.2 for the exact path.
-- The footprint leaves out the mapped weights of both Metal engines. 3.2.1 holds its weights in memory.
+- The footprint leaves out the mapped weights of both Metal engines. 3.2.1 holds its weights in memory. During a take
+  the exact path locks about 2.0 GiB of the Mac's memory, almost all of it weights. 3.2.1 locks 2.0 to 2.4 GiB. So the saving
+  in memory really in use is 0.1 to 0.4 GiB. The weights of the exact path are file pages, which macOS can drop without
+  writing them out once they are unlocked.
 - The caches need 2.2 MB for each second of audio. The engine by itself peaks at 303 MB in a reading of 93 seconds, and three
   seconds later 87 remain. Measure this with a limiter that gets an empty list at every step, as in the product. One growing
   list left 246 MB of old copies in the process.
@@ -165,10 +168,15 @@ for each mode, in two rounds of opposite order. Built-in / Design / Clone:
 | Warm RTF | 0.285 / 0.283 / 0.282 | 0.221 / 0.217 / 0.218 | 0.228 / 0.224 / 0.227 |
 | First audio, ms | 151 / 203 / 160 | 113 / 113 / 122 | 154 / 150 / 175 |
 | Peak footprint in a warm take, MiB | 2,310 / 2,575 / 2,851 | 175 / 183 / 178 | 165 / 174 / 166 |
+| Rise of the locked memory of the whole Mac, MiB | 2,098 / 2,406 / 2,443 | 2,015 / 2,019 / 2,047 | 1,997 / 2,004 / 2,033 |
 | GPU energy per second of audio, J | 1.88 / 1.85 / 1.84 | 1.41 / 1.37 / 1.39 | 1.54 / 1.51 / 1.57 |
 
 - Without the accelerators a take needs 3 to 4 percent more time and 10 to 13 percent more GPU energy, and the first audio comes
   37 to 53 ms later. Against 3.2.1 with them it still takes 19 to 21 percent less time and 15 to 18 percent less GPU energy.
+- The locked memory comes from a second measurement of the same day, with the same CLI and requests and four warm takes of 3.2.1.
+  It repeated the rest: 2 to 4 percent more time, 37 to 53 ms, 10 to 15 percent more GPU energy and 10 to 12 MiB less footprint
+  without the accelerators. All 64 takes had the samples of signed 3.2.1. The GPU energy of all three engines was 7 to 10 percent
+  lower than in the table, so compare energy only within one run.
 - Longer prompts cost more. A text of 40 seconds starts 132 ms later, and with a voice sample of 119 seconds the prompt takes 2.3
   seconds instead of 0.4.
 - The kernels that 3.2.1 chose for older chips had taken 1 to 6 percent more time than the accelerators on this Mac. So the one

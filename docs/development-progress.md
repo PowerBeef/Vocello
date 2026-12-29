@@ -47,7 +47,8 @@ neural accelerators the one reference for every device.
 - **Decisions the maintainer still holds.** When the iPhone app gets the exact path, and when 4.0 is released.
 - **Cost.** Through the finished CLI on this Mac, against signed 3.2.1: 22 to 23 percent less time (RTF 0.218 to 0.220), a
   quarter less GPU energy, the first audio 24 to 45 percent sooner, and at the peak of a warm take 174 to 188 MiB instead of
-  2,323 to 2,831. Against the first Metal 4 path it takes up to 4 percent more time and 42 to 44 percent less GPU energy.
+  2,323 to 2,831. That footprint leaves out the model files. With them, a take locks about 2.0 GiB of
+  the Mac's memory, and 2.0 to 2.4 GiB with 3.2.1. Against the first Metal 4 path it takes up to 4 percent more time and 42 to 44 percent less GPU energy.
   Earlier notes called it 4 to 6 percent faster than that path. They were wrong, because that path had been measured with a
   build that is not optimized. See the [table](reference/claude-takeover-plan.md#cost-of-the-exact-path-on-the-mac).
 - **Short and long voices.** 3.2.1 speaks from 1,280 samples (0.053 seconds) of voice on and takes at most 2 minutes. So does the

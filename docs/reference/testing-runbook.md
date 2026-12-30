@@ -105,7 +105,7 @@ without them. No other GPU has run them yet. A pass shows that the arithmetic di
 compare with 3.2.1.
 
 The full local synthetic lane requires every test to pass. The independent
-`config/metal4-synthetic-tests.json` roster currently lists 30 CPU and 128
+`config/metal4-synthetic-tests.json` roster currently lists 30 CPU and 129
 hardware-dependent cases. Review it whenever tests move, change names or gain a
 hardware requirement. Full results and replacement receipts must match the entire
 roster. No CPU skip qualifies for hardware fallback. Focused methods must appear

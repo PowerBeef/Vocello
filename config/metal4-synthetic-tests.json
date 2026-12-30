@@ -71,6 +71,7 @@
     "ExactKernelTests/testPromptPlacesAndAddsEveryRow",
     "ExactKernelTests/testPromptRefusesInputsOutsideTheModel",
     "ExactKernelTests/testQuantizedProductsAreTheSameWithoutAccelerators",
+    "ExactKernelTests/testRecurrenceKeepsNumbersThatSomeGPUsDrop",
     "ExactKernelTests/testRequestsGiveThePromptsOfTheOtherEngine",
     "ExactKernelTests/testSamplerKeepsTheFirstOfEveryTieAndDrawsFromTheRunningSum",
     "ExactKernelTests/testSpeakerEncoderFollowsTheProductEngine",

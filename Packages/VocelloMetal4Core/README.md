@@ -95,9 +95,11 @@ load it and contain both shader bundles. The iPhone app contains neither.
   argument table, and it overwrites other memory, so `ExactKernelLibrary` refuses a runtime with fewer places.
 - `ExactAudioSeal` takes samples that were already rounded to 16 bits, because 3.2.1
   read them back from its file, and uses the windows of 3.2.1: 64 frames with 8 more on each side.
-  The recurrent layers run over the whole reading, one row at a time (`vocello_exact_recur`). 3.2.1 widened the FP16
-  weights to FP32. Here most copies last for one half of the network, and the weights for the row before stay in
-  FP16, because in FP32 they do not fit the cache of the GPU. Nothing but the mapped file stays between two readings.
+  The recurrent layers run over the whole reading, one row at a time (`vocello_exact_recur`). They hold their numbers
+  times 2^64, because the GPU of an iPhone 17 Pro takes FP32 numbers below 2^-126 for zero and an M6 keeps them. The gates
+  close that far, and then such a number can decide how a sum rounds. 3.2.1 widened the FP16 weights to FP32. Here most
+  copies last for one half of the network, and the weights for the row before stay in FP16, because in FP32 they do not
+  fit the cache of the GPU. Nothing but the mapped file stays between two readings.
 - `ExactPrompt` has three layouts. A Clone with a transcript puts the text before the voice codes. Built-in
   Voice and Voice Design read the whole script before they speak. A Clone without a transcript gets one
   token of the script for each frame, and its sample is not trimmed. A segment of a long text does the same in Built-in

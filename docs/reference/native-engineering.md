@@ -55,6 +55,11 @@ the slot. Keep MLX out of the product and use signed 3.2.1 for independent compa
 - This Mac's compiler accepts code that the compilers for older GPUs refuse. `testCompilersOfOlderGPUsAcceptEveryKernel`
   compiles `Base` for M1 to M4. Keep it passing. State in `ExactKernelLibrary.pipeline` how many threads a group needs if
   that is more than 256, because an M1 or M2 can allow fewer by itself.
+- GPUs differ below 2^-126. An M6 keeps such FP32 numbers, and an A19 Pro takes them for zero. The number matters when a sum
+  lies exactly between two results, which is common for an FP16 weight times an FP32 value. A kernel that can meet both holds
+  its numbers raised, and rounds what stands for less than 2^-126 to whole units of 2^-149 as the M6 does. See
+  `vocello_exact_recur`. This Mac cannot show the fault, so compare the kernel with the CPU, as
+  `testRecurrenceKeepsNumbersThatSomeGPUsDrop` does, and repeat the takes on the iPhone.
 - Keep one submission well below a second, also without the accelerators. The system stops GPU work that runs too long, and an
   older GPU is slower than the one of this Mac.
 - Refuse an input that 3.2.1 handled in a way the port does not reproduce. Never approximate it.

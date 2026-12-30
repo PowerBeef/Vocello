@@ -356,16 +356,76 @@ kernel void vocello_exact_pad(
     out[i] = value;
 }
 
+// GPUs treat numbers below 2^-126 in two ways. An M6, which gave the reference, keeps them. An A19 Pro takes each
+// for zero. Almost everywhere the next sum loses them, so both give the same bits. But the gates of a recurrent
+// layer often close that far, and the product of an FP16 weight is often halfway between two FP32 numbers. There the
+// smallest term decides how the sum rounds. So these layers hold their numbers "raised", which is times 2^64. No GPU
+// drops one of those. A raised number that stands for less than 2^-126 is a whole number of units, because
+// 2^-149 is the last place that the M6 has.
+
+/// 2^-126 and one unit, 2^-149, both raised.
+constant constexpr float exact_least = 0x1p-62f, exact_unit = 0x1p-85f;
+
+/// `next` is weight * x + sum, rounded once. If it stands for less than 2^-126, this rounds the exact value to whole
+/// units instead. An FP16 weight has steps of 2^-24, and x and the sum have whole units. With x below 2^-38 each fits
+/// a 64-bit integer. The product can wrap around, but then the sum takes most of it away again.
+METAL_FUNC float exact_settle(float weight, float x, float sum, float next) {
+    if (!(abs(next) < exact_least)) { return next; }
+    const ulong product = ulong(long(weight * 0x1p24f)) * ulong(long(x * 0x1p85f));
+    const long exact = long(product + (ulong(long(sum * 0x1p85f)) << 24));
+    long units = (exact + 0x800000) >> 24;
+    // Halfway between two numbers the even one is right.
+    if ((exact & 0xFFFFFF) == 0x800000) { units &= ~1l; }
+    return copysign(float(units) * exact_unit, next);
+}
+
+/// The raised product of two raised numbers.
+METAL_FUNC float exact_raised_product(float a, float b) {
+    a *= 0x1p-32f;
+    b *= 0x1p-32f;
+    const float product = a * b;
+    if (abs(product) >= exact_least) { return product; }
+    // Beside this number the last place is one unit, and the product rounds only once.
+    const float beside = copysign(exact_least, product);
+    return copysign(fma(a, b, beside) - beside, product);
+}
+
+/// MLX's sigmoid, raised.
+METAL_FUNC float exact_raised_gate(float x) {
+    const float gate = Sigmoid()(x);
+    if (gate >= 0x1p-126f) { return gate * 0x1p64f; }
+    const float size = (1.0f + metal::exp(metal::abs(x))) * 0x1p-64f;
+    if (isinf(size)) { return 0; }
+    // The quotient in units can round twice. Its remainder is exact and shows that.
+    float units = rint(0x1p85f / size);
+    const float rest = fma(-units, size, 0x1p85f);
+    if (rest > 0.5f * size) { units += 1.0f; }
+    if (rest < -0.5f * size) { units -= 1.0f; }
+    return units * exact_unit;
+}
+
+/// MLX's tanh of a raised number, raised. It returns a very small one as it is.
+METAL_FUNC float exact_raised_tanh(float x) {
+    return abs(x) < exact_least ? x : Tanh()(x * 0x1p-64f) * 0x1p64f;
+}
+
+/// The bits of the number that x stands for.
+METAL_FUNC uint exact_lowered(float x) {
+    if (abs(x) < exact_least) { return (as_type<uint>(x) & 0x80000000u) | uint(abs(x) * 0x1p85f); }
+    return as_type<uint>(x * 0x1p-64f);
+}
+
 /// One row of a recurrent layer with 512 units: MLX's product of the row before with the weights of all
 /// gates, then the gates. A SIMD group computes one unit. Each lane adds four columns of every 128, then the
 /// lanes are added, as in MLX's kernel. The weights stay in the FP16 of their file. In FP32 they would not
-/// fit the cache of the GPU, and take four times as long.
+/// fit the cache of the GPU, and take four times as long. The cells and the rows that go from step to step are raised.
 [[kernel, max_total_threads_per_threadgroup(32)]] void vocello_exact_recur(
     device const half* weight [[buffer(0)]],
     device const float* before [[buffer(1)]],
     device const float* projected [[buffer(2)]],
     device float* cell [[buffer(3)]],
-    device float* out [[buffer(4)]],
+    device uint* out [[buffer(4)]],
+    device float* after [[buffer(5)]],
     uint unit [[threadgroup_position_in_grid]],
     ushort lane [[thread_index_in_simdgroup]]) {
     constexpr int width = 512;
@@ -378,22 +438,32 @@ kernel void vocello_exact_pad(
             const float4 factors = float4(
                 weight[rows.x * width + i], weight[rows.y * width + i], weight[rows.z * width + i],
                 weight[rows.w * width + i]);
-            sums = fma(factors, before[i], sums);
+            const float x = before[i];
+            float4 next = fma(factors, x, sums);
+            // Only the product of such a small x can have a part of a unit.
+            if (abs(x) < 0x1p-38f && x != 0 && any(abs(next) < exact_least)) {
+                for (short gate = 0; gate < 4; gate++) { next[gate] = exact_settle(factors[gate], x, sums[gate], next[gate]); }
+            }
+            sums = next;
         }
     }
     _Pragma("clang loop unroll(full)")
     for (ushort n = 16; n >= 1; n >>= 1) { sums += simd_shuffle_down(sums, n); }
     if (lane > 0) { return; }
 
-    float take = Sigmoid()(projected[rows.x] + sums.x);
-    float keep = Sigmoid()(projected[rows.y] + sums.y);
-    float value = Tanh()(projected[rows.z] + sums.z);
-    float show = Sigmoid()(projected[rows.w] + sums.w);
-    float kept = keep * cell[unit];
-    float added = take * value;
-    float next = kept + added;
+    const float4 inputs = float4(projected[rows.x], projected[rows.y], projected[rows.z], projected[rows.w]);
+    const float4 raised = inputs * 0x1p64f + sums, lowered = raised * 0x1p-64f;
+    const float take = exact_raised_gate(lowered.x);
+    const float keep = exact_raised_gate(lowered.y);
+    const float value = exact_raised_tanh(raised.z);
+    const float show = exact_raised_gate(lowered.w);
+    const float kept = exact_raised_product(keep, cell[unit]);
+    const float added = exact_raised_product(take, value);
+    const float next = kept + added;
     cell[unit] = next;
-    out[unit] = show * Tanh()(next);
+    const float shown = exact_raised_product(show, exact_raised_tanh(next));
+    after[unit] = shown;
+    out[unit] = exact_lowered(shown);
 }
 
 // MARK: - Speaker encoder

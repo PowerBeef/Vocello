@@ -395,6 +395,16 @@ final class ExactKernelTests: XCTestCase {
             cell[i] = next;
             out[i] = show * Tanh()(next);
         }
+
+        /// exp(|x|) and tanh(x), one after the other.
+        kernel void separate_functions(
+            device const float* x [[buffer(0)]],
+            device float* out [[buffer(1)]],
+            uint i [[thread_position_in_grid]],
+            uint count [[threads_per_grid]]) {
+            out[i] = metal::exp(metal::abs(x[i]));
+            out[count + i] = Tanh()(x[i]);
+        }
         """,
         """
         #include "../Upstream/utils.h"
@@ -1081,35 +1091,17 @@ final class ExactKernelTests: XCTestCase {
     @MainActor
     func testJoinedRecurrenceMatchesItsSeparateSteps() throws {
         let library = try library(accelerator: false), width = 512
+        // This GPU may take numbers below 2^-126 for zero in the separate steps. That can still change a sum below
+        // 2^-100. The next test is about such numbers.
+        func large(_ values: [Float]) -> [Float] { values.map { abs($0) < 0x1p-100 ? 0 : $0 } }
         var noise = Noise(21)
         for size in [Float(0.05), 1, 30] {
             let weight = noise.floats(4 * width * width, size).map { Float(Float16($0)) }
             let before = noise.floats(width, 0.9), projected = noise.floats(4 * width, 2), cell = noise.floats(width, 1.5)
-            // The row and its cell, from the joined kernel and then from the separate steps.
-            let actual = try run(
-                library, [Self.halves(weight), weight, before, projected, cell], outputs: 8 * width
-            ) { pass, layers, arrays, out in
-                func part(_ index: Int) -> UInt64 { out + UInt64(index * width * 4) }
-                let copy = try ExactDispatch(
-                    library.pipeline("vocello_exact_copy"), threads: (width, 1, 1), per: (256, 1, 1)
-                )
-                pass.run(copy, [arrays[4], part(1)])
-                pass.run(copy, [arrays[4], part(3)])
-                try ExactDenseProduct(
-                    library, layers.parameters, .vector, rows: 1, inputs: width, outputs: 4 * width, biased: false
-                ).encode(pass, x: arrays[2], weight: arrays[1], bias: nil, out: part(4), parts: 0)
-                pass.barrier()
-                pass.run(
-                    try ExactDispatch(library.pipeline("vocello_exact_recur", threads: nil), groups: (width, 1, 1), per: (32, 1, 1)),
-                    [arrays[0], arrays[2], arrays[3], part(1), part(0)]
-                )
-                pass.run(
-                    try ExactDispatch(library.pipeline("separate_gates"), threads: (width, 1, 1), per: (256, 1, 1)),
-                    [arrays[3], part(4), part(3), part(2)]
-                )
-            }
-            let bits = actual.map(\.bitPattern)
-            XCTAssertTrue(bits[..<(2 * width)] == bits[(2 * width) ..< (4 * width)], "weights up to \(size)")
+            let made = try recur(library, weight, before, projected, cell)
+            let actual = made.row + made.cell.map { $0 / Self.raise }
+            let expected = try separateRecur(library, weight, before, projected, cell)
+            XCTAssertTrue(large(actual) == large(expected), "weights up to \(size)")
             let tolerance = 1e-6 + Double(size) * 1e-5
             for i in 0 ..< width {
                 func share(_ value: Double) -> Double { 1 / (1 + exp(-value)) }
@@ -1124,6 +1116,186 @@ final class ExactKernelTests: XCTestCase {
                 XCTAssertEqual(Double(actual[i]), share(gates[3]) * tanh(next), accuracy: tolerance)
             }
         }
+    }
+
+    /// The joined kernel holds its cells and the row for the next step times this number.
+    private static let raise: Float = 0x1p64
+
+    /// One row of the joined kernel, and its cell as the kernel holds it.
+    @MainActor
+    private func recur(
+        _ library: ExactKernelLibrary, _ weight: [Float], _ before: [Float], _ projected: [Float], _ cell: [Float]
+    ) throws -> (row: [Float], cell: [Float]) {
+        let width = before.count
+        let inputs = [Self.halves(weight), before.map { $0 * Self.raise }, projected, cell.map { $0 * Self.raise }]
+        let made = try run(library, inputs, outputs: 3 * width) { pass, _, arrays, out in
+            func part(_ index: Int) -> UInt64 { out + UInt64(index * width * 4) }
+            pass.run(
+                try ExactDispatch(library.pipeline("vocello_exact_copy"), threads: (width, 1, 1), per: (256, 1, 1)),
+                [arrays[3], part(1)]
+            )
+            pass.barrier()
+            pass.run(
+                try ExactDispatch(library.pipeline("vocello_exact_recur", threads: nil), groups: (width, 1, 1), per: (32, 1, 1)),
+                [arrays[0], arrays[1], arrays[2], part(1), part(0), part(2)]
+            )
+        }
+        let row = Array(made[..<width])
+        XCTAssertTrue(Self.bits(made[(2 * width)...]) == Self.bits(row.map { $0 * Self.raise }), "The row for the next step")
+        return (row, Array(made[width ..< 2 * width]))
+    }
+
+    /// The same row from MLX's product and the gates after it, then its cell.
+    @MainActor
+    private func separateRecur(
+        _ library: ExactKernelLibrary, _ weight: [Float], _ before: [Float], _ projected: [Float], _ cell: [Float]
+    ) throws -> [Float] {
+        let width = before.count
+        let made = try run(library, [weight, before, projected, cell], outputs: 6 * width) { pass, layers, arrays, out in
+            func part(_ index: Int) -> UInt64 { out + UInt64(index * width * 4) }
+            pass.run(
+                try ExactDispatch(library.pipeline("vocello_exact_copy"), threads: (width, 1, 1), per: (256, 1, 1)),
+                [arrays[3], part(1)]
+            )
+            try ExactDenseProduct(
+                library, layers.parameters, .vector, rows: 1, inputs: width, outputs: 4 * width, biased: false
+            ).encode(pass, x: arrays[1], weight: arrays[0], bias: nil, out: part(2), parts: 0)
+            pass.barrier()
+            pass.run(
+                try ExactDispatch(library.pipeline("separate_gates"), threads: (width, 1, 1), per: (256, 1, 1)),
+                [arrays[2], part(2), part(1), part(0)]
+            )
+        }
+        return Array(made[..<(2 * width)])
+    }
+
+    /// exp(|x|) and tanh(x) as this GPU gives them.
+    @MainActor
+    private func functions(_ library: ExactKernelLibrary, _ x: [Float]) throws -> (exp: [Float], tanh: [Float]) {
+        let both = try run(library, [x], outputs: 2 * x.count) { pass, _, arrays, out in
+            pass.run(
+                try ExactDispatch(library.pipeline("separate_functions"), threads: (x.count, 1, 1), per: (256, 1, 1)),
+                [arrays[0], out]
+            )
+        }
+        return (Array(both[..<x.count]), Array(both[x.count...]))
+    }
+
+    private static func bits(_ values: some Sequence<Float>) -> [UInt32] { values.map(\.bitPattern) }
+
+    /// Some GPUs take numbers below 2^-126 for zero. The M6 of the reference keeps them, as IEEE 754 says and
+    /// as the CPU does. The gates often close that far, and then such a number can decide how a sum rounds.
+    @MainActor
+    func testRecurrenceKeepsNumbersThatSomeGPUsDrop() throws {
+        let library = try library(accelerator: false), width = 512
+        func gate(_ x: Float, _ exp: Float) -> Float { x < 0 ? 1 / (1 + exp) : 1 - 1 / (1 + exp) }
+
+        // Every input whose gate is below 2^-126. The other gates keep a cell of 20, and its tanh is 1.
+        let closing = (Float(-87).bitPattern ..< Float(-89).bitPattern).map(Float.init(bitPattern:)), count = closing.count
+        let inputs = stride(from: 0, to: count, by: width).flatMap { first in
+            [0, 100, 0].flatMap { [Float](repeating: $0, count: width) } + closing[first ..< first + width]
+        }
+        let zeros = [Float](repeating: 0, count: 2 * width * width), full = [Float](repeating: 20, count: width)
+        let closed = try run(
+            library, [zeros, inputs, full.map { $0 * Self.raise }, full], outputs: 2 * count + width
+        ) { pass, _, arrays, out in
+            let joined = try ExactDispatch(
+                library.pipeline("vocello_exact_recur", threads: nil), groups: (width, 1, 1), per: (32, 1, 1)
+            )
+            let separate = try ExactDispatch(library.pipeline("separate_gates"), threads: (width, 1, 1), per: (256, 1, 1))
+            for first in stride(from: 0, to: count, by: width) {
+                let input = arrays[1] + UInt64(4 * first * 4)
+                pass.run(joined, [
+                    arrays[0], arrays[0], input, arrays[2], out + UInt64(first * 4), out + UInt64(2 * count * 4),
+                ])
+                pass.run(separate, [input, arrays[0], arrays[3], out + UInt64((count + first) * 4)])
+                pass.barrier()
+            }
+        }
+        let expected = zip(closing, try functions(library, closing).exp).map(gate)
+        XCTAssertEqual(expected.count(where: \.isSubnormal), 181_703)
+        XCTAssertTrue(Self.bits(closed[..<count]) == Self.bits(expected))
+        // If this GPU keeps such numbers, as the one of the reference does, MLX's own steps have to give them too, here
+        // and below.
+        let separate = closed[count ..< 2 * count], keeps = separate.contains(where: \.isSubnormal)
+        XCTAssertTrue(keeps || library.runtime.device.architecture.name != "applegpu_g18g")
+        XCTAssertTrue(!keeps || Self.bits(separate) == Self.bits(expected))
+
+        enum Kind {
+            /// Each lane of the kernel starts with two small numbers and then gets large ones.
+            case mixed
+            /// Every sum stays below 2^-126.
+            case smallest
+            /// Every second product takes the one before away and leaves what its rounding had lost.
+            case cancelling
+        }
+        var noise = Noise(22), below = 0
+        /// A number of any size in this range, or sometimes zero. Below 2^-126 it has fewer digits.
+        func small(_ powers: ClosedRange<Int>) -> Float {
+            let power = powers.lowerBound + Int(noise.next()) % powers.count
+            return noise.next() % 16 == 0 ? 0 : Float(sign: .plus, exponent: power, significand: noise.floats(1, 2)[0])
+        }
+        // Few digits in the weights bring many products to the middle between two FP32 numbers.
+        for (kind, digits) in [
+            (Kind.mixed, Float(8)), (.mixed, 2_048), (.smallest, 8), (.smallest, 2_048), (.cancelling, 2_048),
+        ] {
+            var weight = noise.floats(4 * width * width, digits).enumerated().map { index, value in
+                Float(Float16(value.rounded() / digits * (kind == .cancelling ? 1_024 : index % 3 == 0 ? 0x1p-13 : 1)))
+            }
+            var before = (0 ..< width).map { column in
+                switch kind {
+                case .mixed: column % 4 < 2 ? small(-149 ... -1) : noise.floats(1, 1)[0]
+                case .smallest: small(-149 ... -136)
+                case .cancelling: small(-115 ... -109)
+                }
+            }
+            if kind == .cancelling {
+                for column in stride(from: 1, to: width, by: 2) { before[column] = before[column - 1] }
+                for index in stride(from: 1, to: weight.count, by: 2) { weight[index] = -weight[index - 1] }
+            }
+            // Gates from open to closed, with many near the limit. Small sums pass through open ones.
+            let projected = (0 ..< 4 * width).map { index -> Float in
+                switch (index / width, noise.next() % 4) {
+                case (2, _): kind == .mixed ? noise.floats(1, 2)[0] : 0
+                case (0, _) where kind != .mixed, (3, _) where kind != .mixed: 100
+                case (_, 0): noise.floats(1, 100)[0]
+                case (_, 1): 0
+                default: noise.floats(1, 2, around: -88)[0]
+                }
+            }
+            let cell = (0 ..< width).map { $0 % 2 == 0 ? 0 : small(-149 ... -1) }
+
+            let sums = (0 ..< 4 * width).map { row -> Float in
+                var lanes = [Float](repeating: 0, count: 32)
+                for column in 0 ..< width {
+                    lanes[column / 4 % 32].addProduct(weight[row * width + column], before[column])
+                }
+                for half in [16, 8, 4, 2, 1] {
+                    for lane in 0 ..< half { lanes[lane] += lanes[lane + half] }
+                }
+                return lanes[0]
+            }
+            func tanh(_ x: [Float], _ made: [Float]) -> [Float] {
+                zip(x, made).map { abs($0) < .leastNormalMagnitude ? $0 : $1 }
+            }
+            let x = zip(projected, sums).map { $0 + $1 }, made = try functions(library, x)
+            let gates = zip(x, made.exp).map(gate), values = tanh(x, made.tanh)
+            let next = (0 ..< width).map { unit -> Float in
+                let kept = gates[width + unit] * cell[unit], added = gates[unit] * values[2 * width + unit]
+                return kept + added
+            }
+            let row = zip(gates[(3 * width)...], tanh(next, try functions(library, next).tanh)).map { $0 * $1 }
+
+            let actual = try recur(library, weight, before, projected, cell)
+            XCTAssertTrue(Self.bits(actual.row) == Self.bits(row), "\(kind), \(digits) digits")
+            XCTAssertTrue(Self.bits(actual.cell) == Self.bits(next.map { $0 * Self.raise }), "\(kind), \(digits) digits")
+            if keeps {
+                let separate = try separateRecur(library, weight, before, projected, cell)
+                XCTAssertTrue(Self.bits(separate) == Self.bits(row + next), "MLX's steps, \(kind), \(digits) digits")
+            }
+            below += (sums + row + next).count(where: \.isSubnormal)
+        }
+        XCTAssertGreaterThan(below, 4_000)
     }
 
     /// The product's watermark is a separate implementation of the same network, in

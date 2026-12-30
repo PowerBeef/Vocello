@@ -193,13 +193,15 @@ public final class ExactAudioSeal {
     private func recur(_ layers: [Cell], _ weights: Weights, _ work: Workspace) throws {
         let hidden = Self.hidden, gates = 4 * hidden, frames = work.frames
         let matrix = try runtime.makeSharedBuffer(byteCount: gates * hidden * 4, label: "Exact.WatermarkMatrix")
-        // The row before the first, then the cell of each layer.
-        let zeros = [Float](repeating: 0, count: (1 + layers.count) * hidden)
+        // For each layer the row before, which changes places with the new one, and the cell. The kernel holds them
+        // times 2^64, because some GPUs take the smallest FP32 numbers for zero.
+        let zeros = [Float](repeating: 0, count: 3 * layers.count * hidden)
         let cells = try runtime.makeSharedBuffer(copying: zeros, label: "Exact.WatermarkCells")
         let choice = try ExactKernelRules.denseProduct(rows: frames, inputs: hidden, outputs: gates)
         let (sequence, state, projected) = (work.sequence.gpuAddress, work.state.gpuAddress, work.a.gpuAddress)
         for (index, layer) in layers.enumerated() {
             let source = index == 0 ? sequence : state
+            let own = (0 ..< 3).map { cells.gpuAddress.floats((3 * index + $0) * hidden) }
             for first in stride(from: 0, to: frames, by: Self.block) {
                 try Task.checkCancellation()
                 let rows = min(Self.block, frames - first)
@@ -215,10 +217,9 @@ public final class ExactAudioSeal {
                         library.pipeline("vocello_exact_recur", threads: nil), groups: (hidden, 1, 1), per: (32, 1, 1)
                     )
                     for row in first ..< first + rows {
-                        let out = state.floats(row * hidden)
                         step.step(advance, [
-                            layer.recurrent, row == 0 ? cells.gpuAddress : out - UInt64(hidden * 4),
-                            projected.floats((row - first) * gates), cells.gpuAddress.floats((1 + index) * hidden), out,
+                            layer.recurrent, own[row % 2], projected.floats((row - first) * gates), own[2],
+                            state.floats(row * hidden), own[1 - row % 2],
                         ])
                     }
                 }

@@ -312,15 +312,19 @@ final class ExactKernelTests: XCTestCase {
             "specialized_functions": [\(variants.compactMap(\.function).joined(separator: ","))]}, \
             "pipelines": {"compute_pipelines": [\(variants.map(\.pipeline).joined(separator: ","))]}}
             """.utf8).write(to: script)
-            // M1 to M4. The later Macs have accelerators.
-            let gpus = ["g13g", "g14g", "g15g", "g16g"].flatMap { ["-arch", "applegpu_\($0)"] }
-            let result = try run("metal-tt", gpus + [
-                "-macos-version-min", "26.0", script.path, "-o", folder.appendingPathComponent("native.metallib").path,
-            ])
-            if result.accepted { return [] }
-            guard names.count > 1 else { return names.map { "\($0): \(result.message)" } }
-            let middle = names.startIndex + names.count / 2
-            return try refused(names[..<middle]) + refused(names[middle...])
+            // M1 to M4, and iPhones before the A19. The later GPUs have accelerators.
+            let older = [("macos", ["g13g", "g14g", "g15g", "g16g"]), ("ios", ["g15p", "g16p", "g17p"])]
+            for (system, gpus) in older {
+                let result = try run("metal-tt", gpus.flatMap { ["-arch", "applegpu_\($0)"] } + [
+                    "-\(system)-version-min", "26.0", script.path,
+                    "-o", folder.appendingPathComponent("native.metallib").path,
+                ])
+                if result.accepted { continue }
+                guard names.count > 1 else { return names.map { "\($0): \(result.message)" } }
+                let middle = names.startIndex + names.count / 2
+                return try refused(names[..<middle]) + refused(names[middle...])
+            }
+            return []
         }
         // MLX's file brings these two along. The engine uses neither, and they show that a refusal is seen.
         let unused = ["argmax_bfloat16", "argmin_bfloat16"]

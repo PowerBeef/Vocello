@@ -29,6 +29,11 @@ neural accelerators the one reference for every device.
 - **Through the product.** `vocello` delivers the same samples as the signed 3.2.1 CLI in 196 of 196 recordings,
   72,504,557 samples, on this M6: every mode, ten languages, long texts with their segments and joined files, batches and
   takes without streaming. It refuses the same requests for the same reasons.
+- **In the Mac app.** On December 29 the full UI smoke run passed on `6da4aec2`, 17 of 17
+  (`macos-xcui-smoke-20261229-235541-99c13794`), the first run of the app with this engine. Six of its takes have the samples of
+  3.2.1, 4,932,480 samples: a designed voice and its clone against signed 3.2.1, and four long-form segments against a 3.2.1 built
+  from the tagged source. The app keeps no project seed, and only a source build can speak a single segment with a chosen seed.
+  That build first gave the samples of signed 3.2.1 for an ordinary take.
 - **One reference for every device.** 3.2.1 itself differed between chips. The engine of the Mac app and the CLI now makes the
   choices of 3.2.1 with neural accelerators everywhere, and ordinary kernels give the bits of the accelerators on chips
   without them. With the accelerators of this M6 switched off, the finished CLI still gives all 196 signed recordings.
@@ -38,9 +43,9 @@ neural accelerators the one reference for every device.
   The kernel is changed, every kernel asks for the threads it needs in a group, and a package test now compiles all ordinary
   kernels for M1 to M4.
 - **Limits.** This M6 without its accelerators is still an M6. The maths functions of another GPU could round differently, so no
-  older Mac and no iPhone has confirmed anything yet. No take was made in the Mac app itself. Each language has few readings.
+  older Mac and no iPhone has confirmed anything yet. Six takes of the Mac app were compared. Each language has few readings.
   Speed, memory and energy are measured on this Mac only.
-- **Next.** A smoke test of the Mac app in an announced window, the iPhone 17 Pro, and a real M1 to M4. The
+- **Next.** The iPhone 17 Pro and a real M1 to M4. The
   [plan](reference/claude-takeover-plan.md#one-reference-for-every-chip) has the test for them.
 - **iPhone.** The app still runs the first Metal 4 path, which matched 0 of 22 delivered recordings. Its code paths, shaders
   and samples did not change.
@@ -51,10 +56,9 @@ neural accelerators the one reference for every device.
   the Mac's memory, and 2.0 to 2.4 GiB with 3.2.1. Against the first Metal 4 path it takes up to 4 percent more time and 42 to 44 percent less GPU energy.
   Earlier notes called it 4 to 6 percent faster than that path. They were wrong, because that path had been measured with a
   build that is not optimized. See the [table](reference/claude-takeover-plan.md#cost-of-the-exact-path-on-the-mac).
-- **Security scan.** `release.yml` needs `security.yml`, whose Swift job has not passed since the Metal 4 package arrived,
-  because CodeQL still needs Swift 6.3. The package now allows for that compiler, and the scan covers the engine too. The
-  run of December 29 compiled it down to one expression that Swift 6.3 could not type-check in time. That is split now. App
-  code and the later compiler stages have not been reached, so only another run can prove the scan.
+- **Security scan.** `release.yml` needs `security.yml`. It [passed](https://github.com/PowerBeef/Vocello/actions/runs/52632264789)
+  on `b34ae356` on December 29 with no findings, the first time since the Metal 4 package arrived. The Swift job builds with
+  Xcode 26.6, because CodeQL still needs Swift 6.3, and it covers all 34 Swift files of the engine package.
 - **Short and long voices.** 3.2.1 speaks from 1,280 samples (0.053 seconds) of voice on and takes at most 2 minutes. So does the
   exact path: 38 of 38 takes with voices of 0.053 to 119 seconds match on this Mac. With its accelerators off, 22 of 22 with
   clips of 0.2 to 0.9 seconds and voices of 61 to 119 match too. Shorter samples are refused by both.
@@ -93,16 +97,16 @@ neural accelerators the one reference for every device.
   `r400-10-cache-dec28-01` (the watermark, the one-kernel draw and the cache growth), `r400-10-chips-dec28-01` (joined kernels compiled for older GPUs),
   `r400-10-product-dec28-01` (all recordings through the CLI), `r400-10-nine-dec28-01` (short prompts and 8 GB Macs), `r400-10-bench-dec28-01`
   (`vocello bench`), `r400-10-lengths-dec28-01` (short and long voices), `r400-10-encoder-dec28-01` (values inside the voice analysis), `r400-10-silence-dec28-01` (a silent window never stops a take),
-  `r400-10-speed-dec28-04` (speed, memory and energy of the finished CLI), `r400-10-emulate-dec28-01` (the accelerators' rounding on ordinary GPU cores), `r400-10-reference-dec29-01` (the one reference in the engine: checks of its kernels, recordings and speed with the accelerators on and off), `r400-10-f0-text-body-dec24-01` (saved arrays and the latest `metal.patch` and `mlx.patch`),
+  `r400-10-speed-dec28-04` (speed, memory and energy of the finished CLI), `r400-10-emulate-dec28-01` (the accelerators' rounding on ordinary GPU cores), `r400-10-app-dec29-01` (takes of the Mac app), `r400-10-reference-dec29-01` (the one reference in the engine: checks of its kernels, recordings and speed with the accelerators on and off), `r400-10-f0-text-body-dec24-01` (saved arrays and the latest `metal.patch` and `mlx.patch`),
   `r400-10-f0-three-dec24-01` (predictor control), `r400-10-f0-text-wide-dec24-01/wide.patch` and
   [both archive sets](reference/privacy-storage.md#safe-cleanup-and-recovery).
 - **Replay builds.** The two [warm slots](reference/development-workflow.md#private-replay-builds) use
   2.47 GiB of the 5 GiB budget. The tagged package seed is
   `build/private/qc/r400-10-f0-layers-dec23-01/mlx`. A cold build needs 23 GiB free. Check
   `scripts/dev.sh storage` first.
-- **CI.** The last recorded run, at `105d8842`,
-  [passed](https://github.com/PowerBeef/Vocello/actions/runs/52233724587) on its second attempt with the website checks
-  skipped. Reruns need explicit approval.
+- **CI.** The last complete pass is [`105d8842`](https://github.com/PowerBeef/Vocello/actions/runs/52233724587). On
+  [`b34ae356`](https://github.com/PowerBeef/Vocello/actions/runs/52632249384) every job that got a machine passed. In three
+  attempts GitHub had no Mac for the deterministic macOS tests and the iOS compile. Reruns need explicit approval.
 - **Device.** No phone is needed now. Reuse compatible device baselines.
 - **Open causes.** Korean omissions and Mandarin slowdown remain unexplained. See the
   [root cause classifications](reference/metal4-speech-root-causes.md) and the

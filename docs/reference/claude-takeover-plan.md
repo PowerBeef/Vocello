@@ -47,7 +47,7 @@ improve on its readings is out of scope. `config/roadmap.json` assigns the work,
 | Rotating cache | Not needed. In 3.2.1 it was a debug setting that no shipped app used |
 | Attention for 4,096 rows or more | Ported, not compared. A take has at most 2,048 frames |
 | 3.2.1 text planning in front of the engine | Matches. The product code is unchanged since 3.2.1 |
-| Requests, voices and progress of the product (`ExactSynthesizer`) | Match through the CLI, including refusals. Settings that 3.2.1 did not have are refused |
+| Requests, voices and progress of the product (`ExactSynthesizer`) | Match through the CLI, including refusals, and in six takes of the Mac app. Settings that 3.2.1 did not have are refused |
 
 "Matches" means bit for bit against recordings made on one Mac (`applegpu_g18g`), the
 [reference](#one-reference-for-every-chip) for every device. No other device has run it. The Mac app and the CLI

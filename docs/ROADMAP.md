@@ -28,7 +28,7 @@ Narrative authority: [`docs/development-progress.md`](development-progress.md)
 
 **Progress on `R400-10` · 2026-12-30**
 
-**Paused on December 30, 2026** at the maintainer's request. The iPhone app passed its UI tests except the Studio layout, which a notification banner interrupted. To resume, repeat that test. Then test a real M1 to M4. The [checkpoint](development-progress.md#resume-now) has the steps.
+**Paused on December 30, 2026** at the maintainer's request. The iPhone app has passed its UI smoke tests on the phone since it changed engines. What remains is a real M1 to M4. The [checkpoint](development-progress.md#resume-now) has the steps.
 
 **One reference for every chip.** 3.2.1 differed between chips, so signed 3.2.1 with neural accelerators is the reference for all devices. A GPU without them runs ordinary kernels that give the same bits. Both apps and the CLI run this exact path.
 

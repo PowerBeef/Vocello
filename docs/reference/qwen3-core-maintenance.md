@@ -68,9 +68,8 @@ work so the host lock and shared scratch paths apply.
   [versioned clone serialization](../../Packages/VocelloQwen3Core/CLONE_ARTIFACT_FORMAT.md)
   are distinct. Keep feature identity, reference preprocessing and the active backend's
   numerical version aligned. Never put reference data or prompts in committed examples.
-- [The codec](mimi-codec-guide.md) uses unchanged source weights and a purgeable derived
-  decoder cache. Protect precision, partition timing, reference history and stream boundaries
-  with the related tests. See the [performance map](../../Packages/VocelloQwen3Core/PERFORMANCE.md).
+- [The codec](mimi-codec-guide.md) reads the unchanged source weights. Protect precision,
+  partition timing, reference history and stream boundaries with the related tests. See the [performance map](../../Packages/VocelloQwen3Core/PERFORMANCE.md).
 
 ## Selective upstream intake
 

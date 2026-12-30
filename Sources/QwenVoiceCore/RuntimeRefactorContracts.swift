@@ -123,28 +123,17 @@ public struct StreamChunkPolicy: Codable, Hashable, Sendable {
         self.evaluationPolicy = evaluationPolicy
     }
 
-    #if os(macOS)
-    static let keepsStepsOf321 = true
-    #else
-    static let keepsStepsOf321 = false
-    #endif
-
     /// Frames in every chunk after the first. The number of frames in a decoding step changes the
-    /// samples, so macOS keeps the steps of 3.2.1: a Built-in Voice's later chunks are as long as the
-    /// first, those of the other modes twice as long. The iPhone engine doubles them for every mode.
-    static func laterFrames(
-        after first: Int, for mode: GenerationMode, as321: Bool = keepsStepsOf321
-    ) -> Int {
-        as321 && mode == .custom ? first : first * 2
+    /// samples, so these are the steps of 3.2.1: a Built-in Voice's later chunks are as long as the
+    /// first, those of the other modes twice as long.
+    static func laterFrames(after first: Int, for mode: GenerationMode) -> Int {
+        mode == .custom ? first : first * 2
     }
 
-    /// Shadow representation of the shipping Qwen codec-frame schedule for an
-    /// already-resolved streaming interval. Qwen emits at 12.5 codec frames per
-    /// second. The truncation here is the shipping policy and must stay: `0.6 * 12.5`
-    /// is exactly 7.5 in Double, so rounding would move the iPhone from 7 to 8
-    /// frames. The owned runtime converts the frames it receives back exactly
-    /// (`compatibilityStreamingInterval` and `Qwen3StreamChunkSchedule.codecFrames`,
-    /// engine audit A-15).
+    /// The codec-frame schedule of every take, for an already-resolved streaming
+    /// interval. Qwen emits at 12.5 codec frames per second. The truncation here is
+    /// the policy of 3.2.1 and must stay: `0.6 * 12.5` is exactly 7.5 in Double, so
+    /// rounding would give 8 frames instead of 7 (engine audit A-15).
     public static func currentShippingDefault(
         for mode: GenerationMode,
         effectiveStreamingInterval: Double

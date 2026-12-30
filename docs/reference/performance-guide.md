@@ -115,7 +115,7 @@ and retained bytes separately.
 [`Metal4Runtime`](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Runtime.swift)
 owns the device, `MTL4CommandQueue`, shared event, residency sets and compute pipeline cache.
 Products load `VocelloMetal4Shaders.bundle/default.metallib` compiled by the Xcode bundle
-target. The Mac app and the CLI also load MLX's ported kernels from `VocelloExactShaders.bundle`,
+target. They also load MLX's ported kernels from `VocelloExactShaders.bundle`,
 and from `VocelloExactAcceleratorShaders.bundle` only on a GPU with neural accelerators that pass the
 [start check](../../Packages/VocelloMetal4Core/README.md#exact-321-kernels).
 An explicit shader directory is a standalone test facility. A missing product
@@ -161,10 +161,10 @@ is a correctness failure.
 
 ### Sampling invariants
 
-On the Mac the exact path follows 3.2.1: MLX's own sort and running sum, and one Threefry key split
+The exact path follows 3.2.1: MLX's own sort and running sum, and one Threefry key split
 per draw. It refuses greedy, top-p and min-p requests, which no product sends. See its
 [cost](claude-takeover-plan.md#cost-of-the-exact-path-on-the-mac). No iPhone has been measured. The
-rest of this section describes the first Metal 4 path, which the iPhone app runs.
+rest of this section describes the first Metal 4 path, which no product runs.
 
 Its Talker sampler uses Philox4x32-10 with counter
 `(step, codebook, 0, 0)` and key `(seedLow, seedHigh)`. Greedy selection breaks
@@ -381,7 +381,7 @@ AudioSeal source. It closes that mapping before creating the single packed
 Metal weight buffer. Compare marking against the **same request's** observed
 pre-marking high water, even after an optimization lowers that high water.
 
-On macOS the exact watermark reads its weights from the mapped file and builds its
+The exact watermark reads its weights from the mapped file and builds its
 workspace for each file. Between two marks it keeps nothing but the mapping, so the
 actor has no idle marker to release.
 

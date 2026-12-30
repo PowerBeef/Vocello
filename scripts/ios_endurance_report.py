@@ -98,7 +98,7 @@ def replay(run_id: str, *, submissions: bool = False) -> Record:
     if submissions:
         saved = manifest["localMetal4Observation"]
         require(saved["kind"] in ("feedback", "counters"))
-        actual = evidence.probe_observation(saved["kind"], diag / "device-diagnostics-done.json", sentinel, rows)
+        actual = evidence.probe_observation(saved["kind"], sentinel, rows)
         require(evidence.canonical_bytes(actual) == evidence.canonical_bytes(saved))
         return {**identity, "instrumentation": saved["kind"],
                 **submission_gaps(rows[0]["metal4SubmissionProfile"]["submissions"])}
@@ -135,7 +135,9 @@ def decode_gap_parts(ordered: list[Record], index: int, covered: float) -> tuple
     wait = previous["waitEndMS"]
     encode = current["encodeStartMS"]
     require(all(type(x) in (int, float) and math.isfinite(x) for x in (wait, encode)))
-    require(previous["commitMS"] <= wait <= encode <= current["commitMS"])
+    # The exact engine encodes a frame while the one before it still runs.
+    wait = min(wait, encode)
+    require(previous["commitMS"] <= wait and encode <= current["commitMS"])
     marks = [covered, wait, encode, current["commitMS"], current["gpuStartMS"]]
     return source, tuple(max(0.0, right - max(covered, left)) for left, right in zip(marks[:-1], marks[1:], strict=True))
 

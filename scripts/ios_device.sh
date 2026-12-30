@@ -28,7 +28,7 @@
 #                                                 # pull only those diagnostics subtrees
 #   scripts/ios_device.sh bench [spec] [--no-publish] [--label RUN_ID] [--memory-profile PROFILE]
 #   scripts/ios_device.sh bench [spec] --no-publish --floor-probe iphone15|iphone15pro|iphone17pro
-#                              [--observe parity|feedback|counters]
+#                              [--observe feedback]
 #                              [--audio-only]  # pinned local Clone probe only
 #   scripts/ios_device.sh bench SPEC --no-publish --floor-probe MODEL --endurance  # 1 cold + 40 warm
 #   scripts/ios_device.sh prepare-floor-probe iphone15  # install the explicitly selected internal test build
@@ -764,7 +764,6 @@ macos_only_package_keys = {
     "QWENVOICE_MIXED_PRECISION",
     "QWENVOICE_ICL_TARGET_SPACE",
     "QWENVOICE_REFERENCE_EDGES",
-    "QWENVOICE_NEURAL_ACCELERATORS",
 }
 registered -= macos_only_package_keys
 # MLX reads these three itself, before the app code runs: the command-buffer
@@ -2231,11 +2230,8 @@ cmd_bench() {
       --no-publish) no_publish=1; shift ;;
       --audio-only) (( audio_only == 0 )) || die "duplicate --audio-only"; audio_only=1; shift ;;
       --observe)
-        [[ -z "$observation" && -n "${2:-}" ]] || die "use one --observe parity|feedback|counters"
-        case "$2" in
-          parity|feedback|counters) observation="$2"; shift 2 ;;
-          *) die "unknown Metal observation" ;;
-        esac ;;
+        [[ -z "$observation" && "${2:-}" == feedback ]] || die "use one --observe feedback"
+        observation="$2"; shift 2 ;;
       --endurance) (( endurance == 0 )) || die "duplicate --endurance"; endurance=1; shift ;;
       --floor-probe)
         [[ -n "${2:-}" && -z "$IOS_FLOOR_PROBE" ]] || die "specify one --floor-probe model"
@@ -2264,7 +2260,7 @@ cmd_bench() {
   [[ -z "${QVOICE_IOS_DEVICE_DIAGNOSTICS_WARM_TAKES:-}" ]] \
     || die "bench manages its own warm takes; use profile for instrumented repetitions"
   if (( endurance )); then
-    [[ -z "$observation" ]] || die "run submission or parity observations separately from endurance"
+    [[ -z "$observation" ]] || die "run submission observations separately from endurance"
     [[ "$no_publish" == 1 && -n "$IOS_FLOOR_PROBE" ]] \
       || die "--endurance requires --floor-probe and --no-publish"
     [[ -z "${QVOICE_IOS_DEVICE_DIAGNOSTICS_SEED:-}" ]] || die "endurance has a fixed seed"
@@ -2329,11 +2325,7 @@ PY
     fi
     if [[ -n "$observation" ]]; then
       hardware_args+=(--observe "$observation")
-      if [[ "$observation" == parity ]]; then
-        local -x QWENVOICE_METAL4_PARITY=1
-      else
-        local -x QWENVOICE_METAL4_TIMING="$observation"
-      fi
+      local -x QWENVOICE_METAL4_TIMING="$observation"
     fi
     (( endurance == 0 )) || hardware_args+=(--endurance)
   fi

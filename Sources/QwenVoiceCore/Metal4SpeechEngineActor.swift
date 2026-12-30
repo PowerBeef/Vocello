@@ -5,17 +5,9 @@ internal import VocelloMetal4Core
 import VocelloQwen3Core
 #endif
 
-#if os(macOS)
-/// The Mac app and the CLI speak sample for sample as shipped 3.2.1 did. The iPhone app does not yet.
-private typealias SpeechEngine = ExactSynthesizer
-private typealias Watermark = ExactAudioSeal
-#else
-private typealias SpeechEngine = Metal4Qwen3Synthesizer
-private typealias Watermark = Metal4AudioSealGenerator
-#endif
-
-/// Single-owner Swift 6 actor encapsulating `Metal4Runtime`, the active speech engine,
+/// Single-owner Swift 6 actor encapsulating `Metal4Runtime`, the speech engine,
 /// bounded voice-clone prompt cache, and on-demand watermark for `QwenVoiceCore` (`R400-05`).
+/// The engine speaks sample for sample as shipped 3.2.1 did, in both apps and the CLI.
 ///
 /// All GPU submissions, weight `mmap` residency attachments, hibernation, and
 /// wake transitions run serialized inside this actor on a dedicated serial
@@ -23,11 +15,7 @@ private typealias Watermark = Metal4AudioSealGenerator
 /// pool, so synchronous GPU waits never starve cooperative tasks.
 actor Metal4SpeechEngineActor {
     /// Names the engine in the telemetry, because results of different engines cannot be compared.
-    #if os(macOS)
     static let engineName = "metal4-exact"
-    #else
-    static let engineName = "metal4-native"
-    #endif
 
     struct LoadKey: Equatable, Sendable {
         let modelID: String
@@ -75,17 +63,15 @@ actor Metal4SpeechEngineActor {
     /// allowing callers (such as `Metal4GenerationBridge.runBatch`) to detect a
     /// fatal GPU fault even after `defer` has already torn down the runtime.
     private var runtimeFaultEpoch: UInt64 = 0
-    private var synthesizer: SpeechEngine?
+    private var synthesizer: ExactSynthesizer?
     private var loadedKey: LoadKey?
     private var liveTokenizer: Metal4TokenizerLoader.Loaded?
-    private var standaloneAudioSeal: (url: URL, generator: Watermark)?
+    private var standaloneAudioSeal: (url: URL, generator: ExactAudioSeal)?
     /// A few device-policy slots, oldest first. A UI check never promotes a slot
     /// and never retains its prompt past eviction or a trim.
     struct ClonePromptCache {
         private var slots: [CachedClonePromptEntry] = []
         private let capacity: Int
-
-        var prompts: [Metal4Qwen3VoiceClonePrompt] { slots.map(\.prompt) }
 
         init(capacity: Int) {
             self.capacity = max(1, capacity)
@@ -235,7 +221,9 @@ actor Metal4SpeechEngineActor {
                 synth.wake()
                 timing?.mark(.resumeEnd)
             }
-            return false
+            // Waking runs work on the GPU, which iOS refuses in the background, for example. After a
+            // failure the runtime accepts nothing more, so the model is loaded again below.
+            if runtime?.isPoisoned != true { return false }
         }
 
         // Release any prior mapped model before opening the new checkpoint so
@@ -299,26 +287,26 @@ actor Metal4SpeechEngineActor {
 
     private static func makeRuntime() throws -> Metal4Runtime {
         let runtime = try Metal4Runtime()
-        #if os(macOS)
         runtime.allowsNeuralAccelerators = allowsNeuralAccelerators()
-        #endif
         return runtime
     }
 
-    #if os(macOS)
-    /// A Mac that has the neural accelerators can run the kernels of one that does not, to compare and time
-    /// them. The samples must stay the same.
+    /// A device that has the neural accelerators can run the kernels of one that does not, to compare and
+    /// time them. The samples must stay the same.
     static func allowsNeuralAccelerators(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> Bool {
-        RuntimeDebugGate.value(for: "QWENVOICE_NEURAL_ACCELERATORS", environment: environment) != "off"
+        #if os(iOS) && !VOCELLO_INTERNAL_DIAGNOSTICS
+        _ = environment
+        return true
+        #else
+        return RuntimeDebugGate.value(for: "QWENVOICE_NEURAL_ACCELERATORS", environment: environment) != "off"
+        #endif
     }
-    #endif
 
     private static func open(
         _ key: LoadKey, tokenizer: any Metal4TextTokenizer, runtime: Metal4Runtime
-    ) throws -> SpeechEngine {
-        #if os(macOS)
+    ) throws -> ExactSynthesizer {
         guard key.slidingWindow == nil, !key.splitHalfRotary else {
             throw MLXTTSEngineError.unsupportedRequest(
                 "The exact 3.2.1 engine has no other decoder window or encoder rotary."
@@ -328,23 +316,6 @@ actor Metal4SpeechEngineActor {
             modelDirectory: key.modelDirectory, tokenizer: tokenizer, runtime: runtime,
             analysesVoices: key.loadsCloneEncoders
         )
-        #else
-        return try Metal4Qwen3Synthesizer(
-            modelDirectory: key.modelDirectory,
-            tokenizer: tokenizer,
-            runtime: runtime,
-            options: .init(
-                kvCachePrecision: .fp16,
-                mimiDecoderSlidingWindow: key.slidingWindow,
-                mimiDecoderWeightPrecision: key.mimiDecoderWeightPrecision,
-                mimiEncoderSplitHalfRotary: key.splitHalfRotary,
-                loadSpeakerEncoder: key.loadsCloneEncoders,
-                loadSpeechTokenizerEncoder: key.loadsCloneEncoders,
-                deferSpeechTokenizerEncoder: key.loadsCloneEncoders,
-                audioSealWeightsURL: nil
-            )
-        )
-        #endif
     }
 
     /// Fast hibernation: boundedly drains any in-flight GPU work, detaches every
@@ -412,7 +383,7 @@ actor Metal4SpeechEngineActor {
     }
 
     /// The loaded engine, awake.
-    private func activeSynthesizer() throws -> SpeechEngine {
+    private func activeSynthesizer() throws -> ExactSynthesizer {
         guard let synth = synthesizer else {
             throw MLXTTSEngineError.notInitialized
         }
@@ -480,7 +451,6 @@ actor Metal4SpeechEngineActor {
         }
         let synth = try activeSynthesizer()
         defer { drainAndTearDownIfPoisoned(timeoutMS: 100) }
-        #if os(macOS)
         return try synth.runtime.observingBuffers(bufferObserver, timing: timing) {
             try synth.synthesize(
                 request,
@@ -490,26 +460,6 @@ actor Metal4SpeechEngineActor {
                 isCancelled: isCancelled
             )
         }
-        #else
-        let cache: Metal4Qwen3Synthesizer.CloneCacheContext?
-        if case .voiceClone = request.mode {
-            cache = .init(prompts: clonePromptCache.prompts) {
-                IOSMemoryBudgetPolicy.iPhoneShippingDefault.band(for: .capture()) != .healthy
-            }
-        } else {
-            cache = nil
-        }
-        return try synth.runtime.observingBuffers(bufferObserver, timing: timing) {
-            try synth.synthesize(
-                request,
-                onAudioChunk: onAudioChunk,
-                retainAudio: retainAudio,
-                observer: observer,
-                cloneCache: cache,
-                isCancelled: isCancelled
-            )
-        }
-        #endif
     }
 
     func synthesizeBatch(
@@ -563,13 +513,13 @@ actor Metal4SpeechEngineActor {
 
     private func watermark(_ pcm: [Float], weightsURL: URL, runtime rt: Metal4Runtime) throws -> [Float] {
         let standardized = weightsURL.standardizedFileURL
-        let generator: Watermark
+        let generator: ExactAudioSeal
         if let cached = standaloneAudioSeal, cached.url == standardized {
             cached.generator.wake()
             generator = cached.generator
         } else {
             standaloneAudioSeal?.generator.hibernate()
-            let created = try Watermark(weightsURL: standardized, runtime: rt)
+            let created = try ExactAudioSeal(weightsURL: standardized, runtime: rt)
             standaloneAudioSeal = (url: standardized, generator: created)
             generator = created
         }

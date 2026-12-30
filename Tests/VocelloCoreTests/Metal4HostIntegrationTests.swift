@@ -621,15 +621,13 @@ for index, row in enumerate(rows):
         }
         XCTAssertNil(profile("feedback", debug: "0"))
         XCTAssertNil(profile("unknown", debug: "1"))
+        // One submission makes a frame, so there is nothing to sample inside it.
+        XCTAssertNil(profile("counters", debug: "1"))
         let feedback = profile("feedback", debug: "1")
-        let counters = profile("counters", debug: "1")
         if RuntimeDebugGate.internalDiagnosticsAvailable {
-            // One submission makes a frame of the Mac's engine, so there is nothing to sample inside it.
             XCTAssertEqual(feedback?.snapshot().requestedTimestampHeap, false)
-            XCTAssertEqual(counters?.snapshot().requestedTimestampHeap, false)
         } else {
             XCTAssertNil(feedback)
-            XCTAssertNil(counters)
         }
         var record = GenerationTelemetryRecord(
             generationID: "profile", layer: .engine, recordedAt: "2026-12-13T00:00:00Z",
@@ -1051,7 +1049,6 @@ for index, row in enumerate(rows):
         )
         XCTAssertEqual(customIdent.quantization, "hybrid")
         XCTAssertNil(customIdent.fixtureDigest)
-        // The Mac app and the CLI speak as 3.2.1 did. The iPhone app has another engine.
         XCTAssertEqual(customIdent.runtimeProfileSignature, "metal4-exact")
 
         // Synthetic non-hybrid descriptor reads config.json quantization bits into canonical "4-bit".

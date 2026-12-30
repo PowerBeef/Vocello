@@ -370,6 +370,12 @@ class IOSReleaseArtifactVerificationTests(unittest.TestCase):
         self.assertEqual(expected.application_groups, (self.GROUP,))
         self.assertRegex(expected.privacy_manifest_sha256, r"^[0-9a-f]{64}$")
 
+    @staticmethod
+    def add_shader_bundles(app: Path) -> None:
+        for name in module.SHADER_BUNDLES:
+            (app / name).mkdir()
+            (app / name / "default.metallib").write_bytes(b"MTLBfixture")
+
     def test_release_bundle_hygiene_accepts_only_expected_macho_locations(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             app = Path(directory) / "Vocello.app"
@@ -377,9 +383,7 @@ class IOSReleaseArtifactVerificationTests(unittest.TestCase):
             frameworks.mkdir(parents=True)
             (app / "Vocello").write_bytes(b"\xcf\xfa\xed\xfe" + b"release")
             (frameworks / "libswiftCore.dylib").write_bytes(b"\xcf\xfa\xed\xfe" + b"swift")
-            shader_bundle = app / "VocelloMetal4Shaders.bundle"
-            shader_bundle.mkdir()
-            (shader_bundle / "default.metallib").write_bytes(b"MTLBfixture")
+            self.add_shader_bundles(app)
 
             def tool(arguments: list[str]) -> tuple[bytes, bytes]:
                 if arguments[0] == "/usr/bin/strings":
@@ -398,41 +402,56 @@ class IOSReleaseArtifactVerificationTests(unittest.TestCase):
             app = Path(directory) / "Vocello.app"
             app.mkdir()
             (app / "Vocello").write_bytes(b"\xcf\xfa\xed\xfe" + b"release")
-            shader_bundle = app / "VocelloMetal4Shaders.bundle"
-            shader_bundle.mkdir()
-            (shader_bundle / "default.metallib").write_bytes(b"MTLBfixture")
+            self.add_shader_bundles(app)
             (app / "payload.py").write_text("print('unexpected')", encoding="utf-8")
             with mock.patch.object(module, "_run_bytes", return_value=(b"", b"")):
                 with self.assertRaisesRegex(module.VerificationError, "script content"):
                     module._validate_bundle_hygiene(app, "export", "Vocello")
 
             (app / "payload.py").unlink()
-            (app / "TalkerKernels.metal").write_text("kernel void leak() {}", encoding="utf-8")
-            with mock.patch.object(module, "_run_bytes", return_value=(b"", b"")):
-                with self.assertRaisesRegex(module.VerificationError, r"raw \.metal"):
-                    module._validate_bundle_hygiene(app, "export", "Vocello")
+            # The runtime prefers a library named vocello_metal4 to the checked one.
+            for leaked, reason in (
+                (app / "TalkerKernels.metal", "raw Metal shader sources"),
+                (app / "VocelloExactShaders.bundle" / "steel" / "gemm.h", "raw Metal shader sources"),
+                (app / "default.metallib", "unexpected Metal library"),
+                (app / "VocelloMetal4Shaders.bundle" / "vocello_metal4.metallib", "unexpected Metal library"),
+            ):
+                leaked.parent.mkdir(exist_ok=True)
+                leaked.write_text("kernel void leak() {}", encoding="utf-8")
+                with self.subTest(leaked=leaked.name), mock.patch.object(module, "_run_bytes", return_value=(b"", b"")):
+                    with self.assertRaisesRegex(module.VerificationError, reason):
+                        module._validate_bundle_hygiene(app, "export", "Vocello")
+                leaked.unlink()
 
-            (app / "TalkerKernels.metal").unlink()
             (app / "helper").write_bytes(b"\xcf\xfa\xed\xfe" + b"helper")
             with mock.patch.object(module, "_run_bytes", return_value=(b"", b"")):
                 with self.assertRaisesRegex(module.VerificationError, "unexpected executable"):
                     module._validate_bundle_hygiene(app, "export", "Vocello")
 
             (app / "helper").unlink()
-            leaked_metallib_path = str(Path("/").joinpath("Users", "builder", "Shaders", "TalkerKernels.metal")).encode()
-            def leaked_metallib_tool(arguments: list[str]) -> tuple[bytes, bytes]:
-                if arguments[0] == "/usr/bin/strings" and arguments[-1].endswith("default.metallib"):
-                    return leaked_metallib_path + b"\n", b""
-                return b"", b""
+            # Each library is scanned, and none may be missing or empty.
+            self.assertEqual(len(module.SHADER_BUNDLES), 3)
+            leaked_path = str(Path("/").joinpath("Users", "builder", "Shaders", "TalkerKernels.metal")).encode()
+            for name in module.SHADER_BUNDLES:
+                library = app / name / "default.metallib"
 
-            with mock.patch.object(module, "_run_bytes", side_effect=leaked_metallib_tool):
-                with self.assertRaisesRegex(module.VerificationError, r"default\.metallib.*prohibited release"):
-                    module._validate_bundle_hygiene(app, "export", "Vocello")
+                def leaky(arguments: list[str], library: Path = library) -> tuple[bytes, bytes]:
+                    return (leaked_path + b"\n" if arguments[-1] == str(library) else b""), b""
 
-            (shader_bundle / "default.metallib").unlink()
+                with self.subTest(bundle=name), mock.patch.object(module, "_run_bytes", side_effect=leaky):
+                    with self.assertRaisesRegex(module.VerificationError, rf"{name}/default\.metallib.*prohibited"):
+                        module._validate_bundle_hygiene(app, "export", "Vocello")
+                for contents in (b"", None):
+                    library.unlink()
+                    if contents is not None:
+                        library.write_bytes(contents)
+                    with self.subTest(bundle=name, contents=contents), \
+                            mock.patch.object(module, "_run_bytes", return_value=(b"", b"")):
+                        with self.assertRaisesRegex(module.VerificationError, rf"AOT Metal 4 shader library \({name}"):
+                            module._validate_bundle_hygiene(app, "export", "Vocello")
+                library.write_bytes(b"MTLBfixture")
             with mock.patch.object(module, "_run_bytes", return_value=(b"", b"")):
-                with self.assertRaisesRegex(module.VerificationError, "AOT Metal 4 shader library"):
-                    module._validate_bundle_hygiene(app, "export", "Vocello")
+                self.assertTrue(module._validate_bundle_hygiene(app, "export", "Vocello")["verified"])
 
     def test_release_string_and_dynamic_loading_scans_fail_closed(self) -> None:
         for leaked in [

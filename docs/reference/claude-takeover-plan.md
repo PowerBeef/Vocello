@@ -26,7 +26,7 @@ improve on its readings is out of scope. `config/roadmap.json` assigns the work,
 | 1. Record every operation | Done for one Clone request. The other modes needed no recording |
 | 2. Port kernels by family | Done for every mode. GPUs without neural accelerators have kernels that give the bits of those accelerators |
 | 3. Run freely | On this Mac every reading matches with its neural accelerators and without them, through the finished CLI. `compare-release` passed on `33c82646` with 22 of 22 delivered pairs. A private build of the iPhone app gave the same samples on an iPhone 17 Pro, also both ways. Older Macs and iPhones are **next** |
-| 4. Measure and decide | [Measured on this Mac](#cost-of-the-exact-path-on-the-mac): 22 percent less time and a quarter less GPU energy than 3.2.1, with about a fourteenth of its memory. With its accelerators off, this Mac needs 3 to 4 percent more time for a take. The maintainer chose the exact path for 4.0, and the Mac app and the CLI run it. The iPhone app waits for the maintainer's word, and its speed is not measured |
+| 4. Measure and decide | [Measured on this Mac](#cost-of-the-exact-path-on-the-mac): 22 percent less time and a quarter less GPU energy than 3.2.1, with about a fourteenth of its memory. With its accelerators off, this Mac needs 3 to 4 percent more time for a take. The maintainer chose the exact path for 4.0. The Mac app and the CLI run it since December 28 and the iPhone app since December 30. Its speed, memory and battery use on the iPhone are **next** |
 
 | Part of the exact path | State |
 | --- | --- |
@@ -50,14 +50,14 @@ improve on its readings is out of scope. `config/roadmap.json` assigns the work,
 | Requests, voices and progress of the product (`ExactSynthesizer`) | Match through the CLI, including refusals, and in six takes of the Mac app. Settings that 3.2.1 did not have are refused |
 
 "Matches" means bit for bit against recordings made on one Mac (`applegpu_g18g`), the
-[reference](#one-reference-for-every-chip) for every device. An iPhone 17 Pro has repeated them, and no other device has run it. The
-Mac app and the CLI run the exact path. The iPhone app runs the first Metal 4 path.
+[reference](#one-reference-for-every-chip) for every device. An iPhone 17 Pro has repeated them, and no other device has run it.
+Both apps and the CLI run the exact path.
 
 ### Cost of the exact path on the Mac
 
 Measured on December 28, 2026 on a Mac mini M6 with macOS 27.3.1, through the finished `vocello`, from the request to the
-checked file. All three are optimized command line tools: signed 3.2.1, the first Metal 4 path, which the iPhone app still
-runs, and the exact path. Medians of eight warm takes for each engine and mode, in two rounds of opposite order.
+checked file. All three are optimized command line tools: signed 3.2.1, the first Metal 4 path, which the iPhone app
+ran until December 30, and the exact path. Medians of eight warm takes for each engine and mode, in two rounds of opposite order.
 Built-in / Design / Clone:
 
 | | 3.2.1 | First Metal 4 path | Exact path |
@@ -114,8 +114,8 @@ accelerators and 17.3 as an M3/M4.
 | --- | --- | --- |
 | Mac with an M5 or newer, macOS 26.2 or later | Accelerators | Accelerators, after the [start check](#one-reference-for-every-chip) |
 | Mac with an M1 to M4, or an older macOS | Kernels of its own choice | Ordinary kernels with the arithmetic of the accelerators |
-| iPhone 17 family and newer, iOS 26.2 or later | Accelerators | Accelerators, once the iPhone app runs this path |
-| Older iPhones and iPads, or an older iOS | Kernels of its own choice | The ordinary kernels, once the iPhone app runs this path |
+| iPhone 17 family and newer, iOS 26.2 or later | Accelerators | Accelerators, after the [start check](#one-reference-for-every-chip) |
+| Older iPhones and iPads, or an older iOS | Kernels of its own choice | Ordinary kernels with the arithmetic of the accelerators |
 
 Until December 28 the exact path followed 3.2.1 on the same kind of chip instead. The signed 3.2.1 CLI chose the kernels of
 another chip on this Mac when `MLX_METAL_GPU_ARCH` named it, and the exact path repeated 365 of 365 readings with those
@@ -168,7 +168,7 @@ seconds on this Mac.
 72,504,557 samples, in every mode and ten languages. With them on, it gave the same. Both were repeated after the change of the
 recurrent layers.
 
-**Evidence on an iPhone 17 Pro**, iOS 27.3.1, December 30. The iPhone app does not run this path, so a private build of it did, with the
+**Evidence on an iPhone 17 Pro**, iOS 27.3.1, December 30. The iPhone app did not run this path yet, so a private build of it did, with the
 installed Speed models. It took 156 takes and the 15 segments of the long texts as single requests. All 171 had the samples of
 signed 3.2.1, 49,356,480 samples, with the accelerators on and again with them switched off, and the two requests that 3.2.1
 refused were refused. The engine recorded which kernels made each take. Of 27 maths functions over all 2^32 FP32 inputs, only
@@ -199,7 +199,7 @@ for each mode, in two rounds of opposite order. Built-in / Design / Clone:
 
 **Compilers of older GPUs.** An M6 accepts Metal code that the compilers for M1 and M2 refuse. They refused the first version of
 the quantized products, because it had BF16 vectors in a structure in threadgroup memory. Apple's offline translator showed this. A
-package test now compiles every kernel of the base library for M1 to M4. The translator cannot judge the kernels that use the
+package test now compiles every kernel of the base library for M1 to M4 and for iPhones before the A19. The translator cannot judge the kernels that use the
 accelerators, because it refuses them even for the M6, which runs them.
 
 What remains:
@@ -379,8 +379,9 @@ MIT notice. Do not add MLX to the product. In order:
 
 All six steps are done for every mode. GPUs without neural accelerators have kernels that give the bits of those accelerators.
 
-The exact path stayed out of the products until Phase 3 passed on the Mac. The first Metal 4 path stays in
-the package, because the iPhone app still runs it.
+The exact path stayed out of the Mac app and the CLI until Phase 3 passed on the Mac, and out of the iPhone app until
+it passed on an iPhone. The first Metal 4 path stays in the package, but no product runs it. The risk list in
+`config/backend-risk-spine.json` still names its files and tests, and moves to the exact path when it is removed.
 
 **Done when** each family matches every saved value on this Mac, on Metal, for each kernel it uses.
 
@@ -405,15 +406,13 @@ audio, RTF, footprint and energy.
 | One component cannot match | Decide whether to accept it with a stated tolerance and a quality screen |
 | Most components cannot match | Return to MLX and bring its memory use down, or drop the exact-sample goal |
 
-Repeat on the iPhone 17 Pro only after the Mac passes. Its recorded GPU, `applegpu_g18p`, meets the
-same source thresholds, but its numerical results are untested. Older GPUs and OS versions before
-26.2 have kernels of their own for the [one reference](#one-reference-for-every-chip), so state results per device class until
-each has been tested.
+The Mac passed on December 28 and the samples of the iPhone 17 Pro, whose GPU is `applegpu_g18p`, on
+December 30. Older GPUs and OS versions before 26.2 have kernels of their own for the
+[one reference](#one-reference-for-every-chip), so state results per device class until each has been tested.
 
 ## Checkpoints that stop the work
 
-- The largest risk, the accelerator kernel, is settled on this Mac. Phones use the same source but
-  their results are untested.
+- The largest risk, the accelerator kernel, is settled on this Mac and on an iPhone 17 Pro.
 - If three attempts on one family produce no new matches, record it in the map and move on.
 - No study may stop at one differing value or add a dated section to the comparison record.
 
@@ -423,7 +422,7 @@ each has been tested.
 | --- | --- | --- |
 | Remove Codex and Antigravity files | Done on December 26, 2026 | Phase 0, step 9 |
 | Lift the BF16, Philox and FP16-cache decisions for parity work | Done on December 26, 2026, behind an internal path that is off by default | Phase 2 |
-| Accept a sample-exact match to 3.2.1 in place of an RF-57 quality screen | Accepted on December 28, 2026 for the Mac app and the CLI, only for exact matches | Connecting the exact path to the product |
-| Switch the product to the exact path | Decided on December 28, 2026: 4.0 is to ship it, as fast, light and stable as it can be without changing a sample. The Mac app and the CLI run it since that day. **Open:** when the iPhone app follows | Phase 4 |
-| Which 3.2.1 is the reference, since it differs between chips | Decided on December 28, 2026: 3.2.1 with neural accelerators, for every device, built into the engine of the Mac app and the CLI. With its accelerators off, this Mac needs 3 to 4 percent more time for a take. | [One reference for every chip](#one-reference-for-every-chip) |
+| Accept a sample-exact match to 3.2.1 in place of an RF-57 quality screen | Accepted on December 28, 2026 for the Mac app and the CLI, only for exact matches. The iPhone app had matched as well when the maintainer asked to switch it on December 30 | Connecting the exact path to the product |
+| Switch the product to the exact path | Decided on December 28, 2026: 4.0 is to ship it, as fast, light and stable as it can be without changing a sample. The Mac app and the CLI run it since that day, and the iPhone app since December 30 | Phase 4 |
+| Which 3.2.1 is the reference, since it differs between chips | Decided on December 28, 2026: 3.2.1 with neural accelerators, for every device, built into the engine of both apps and the CLI. With its accelerators off, this Mac needs 3 to 4 percent more time for a take. | [One reference for every chip](#one-reference-for-every-chip) |
 | Free disk space from the 115 GiB of private studies | Done on December 26, 2026. 17.65 GiB of large model and audio files removed, results kept | Phase 1 |

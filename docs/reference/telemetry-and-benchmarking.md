@@ -353,8 +353,8 @@ and artifacts stand, and the run stays local.
 | Env | Effect |
 |---|---|
 | `QWENVOICE_SUPPRESS_WARMUP=1` | Skips proactive prewarm/clone-priming so the first generation records its own **cold** load (`MacGenerationWarmupCoordinator`); use it for accurate Custom/Design cold rows in UI runs. App-process only. |
-| `QWENVOICE_METAL4_TIMING=feedback` or `counters` | Internal, gated single-take analysis. Collects submission spans, and on the iPhone `counters` adds sampled frame timestamps ([§6.7](#67-per-chunk-timeline-chunktimeline-streaming-only)). Excluded from history. |
-| `QWENVOICE_NEURAL_ACCELERATORS=off` | Mac app and CLI. Leaves the neural accelerators of the GPU out, so this Mac runs the kernels of a chip without them. The samples must stay the same. The note `metal4NeuralAccelerators` of an engine row says whether they ran. Excluded from history. |
+| `QWENVOICE_METAL4_TIMING=feedback` | Internal, gated single-take analysis. Collects submission spans ([§6.7](#67-per-chunk-timeline-chunktimeline-streaming-only)). Excluded from history. |
+| `QWENVOICE_NEURAL_ACCELERATORS=off` | Leaves the neural accelerators of the GPU out, so the device runs the kernels of a chip without them. The samples must stay the same. The note `metal4NeuralAccelerators` of an engine row says whether they ran. Excluded from history. |
 | `QWENVOICE_FORCE_MEMORY_CLASS=floor_8gb_mac` | Forces the device-memory tier (`NativeDeviceClassGate`), read in-process by whichever host runs the engine (the app or `vocello bench --force-class`), so constrained-tier code paths run for diagnostic comparison ([§7.6](#76-memory-and-pressure-interpretation)). Accepts the `NativeDeviceMemoryClass` raw values (`floor_8gb_mac`, `mid_16gb_mac`, `high_memory_mac`, `iphone_pro`) or the aliases `8gb`/`16gb`/`high`/`iphone`. Exploratory only. |
 | `QWENVOICE_SIMULATED_PHYSICAL_MEMORY_GB=8` | **Floor emulation on a larger Mac** (`NativeHostMemoryEmulation`, audit #11): the whole 8 GB machine (tier, footprint bands, Metal working set), not just the tier's policy. Exploratory only; see [§4.4](#44-floor-tier-forced-run). |
 | `QWENVOICE_BENCH_SEED_POLICY=cell-hash-v2` | **UI benchmark seed policy** (`BenchSeedPolicy`, audit #29; `cell-hash-v1` is the earlier derivation): every generation samples with the seed of the benchmark cell it measures (the first eight bytes of SHA-256 of `vocello-ui-bench-seed-v2`, or `-v1` under the earlier policy, NUL, the cell ID such as `custom/short/warm#1`), replacing a draft's pinned seed; the cell comes from `QWENVOICE_BENCH_SEED_CELLS` (a comma-separated launch schedule consumed one per generation, the iPhone lane) or else the benchmark's current-take file (macOS). Rows stamp `notes.samplingSeedPolicy`; the lane checkers and the history validator recompute each take's seed (`scripts/lib/bench_seed.py`) and the record names `run.seedPolicy`. `scripts/ui_test.sh <platform> benchmark` sets it by default (`--seed-policy generated` keeps random seeds). |
@@ -1873,7 +1873,7 @@ flowchart LR
     Host --> UI["AppGenerationTimeline in app hosts"]
     Core --> Bridge["Metal4GenerationBridge"]
     Bridge --> Actor["Metal4SpeechEngineActor"]
-    Actor --> Metal["Metal4Qwen3Synthesizer"]
+    Actor --> Metal["ExactSynthesizer"]
     Bridge --> Record["Stage marks, timings, allocator and chunk observations"]
     Record --> Sink["GenerationTelemetryJSONLSink"]
     UI --> Sink
@@ -2018,25 +2018,20 @@ Keep the timings from the producer that originally measured these steps.
 
 #### GPU submission timing
 
-Internal builds with telemetry and `QWENVOICE_DEBUG=1` support two diagnostic settings
-for single-request synthesis. Both use the same request-relative uptime clock. Keep
+Internal builds with telemetry and `QWENVOICE_DEBUG=1` support a diagnostic setting
+for single-request synthesis. It uses a request-relative uptime clock. Keep
 these runs local and compare the same fixed-seed workload with the setting absent.
 
 - `QWENVOICE_METAL4_TIMING=feedback` records CPU encoding start, the start of commit
   preparation, [GPU start and end](https://developer.apple.com/documentation/metal/mtl4commitfeedback)
   and the first host wait per submission. The wait includes completion bookkeeping.
   Queue delay includes the commit call overhead. CPU waits can overlap GPU execution.
-- On the iPhone `QWENVOICE_METAL4_TIMING=counters` also samples prefill, decode step 1 and every
-  sixteenth step with [precise timestamps](https://developer.apple.com/documentation/metal/mtl4computecommandencoder/writetimestamp%28granularity%3Acounterheap%3Aindex%3A%29).
-  The three intervals cover Talker through projection, sampling, and the predictor
-  including the sum of codec embeddings. They subdivide one submission. Precise
-  timestamps can change scheduling. Confirm performance with profiling disabled.
-  On the Mac it does the same as `feedback`, because the exact path does not time parts of a frame.
+  Confirm performance with it disabled. A frame of the exact path is one submission. Older records of
+  the first Metal 4 path can also hold `counters`, sampled times for the parts of a frame.
 - `metal4SubmissionProfile` holds at most 1,024 submissions, including the prompt and
   Mimi work within synthesis. The summary prints coverage and medians for each phase.
-  On the exact path a prompt of more than 128 rows is several submissions, so its `prefill` median is one part of it.
-  Missing GPU feedback, missing requested counter readings or truncation leaves the
-  diagnostic incomplete. A missing duration is never a zero-cost measurement.
+  A prompt of more than 128 rows is several submissions, so its `prefill` median is one part of it.
+  Missing GPU feedback or truncation leaves the diagnostic incomplete. A missing duration is never a zero-cost measurement.
 - For complete coverage the summary also reports gaps in the union of
   this request's GPU intervals. Track the furthest end even across
   overlapping commands. Clip encoding start and commit preparation to each
@@ -2309,7 +2304,7 @@ adds the raw-sample sidecar write, so for the tightest latency numbers use `ligh
 
 ### 6.13 Extending the telemetry
 
-- **New backend timing.** Capture an existing work boundary in `Metal4Qwen3Synthesizer`.
+- **New backend timing.** Capture an existing work boundary in `ExactSynthesizer`.
   Propagate it explicitly through `SynthesisResult` and `makeSuccessTelemetryMetadata`.
   Check scalar and batch paths, trace mappings and the summarizer. Avoid a GPU wait solely
   to observe a metric.

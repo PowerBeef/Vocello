@@ -37,7 +37,7 @@ Non-negotiable invariants enforced here:
   `NonisolatedNonsendingByDefault`, `InferIsolatedConformances`, `MemberImportVisibility`, and strict
   memory safety.
 - **Metal 4 engine, facade & pins:** `Packages/VocelloMetal4Core` +
-  `VocelloMetal4Shaders.bundle/default.metallib` own GPU inference, and the Mac app and CLI add
+  `VocelloMetal4Shaders.bundle/default.metallib` own GPU inference, and every product adds
   `VocelloExactShaders.bundle` and `VocelloExactAcceleratorShaders.bundle` with MLX's compiled kernels
   (no MLX library, zero runtime shader compilation in shipping builds). After a change to an `Exact*`
   file repeat the comparison with 3.2.1 (`vocello-parity`); `Packages/VocelloQwen3Core` owns contracts,

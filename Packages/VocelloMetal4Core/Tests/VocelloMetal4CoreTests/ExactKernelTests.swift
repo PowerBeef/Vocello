@@ -252,15 +252,18 @@ final class ExactKernelTests: XCTestCase {
             return (process.terminationStatus == 0, message)
         }
 
-        // Compiled as the product compiles it.
+        // Compiled as the products compile it.
         let files = try FileManager.default.contentsOfDirectory(at: Self.kernels("Base"), includingPropertiesForKeys: nil)
-        let base = folder.appendingPathComponent("base.metallib")
-        let built = try run("metal", [
-            "-target", "air64-apple-macos26.0", "-std=metal4.0", "-fmetal-math-mode=safe", "-fmetal-math-fp32-functions=fast",
-            "-o", base.path,
-        ] + files.filter { $0.pathExtension == "metal" }.map(\.path))
-        XCTAssertTrue(built.accepted, built.message)
-        let library = try runtime.device.makeLibrary(URL: base)
+        func build(for system: String) throws -> URL {
+            let base = folder.appendingPathComponent("\(system).metallib")
+            let built = try run("metal", [
+                "-target", "air64-apple-\(system)26.0", "-std=metal4.0", "-fmetal-math-mode=safe",
+                "-fmetal-math-fp32-functions=fast", "-o", base.path,
+            ] + files.filter { $0.pathExtension == "metal" }.map(\.path))
+            XCTAssertTrue(built.accepted, built.message)
+            return base
+        }
+        let mac = try build(for: "macos"), library = try runtime.device.makeLibrary(URL: mac)
 
         /// The kernel with every combination of its switches, or with none and all of them if it has many.
         /// Its numbers are those of the engine: a transform of 1,024 samples and attention in 64 blocks.
@@ -304,7 +307,7 @@ final class ExactKernelTests: XCTestCase {
             }
         }
         /// The kernels among these that a compiler refuses. It does not name them, so halve the list.
-        func refused(_ names: ArraySlice<String>) throws -> [String] {
+        func refused(_ names: ArraySlice<String>, in base: URL, _ target: [String]) throws -> [String] {
             let variants = try names.flatMap(variants)
             let script = folder.appendingPathComponent("kernels.mtlp-json")
             try Data("""
@@ -312,26 +315,24 @@ final class ExactKernelTests: XCTestCase {
             "specialized_functions": [\(variants.compactMap(\.function).joined(separator: ","))]}, \
             "pipelines": {"compute_pipelines": [\(variants.map(\.pipeline).joined(separator: ","))]}}
             """.utf8).write(to: script)
-            // M1 to M4, and iPhones before the A19. The later GPUs have accelerators.
-            let older = [("macos", ["g13g", "g14g", "g15g", "g16g"]), ("ios", ["g15p", "g16p", "g17p"])]
-            for (system, gpus) in older {
-                let result = try run("metal-tt", gpus.flatMap { ["-arch", "applegpu_\($0)"] } + [
-                    "-\(system)-version-min", "26.0", script.path,
-                    "-o", folder.appendingPathComponent("native.metallib").path,
-                ])
-                if result.accepted { continue }
-                guard names.count > 1 else { return names.map { "\($0): \(result.message)" } }
-                let middle = names.startIndex + names.count / 2
-                return try refused(names[..<middle]) + refused(names[middle...])
-            }
-            return []
+            let native = folder.appendingPathComponent("native.metallib")
+            let result = try run("metal-tt", target + [script.path, "-o", native.path])
+            if result.accepted { return [] }
+            guard names.count > 1 else { return names.map { "\($0): \(result.message)" } }
+            let middle = names.startIndex + names.count / 2
+            return try refused(names[..<middle], in: base, target) + refused(names[middle...], in: base, target)
         }
         // MLX's file brings these two along. The engine uses neither, and they show that a refusal is seen.
         let unused = ["argmax_bfloat16", "argmin_bfloat16"]
-        XCTAssertEqual(try refused(unused[...]).count, 2)
         let names = library.functionNames.filter { !unused.contains($0) && !$0.hasPrefix("vjp_") }
         XCTAssertGreaterThan(names.count, 100)
-        XCTAssertEqual(try refused(names[...]), [])
+        // M1 to M4, in Macs and iPads, and iPhones before the A19. The later GPUs have accelerators.
+        let chips = ["g13g", "g14g", "g15g", "g16g"], phones = ["g15p", "g16p", "g17p"]
+        for (system, base, gpus) in [("macos", mac, chips), ("ios", try build(for: "ios"), chips + phones)] {
+            let target = gpus.flatMap { ["-arch", "applegpu_\($0)"] } + ["-\(system)-version-min", "26.0"]
+            XCTAssertEqual(try refused(unused[...], in: base, target).count, 2, system)
+            XCTAssertEqual(try refused(names[...], in: base, target), [], system)
+        }
     }
 
     // MARK: - Kernels
@@ -2081,6 +2082,7 @@ final class ExactKernelTests: XCTestCase {
         let voice = codes(26), take = codes(9)
         let first = try decoder.decodeWhole(take)
         try decoder.start(voice: voice)
+        hold(decoder)
         var wrong = take
         wrong[8][3] = 2_048
         XCTAssertThrowsError(try decoder.decodeWhole(wrong, voice: voice))
@@ -2097,6 +2099,14 @@ final class ExactKernelTests: XCTestCase {
         let before = runtime.ownershipForTesting.committed
         try decoder.start(voice: voice)
         XCTAssertEqual(runtime.ownershipForTesting.committed, before, "The voice was decoded again")
+    }
+
+    /// Under memory pressure the system takes the memory of recent voices back at once. A test that counts
+    /// the steps of a voice holds that memory until the next take.
+    private func hold(_ decoder: ExactMimiDecoder) {
+        for voice in decoder.voices where voice.state.setPurgeableState(.nonVolatile) == .empty {
+            voice.state.setPurgeableState(.empty)
+        }
     }
 
     /// A take after a known voice sounds as if the sample had been decoded again.
@@ -2130,6 +2140,7 @@ final class ExactKernelTests: XCTestCase {
         func steps(_ decoder: ExactMimiDecoder, _ voice: [[UInt32]], line: UInt = #line) throws -> UInt64 {
             let want = try expected(voice), before = runtime.ownershipForTesting.committed
             try decoder.start(voice: voice)
+            hold(decoder)
             let used = runtime.ownershipForTesting.committed - before
             XCTAssertEqual(decoder.offset, voice.count, line: line)
             XCTAssertTrue(try speak(decoder) == want, "The voice changed the take", line: line)
@@ -2181,14 +2192,15 @@ final class ExactKernelTests: XCTestCase {
         }
 
         // The system may take the memory of a kept voice back. The sample is then decoded again, once.
-        func states() -> [MTLPurgeableState] { two.voices.map { $0.state.setPurgeableState(.keepCurrent) } }
+        // Here two new voices and a known one are not held.
+        two.trim()
+        for voice in [third, short, short] { try two.start(voice: voice) }
         XCTAssertEqual(two.voices.map(\.codes.count), [third.count, short.count])
-        XCTAssertEqual(states(), [.volatile, .volatile])
+        XCTAssertFalse(two.voices.contains { $0.state.setPurgeableState(.keepCurrent) == .nonVolatile })
         two.voices[1].state.setPurgeableState(.empty)
         XCTAssertEqual(try steps(two, short), 1)
         XCTAssertEqual(try steps(two, short), 0)
         XCTAssertEqual(two.voices.map(\.codes.count), [third.count, short.count])
-        XCTAssertEqual(states(), [.volatile, .volatile])
     }
 
     /// The Talker attends to 4,096 keys or more in two passes. Another partition of the same sums may

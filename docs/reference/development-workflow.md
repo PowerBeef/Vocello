@@ -52,8 +52,8 @@ cd Vocello
   xcodebuild -runFirstLaunch
   ```
 
-- Xcode compiles the ahead-of-time Metal 4 shader bundles (`VocelloMetal4Shaders`, and `VocelloExactShaders`
-  and `VocelloExactAcceleratorShaders` for the Mac app and the CLI). Xcode 27 ships the
+- Xcode compiles the ahead-of-time Metal 4 shader bundles (`VocelloMetal4Shaders`, `VocelloExactShaders`
+  and `VocelloExactAcceleratorShaders`). Xcode 27 ships the
   Metal toolchain as a separate one-time download:
   `xcodebuild -downloadComponent MetalToolchain`.
 - The phone-free iOS compile (`scripts/dev.sh ios`) needs the iOS platform component:

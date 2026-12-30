@@ -57,6 +57,8 @@ PROHIBITED_RELEASE_STRING_PATTERNS = (
 # anything, so they stay allowed.
 PROHIBITED_DYNAMIC_SYMBOLS = {"_dlopen"}
 REQUIRED_DEVICE_CAPABILITIES = ("arm64", "iphone-performance-gaming-tier")
+SHADER_BUNDLES = ("VocelloMetal4Shaders.bundle", "VocelloExactShaders.bundle",
+                  "VocelloExactAcceleratorShaders.bundle")
 
 
 class VerificationError(ValueError):
@@ -425,31 +427,34 @@ def _validate_release_strings(text: str, label: str) -> None:
             )
 
 
-def _validate_metal4_shader_bundle(app: Path, label: str) -> None:
-    metallib = app / "VocelloMetal4Shaders.bundle" / "default.metallib"
-    if not metallib.is_file() or metallib.is_symlink() or metallib.stat().st_size == 0:
-        raise VerificationError(
-            f"{label} bundle is missing required AOT Metal 4 shader library (VocelloMetal4Shaders.bundle/default.metallib)"
-        )
-    strings, _ = _run_bytes(["/usr/bin/strings", "-a", str(metallib)])
-    _validate_release_strings(strings.decode("utf-8", errors="replace"), f"{label} default.metallib")
-    for leaked in app.rglob("*.metal"):
-        if leaked.is_file() or leaked.is_symlink():
-            raise VerificationError(f"{label} bundle must not contain raw .metal shader sources")
+def _validate_shader_bundles(app: Path, label: str) -> None:
+    for bundle in SHADER_BUNDLES:
+        name = f"{bundle}/default.metallib"
+        metallib = app / name
+        if not metallib.is_file() or metallib.is_symlink() or metallib.stat().st_size == 0:
+            raise VerificationError(f"{label} bundle is missing required AOT Metal 4 shader library ({name})")
+        strings, _ = _run_bytes(["/usr/bin/strings", "-a", str(metallib)])
+        _validate_release_strings(strings.decode("utf-8", errors="replace"), f"{label} {name}")
+    libraries = {app / bundle / "default.metallib" for bundle in SHADER_BUNDLES}
+    for candidate in app.rglob("*"):
+        if candidate.suffix.lower() in {".metal", ".h"}:
+            raise VerificationError(f"{label} bundle must not contain raw Metal shader sources")
+        if candidate.suffix.lower() == ".metallib" and candidate not in libraries:
+            raise VerificationError(f"{label} bundle contains an unexpected Metal library")
 
 
 def scan_executable(app: Path) -> None:
     """Run the release string scan and AOT Metal 4 shader check on a built app.
 
     The generic iPhone build runs it (scripts/build_foundation_targets.sh), so an
-    absolute path, enabled diagnostic, or missing AOT metallib fails ordinary CI
+    absolute path, enabled diagnostic, or missing AOT library fails ordinary CI
     rather than the signed archive's verification on release day.
     """
     with (app / "Info.plist").open("rb") as handle:
         executable = app / plistlib.load(handle)["CFBundleExecutable"]
     strings, _ = _run_bytes(["/usr/bin/strings", "-a", str(executable)])
     _validate_release_strings(strings.decode("utf-8", errors="replace"), app.name)
-    _validate_metal4_shader_bundle(app, app.name)
+    _validate_shader_bundles(app, app.name)
 
 
 def _validate_undefined_symbols(symbols: Sequence[str], label: str) -> None:
@@ -490,8 +495,6 @@ def _validate_bundle_hygiene(app: Path, label: str, executable_name: str) -> dic
         relative = candidate.relative_to(app)
         if candidate.suffix.lower() in {".py", ".pyc", ".sh", ".command"}:
             raise VerificationError(f"{label} bundle contains unexpected script content")
-        if candidate.suffix.lower() == ".metal":
-            raise VerificationError(f"{label} bundle must not contain raw .metal shader sources")
         if not _is_macho(candidate):
             continue
         if not _is_allowed_macho(relative, executable_name):
@@ -506,7 +509,7 @@ def _validate_bundle_hygiene(app: Path, label: str, executable_name: str) -> dic
 
     if not machos or Path(executable_name) not in machos:
         raise VerificationError(f"{label} bundle hygiene scan did not find the main executable")
-    _validate_metal4_shader_bundle(app, label)
+    _validate_shader_bundles(app, label)
     for framework in sorted((app / "Frameworks").glob("*.framework")) if (app / "Frameworks").is_dir() else []:
         _validate_framework_privacy_manifest(framework, label)
     return {

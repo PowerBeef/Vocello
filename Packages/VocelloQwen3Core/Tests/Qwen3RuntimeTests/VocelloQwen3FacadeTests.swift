@@ -163,12 +163,10 @@ final class VocelloQwen3FacadeTests: XCTestCase {
         }
     }
 
-    /// This Mac runs only its own rule. The iPhone's engine doubles the later steps for every mode.
-    func testLaterStepsOfBothPlatforms() {
-        XCTAssertTrue(VocelloQwen3StreamChunkConfiguration.keepsStepsOf321)
-        for (mode, mac) in [(VocelloQwen3SynthesisMode.customVoice, 7), (.voiceDesign, 14), (.voiceClone, 14)] {
-            XCTAssertEqual(VocelloQwen3StreamChunkConfiguration.laterFrames(after: 7, for: mode, as321: true), mac)
-            XCTAssertEqual(VocelloQwen3StreamChunkConfiguration.laterFrames(after: 7, for: mode, as321: false), 14)
+    /// The steps of 3.2.1. They change the samples.
+    func testLaterStepsDependOnTheMode() {
+        for (mode, later) in [(VocelloQwen3SynthesisMode.customVoice, 7), (.voiceDesign, 14), (.voiceClone, 14)] {
+            XCTAssertEqual(VocelloQwen3StreamChunkConfiguration.laterFrames(after: 7, for: mode), later)
         }
     }
 

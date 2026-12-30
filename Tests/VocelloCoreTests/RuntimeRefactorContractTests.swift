@@ -4,12 +4,9 @@ import VocelloQwen3Core
 import XCTest
 
 final class RuntimeRefactorContractTests: XCTestCase {
-    /// This Mac runs only its own rule. The iPhone's engine doubles the later steps for every mode.
-    func testLaterStepsOfBothPlatforms() {
-        XCTAssertTrue(StreamChunkPolicy.keepsStepsOf321)
-        for (mode, mac) in [(GenerationMode.custom, 7), (.design, 14), (.clone, 14)] {
-            XCTAssertEqual(StreamChunkPolicy.laterFrames(after: 7, for: mode, as321: true), mac)
-            XCTAssertEqual(StreamChunkPolicy.laterFrames(after: 7, for: mode, as321: false), 14)
+    func testLaterStepsOf321() {
+        for (mode, later) in [(GenerationMode.custom, 4), (.design, 8), (.clone, 8)] {
+            XCTAssertEqual(StreamChunkPolicy.laterFrames(after: 4, for: mode), later)
         }
     }
 
@@ -44,23 +41,25 @@ final class RuntimeRefactorContractTests: XCTestCase {
         }
     }
 
-    /// The Mac engine decodes only in the steps of 3.2.1 and refuses every other first step, so its memory has
-    /// no say in them. The iPhone takes longer ones. The apps and most commands name the interval of the app.
-    /// `vocello bench` names none.
-    func testFirstStepsOfBothPlatforms() {
-        for (as321, named, unnamed) in [(true, 4, 5), (false, 7, 7)] {
-            for (interval, expected) in [(GenerationSemantics.appStreamingInterval, named), (nil, unnamed)] as [(Double?, Int)] {
-                let request = GenerationRequest(
-                    mode: .custom, modelID: "pro_custom", text: "Words", outputPath: "/private/output.wav", shouldStream: true,
-                    streamingInterval: interval, payload: .custom(speakerID: "aiden", deliveryStyle: nil)
+    /// The engine decodes only in the steps of 3.2.1 and refuses every other first step, so neither the memory
+    /// nor the kind of device has a say in them. The apps and most commands name the interval of the app.
+    /// `vocello bench` names none, and a batch takes longer steps.
+    func testFirstStepsOf321() {
+        for (interval, batch, expected) in [
+            (GenerationSemantics.appStreamingInterval, nil, 4), (nil, nil, 5),
+            (GenerationSemantics.appStreamingInterval, 2, 10), (nil, 2, 10), (1.2, 2, 15),
+        ] as [(Double?, Int?, Int)] {
+            let request = GenerationRequest(
+                mode: .custom, modelID: "pro_custom", text: "Words", outputPath: "/private/output.wav", shouldStream: true,
+                streamingInterval: interval, batchIndex: batch.map { _ in 1 }, batchTotal: batch,
+                payload: .custom(speakerID: "aiden", deliveryStyle: nil)
+            )
+            let first = StreamChunkPolicy.currentShippingDefault(
+                for: .custom, effectiveStreamingInterval: NativeMemoryPolicyResolver.effectiveStreamingInterval(
+                    requested: interval, request: request
                 )
-                let first = StreamChunkPolicy.currentShippingDefault(
-                    for: .custom, effectiveStreamingInterval: NativeMemoryPolicyResolver.effectiveStreamingInterval(
-                        requested: interval, request: request, as321: as321
-                    )
-                ).firstCodecFrames
-                XCTAssertEqual(first, expected, "as 3.2.1 \(as321), interval \(String(describing: interval))")
-            }
+            ).firstCodecFrames
+            XCTAssertEqual(first, expected, "interval \(String(describing: interval)), batch \(String(describing: batch))")
         }
     }
 

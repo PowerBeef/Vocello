@@ -232,22 +232,17 @@ replaced fixture before Clone generation and the validator checks all three
 saved-voice requests. A partial pair or a request to publish with these
 variables set fails before build. This check uses the shipping memory policy.
 
-For a separate instrumented take, append one of these options to the matching
-local probe above. Leave the option off for ordinary performance measurements.
+For a separate instrumented take, append `--observe feedback` to the matching
+local probe above. It collects encode and GPU intervals for every recorded submission.
+Leave it off for ordinary performance measurements.
 
-| Option | Required observation |
-| --- | --- |
-| `--observe parity` | Match the WAV bytes, PCM and AudioSeal declaration to the telemetry and retain the per-stage digests. |
-| `--observe feedback` | Collect encode and GPU intervals for every recorded submission. |
-| `--observe counters` | Also collect every selected Talker, sampling and predictor interval. |
-
-Only a complete local single take with the selected observation and fixed
+Only a complete local single take with this observation and fixed
 harness keys can produce `localMetal4Observation`. Compare like-for-like runs
 on the same device. For comparison against a separate uninstrumented take,
 verify its request, final PCM and delivery independently. The diagnostic
 run alone cannot establish a speedup, energy saving or quality pass.
 
-For a retained feedback or counter take, run
+For a retained feedback take, run
 `python3 scripts/ios_endurance_report.py RUN_ID --submissions`.
 This rechecks the observation and its inputs offline. It sorts submissions
 by GPU start, then measures the gap between consecutive decode submissions
@@ -258,7 +253,9 @@ nor CPU wait time measures recoverable time on the whole GPU.
 
 `uncoveredByBoundary` splits this interval at the previous decode's wait
 completion, the next encode start and commit. Work already covered by an
-earlier GPU command is excluded from every piece. `mimiOutstandingAtDecodeCommit`
+earlier GPU command is excluded from every piece. The engine often encodes a frame before the wait for
+the last one ends. The first piece then stops where encoding starts, and the second is empty.
+`mimiOutstandingAtDecodeCommit`
 means the first decode of the pair was committed before the preceding
 Mimi GPU work ended. `mimiAlreadyFinished` separates the synchronous case.
 Check `pairsWithoutHostBoundaries` for older rows that can only support a

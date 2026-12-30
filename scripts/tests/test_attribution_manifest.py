@@ -117,7 +117,7 @@ class AttributionManifestTests(unittest.TestCase):
         self.assertEqual(sparkle.get("platforms"), ["macOS"])
         # The MIT notice that MLX's kernels need, wherever the exact shader bundles ship.
         mlx = next(row for row in value["components"] if row["id"] == "mlx")
-        self.assertEqual((mlx["licenseID"], mlx["platforms"]), ("MIT", ["macOS"]))
+        self.assertEqual((mlx["licenseID"], mlx["platforms"]), ("MIT", ["macOS", "iOS"]))
         self.assertEqual(mlx["copyrightNotice"], "Copyright © 2023 Apple Inc.")
         self.assertIn(mlx["copyrightNotice"], (ROOT / UPSTREAM / "LICENSE").read_text(encoding="utf-8"))
         # Two of its files have other authors, whose licences ask for their notices as well.

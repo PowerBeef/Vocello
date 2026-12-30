@@ -195,7 +195,7 @@ class WirelessBenchmarkTests(unittest.TestCase):
     def test_hardware_probe_has_no_automatic_or_publishable_route(self) -> None:
         for arguments, environment in (
             ("--endurance", {}),
-            ("--no-publish --floor-probe iphone15 --endurance --observe parity custom:speed:" + "x" * 650,
+            ("--no-publish --floor-probe iphone15 --endurance --observe feedback custom:speed:" + "x" * 650,
              {"QVOICE_IOS_DEVICE_ID": "test-phone"}),
             ("--no-publish --endurance", {}),
             ("--no-publish --floor-probe iphone15 --endurance", {"QVOICE_IOS_DEVICE_ID": "test-phone"}),
@@ -209,13 +209,16 @@ class WirelessBenchmarkTests(unittest.TestCase):
             ("--no-publish --floor-probe iphone15 --memory-profile iphone14pro",
              {"QVOICE_IOS_DEVICE_ID": "test-phone"}),
             ("--no-publish --floor-probe other", {"QVOICE_IOS_DEVICE_ID": "test-phone"}),
-            ("--no-publish --observe parity", {}),
+            ("--no-publish --observe feedback", {}),
             ("--no-publish --audio-only clone:speed:example", {}),
             ("--no-publish --floor-probe iphone15 --audio-only", {"QVOICE_IOS_DEVICE_ID": "test-phone"}),
             ("--no-publish --floor-probe iphone15", {"QVOICE_IOS_CLONE_AUDIO_ONLY": "1"}),
             ("--no-publish --floor-probe iphone15 --observe bogus", {"QVOICE_IOS_DEVICE_ID": "test-phone"}),
-            ("--no-publish --floor-probe iphone15 --observe feedback --observe counters", {}),
-            ("--no-publish --floor-probe iphone15 --observe parity", {"QWENVOICE_METAL4_TIMING": "feedback"}),
+            # The exact engine has nothing for these to observe.
+            ("--no-publish --floor-probe iphone15 --observe parity", {"QVOICE_IOS_DEVICE_ID": "test-phone"}),
+            ("--no-publish --floor-probe iphone15 --observe counters", {"QVOICE_IOS_DEVICE_ID": "test-phone"}),
+            ("--no-publish --floor-probe iphone15 --observe feedback --observe feedback", {}),
+            ("--no-publish --floor-probe iphone15 --observe feedback", {"QWENVOICE_METAL4_TIMING": "feedback"}),
             ("--no-publish --floor-probe iphone15", {"QVOICE_IOS_DEVICE_DIAGNOSTICS_SEED": "1"}),
             ("clone:speed: --voice-id example --no-publish --floor-probe iphone15", {}),
             ("--memory-profile iphone14pro", {}),
@@ -319,9 +322,7 @@ cmd_bench --no-publish --floor-probe iphone17pro --endurance --voice-id private-
                               ("--no-publish --memory-profile iphone15pro", False),
                               ("--no-publish --floor-probe iphone15", False),
                               ("clone:speed:example --voice-id prepared --no-publish --floor-probe iphone15"
-                               " --audio-only --observe parity", False),
-                              ("--no-publish --floor-probe iphone17pro --observe parity", False),
-                              ("--no-publish --floor-probe iphone15pro --observe counters", False),
+                               " --audio-only --observe feedback", False),
                               ("--no-publish --floor-probe iphone15 --observe feedback", False)):
             with self.subTest(args=args):
                 shell = LaneShell(self, "ios_device.sh")
@@ -342,7 +343,7 @@ do qv_stub "$step"; done
 resolve_device() { echo 'test-phone'; }
 cmd_launch() {
   printf '%s' "${QVOICE_IOS_CLONE_AUDIO_ONLY:-}" >"$QV_SANDBOX/audio-only"
-  printf '%s|%s|%s' "$QVOICE_IOS_DEVICE_DIAGNOSTICS_SEED" "$QWENVOICE_METAL4_PARITY" "$QWENVOICE_METAL4_TIMING" >"$TEST_OBSERVE"
+  printf '%s|%s' "$QVOICE_IOS_DEVICE_DIAGNOSTICS_SEED" "$QWENVOICE_METAL4_TIMING" >"$TEST_OBSERVE"
   printf '%s\n' "${QVOICE_IOS_DEVICE_DIAGNOSTICS_WARM_TAKES:-}:${QVOICE_IOS_DEVICE_DIAGNOSTICS_SEED:-}" >"$QV_SANDBOX/warm"
   printf '%s\n' "$QVOICE_LAUNCH_RUN_ID"
 }
@@ -352,7 +353,7 @@ cmd_bench """ + args, env={"TEST_SENTINEL": str(sentinel), "QVOICE_IOS_DEVICE_ID
                            "TEST_OBSERVE": str(shell.path / "observe"), "QVOICE_IOS_DEVICE_DIAGNOSTICS_SEED": "",
                            "QVOICE_IOS_DEVICE_DIAGNOSTICS_EXPECTED_CLONE_AUDIO_SHA256": "a" * 64,
                            "QVOICE_IOS_DEVICE_DIAGNOSTICS_EXPECTED_CLONE_TRANSCRIPT_SHA256": "b" * 64,
-                           "QWENVOICE_METAL4_PARITY": "", "QWENVOICE_METAL4_TIMING": ""})
+                           "QWENVOICE_METAL4_TIMING": ""})
                 self.assertEqual(result.returncode, 0, result.stderr)
                 [build] = shell.calls_to("cmd_build")
                 self.assertEqual("--device-diagnostics" in build, "--floor-probe" in args or "--memory-profile" in args)
@@ -365,9 +366,8 @@ cmd_bench """ + args, env={"TEST_SENTINEL": str(sentinel), "QVOICE_IOS_DEVICE_ID
                 self.assertEqual("--observe" in validation, bool(observed))
                 if observed:
                     self.assertEqual(validation[validation.index("--observe") + 1], observed)
-                expected = "19790615" if "--floor-probe" in args else ""
-                expected += "|1|" if observed == "parity" else "||" + observed
-                self.assertEqual((shell.path / "observe").read_text(), expected)
+                self.assertEqual((shell.path / "observe").read_text(),
+                                 ("19790615" if "--floor-probe" in args else "") + "|" + observed)
                 self.assertEqual("--endurance" in validation, "--endurance" in args)
                 self.assertEqual((shell.path / "warm").read_text().strip(),
                                  ("endurance40" if "--endurance" in args else "") + ":"

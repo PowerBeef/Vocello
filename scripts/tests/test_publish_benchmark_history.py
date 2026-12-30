@@ -1837,15 +1837,6 @@ class PublisherTests(unittest.TestCase):
             "metal4ValidatedPipelinesAtStart": "67", "metal4AppleFamily": "8", "metal4MatrixBackend": "simdgroupFP32",
         }
 
-    @staticmethod
-    def assisted_probe(instrument):
-        keys = publisher.quality_parity.probe_keys("clone", instrument)
-        sentinel = {"generationID": "take", "mode": "clone", "seed": 19790615, "finishReason": "eos"}
-        row = {"generationID": "take", "mode": "clone", "finishReason": "eos", "modelID": "test",
-               "requestReceipt": {"seed": 19790615, "seedSource": "requested"},
-               "summary": {"runEnvironment": {"runtimeDebugProvenance": {"activeOverrideKeys": keys}}}}
-        return sentinel, row
-
     def test_probe_checks_both_clone_reference_paths_for_each_take(self) -> None:
         audio, text = "1" * 64, "2" * 64
         sentinel = {"mode": "clone", "fixtureDigest": audio}
@@ -1860,7 +1851,7 @@ class PublisherTests(unittest.TestCase):
                            "referenceTranscriptCharacters": 0 if audio_only else 10}
                 if not audio_only:
                     receipt["referenceTranscriptDigest"] = text
-                keys = publisher.quality_parity.probe_keys("clone", publisher.quality_parity.SWITCH,
+                keys = publisher.quality_parity.probe_keys("clone", "QWENVOICE_METAL4_TIMING",
                                                           audio_only=audio_only)
                 row = {"mode": "clone", "requestReceipt": receipt,
                        "runtimeDebugProvenance": {"activeOverrideKeys": keys}}
@@ -1876,57 +1867,13 @@ class PublisherTests(unittest.TestCase):
                 with self.assertRaises(publisher.PublicationError):
                     publisher.verify_probe_conditioning({**sentinel, "fixtureDigest": ""}, [row], audio_only=audio_only)
 
-    def test_probe_binds_marked_audio_to_the_single_pinned_phone_take(self) -> None:
-        from test_quality_screen import ExactOutputTests
-
-        source = self.root / "done.json"
-        sentinel, row = self.assisted_probe(publisher.quality_parity.SWITCH)
-        path = self.root / "output.wav"
-        pcm = b"\x00\x01" * 24
-        data = ExactOutputTests.wav(pcm)
-        path.write_bytes(data)
-        sha = hashlib.sha256(data).hexdigest()
-        audio = {"artifactRelativePath": path.name, "sha256": sha, "byteCount": len(data),
-                 "frameCount": 24, "sampleRate": 24000, "channelCount": 1}
-        sentinel["outputEvidence"] = audio
-        row["requestReceipt"].update(samplingPolicy={"effectiveSeed": 19790615}, modelID="test",
-                                     normalizedTargetTextDigest="a" * 64, normalizedReferenceAudioDigest="b" * 64,
-                                     speechTokenizerDigest="c" * 64, modelIntegrityManifestDigest="d" * 64)
-        notes = {"metal4Parity": "v1", "samplingSeedAgreement": "matched", "samplingObservedSeed": "19790615",
-                 "metal4PrefillRows": "27", "metal4TargetTokens": "2", "metal4ReferenceFrames": "12",
-                 "samplingPlannedSeed": "19790615", "samplingAlgorithmVersion": "2", "deviceClass": "fixture",
-                 "deviceClassForced": "false", "inferenceBackend": "metal4", "samplingWAVDigest": sha}
-        for key in publisher.quality_parity.FIELDS:
-            notes[f"metal4{key.title()}SHA256"] = "f" * 64
-        row.update(notes=notes, timingsMS={"qwen_generated_code_count": 10},
-                   outputMetrics={"atomicallyPublished": True},
-                   audioQC={"verdict": "pass", "writtenOutputVerdict": "pass"})
-
-        def observe():
-            return publisher.probe_observation("parity", source, sentinel, [row])
-
-        evidence = observe()["parity"]
-        self.assertEqual(evidence["pcm"], hashlib.sha256(pcm).hexdigest())
-        self.assertEqual(evidence["codeCount"], 10)
-        provenance = row["summary"]["runEnvironment"]["runtimeDebugProvenance"]
-        extra = provenance["activeOverrideKeys"] + ["QWENVOICE_METAL4_TIMING"]
-        for obj, key, value in ((sentinel, "seed", 3), (row, "generationID", "different"),
-                                (audio, "sha256", "0" * 64), (audio, "frameCount", 42),
-                                (notes, "metal4CodesSHA256", None), (sentinel, "finishReason", "limit"),
-                                (provenance, "activeOverrideKeys", extra),
-                                (row, "metal4SubmissionProfile", {})):
-            with self.subTest(field=key), mock.patch.dict(obj, {key: value}), self.assertRaises(publisher.PublicationError):
-                observe()
-        path.write_bytes(data.replace(pcm, b"\x00\x02" * 24))
-        with self.assertRaises(publisher.PublicationError):
-            observe()
-        path.unlink()
-        with self.assertRaises(publisher.PublicationError):
-            observe()
-
     def test_probe_requires_every_timing_and_the_requested_timestamp_mode(self) -> None:
-        source = self.root / "done.json"
-        sentinel, row = self.assisted_probe("QWENVOICE_METAL4_TIMING")
+        keys = publisher.quality_parity.probe_keys("clone", "QWENVOICE_METAL4_TIMING")
+        sentinel = {"generationID": "take", "mode": "clone", "seed": 19790615, "finishReason": "eos"}
+        row = {"generationID": "take", "mode": "clone", "finishReason": "eos", "modelID": "test",
+               "requestReceipt": {"seed": 19790615, "seedSource": "requested"},
+               "summary": {"runEnvironment": {"runtimeDebugProvenance": {"activeOverrideKeys": keys}}}}
+        # Older runs could also ask for the parts of a frame.
         for counters in (False, True):
             option = "counters" if counters else "feedback"
             packet = {"phase": "decode", "encodeStartMS": 0, "commitMS": 1, "gpuStartMS": 2, "gpuEndMS": 4}
@@ -1936,7 +1883,7 @@ class PublisherTests(unittest.TestCase):
                        "framesSelected": int(counters), "framesTimed": int(counters),
                        "requestedTimestampHeap": counters}
             row["metal4SubmissionProfile"] = profile
-            summary = publisher.probe_observation(option, source, sentinel, [row])["timings"]
+            summary = publisher.probe_observation(option, sentinel, [row])["timings"]
             self.assertTrue(summary["complete"])
             self.assertEqual(summary["phases"]["decode"]["gpuMS"], 2)
             for key, value in (("requestedTimestampHeap", not counters), ("requestedTimestampHeap", int(counters)),
@@ -1944,7 +1891,16 @@ class PublisherTests(unittest.TestCase):
                                ("submissions", [dict(packet, gpuEndMS=0)])):
                 with self.subTest(field=key, counters=counters), mock.patch.dict(profile, {key: value}), \
                         self.assertRaises(publisher.PublicationError):
-                    publisher.probe_observation(option, source, sentinel, [row])
+                    publisher.probe_observation(option, sentinel, [row])
+        for obj, key, value in ((sentinel, "seed", 3), (row, "generationID", "different"),
+                                (sentinel, "finishReason", "limit"),
+                                (row["summary"]["runEnvironment"]["runtimeDebugProvenance"], "activeOverrideKeys",
+                                 keys + ["QWENVOICE_NEURAL_ACCELERATORS"])):
+            with self.subTest(field=key), mock.patch.dict(obj, {key: value}), \
+                    self.assertRaises(publisher.PublicationError):
+                publisher.probe_observation(option, sentinel, [row])
+        with self.assertRaises(publisher.PublicationError):
+            publisher.probe_observation("parity", sentinel, [row])
 
     def test_endurance_requires_all_warm_takes_same_output_and_complete_power_state(self) -> None:
         entries, rows, memory = [], [], []

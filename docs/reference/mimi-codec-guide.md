@@ -37,26 +37,24 @@ Each frame has 16 codes and expands to 1,920 samples at 24 kHz. The codec source
 [`VocelloMetal4Core`](../../Packages/VocelloMetal4Core/README.md) using ahead-of-time
 compiled shaders. Follow the [model guide](qwen3-tts-guide.md) for sampling and EOS.
 
-**Two codecs.** The Mac app and the CLI encode voice samples and decode codes with MLX's own FP32 kernels
+**Two codecs.** Both apps and the CLI encode voice samples and decode codes with MLX's own FP32 kernels
 ([`ExactMimiEncoder`](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/ExactMimiEncoder.swift),
 [`ExactMimiDecoder`](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/ExactMimiDecoder.swift)).
-They give the samples of 3.2.1 on a Mac with neural accelerators. The iPhone app still uses the first Metal 4 codec,
-with FP16 matrices, which sounds different from 3.2.1 for the same codes. See the
+They give the samples of 3.2.1 on a Mac with neural accelerators. The first Metal 4 codec, with FP16 matrices,
+stays in the package. It sounds different from 3.2.1 for the same codes, and no product uses it. See the
 [parity plan](claude-takeover-plan.md#where-the-plan-stands).
 
 ### Reference audio
 
 The bridge checks the actor's conditioning cache before normalizing a miss to 24 kHz mono.
-`extractVoiceClonePrompt` of the loaded engine
-([Mac](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/ExactSynthesizer.swift),
-[iPhone](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift))
-requires nonempty finite input. The Mac takes 1,280 samples (0.053 seconds) to 2 minutes, as 3.2.1 did, and
+[`extractVoiceClonePrompt`](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/ExactSynthesizer.swift)
+requires finite input of 1,280 samples (0.053 seconds) to 2 minutes, as 3.2.1 did. The bridge
 reports anything else as a problem of the sample. Audio-only conditioning uses the speaker encoder.
 Transcript-backed ICL requires reference text and the Mimi encoder. The shipping options
 trim and fade reference edges on the ICL path, add zero trailing samples, use adjacent-pair
 encoder rotary and prime the decoder with reference codes. Priming discards reference PCM.
-Its state may be reused by digest. The iPhone keeps one primed state of up to 48 MiB. The Mac keeps
-the states of up to four voices in memory that the system can take back under pressure. A voice whose
+Its state may be reused by digest. A Mac keeps the states of up to four voices and an iPhone one of up to
+48 MiB, in memory that the system can take back under pressure. A voice whose
 state is gone is decoded again. This cache is separate from the
 [clone prompt cache](../ARCHITECTURE.md#48-voice-cloning-cache).
 
@@ -145,34 +143,34 @@ on actual cloned speech.
 computes `max(1, Int(effectiveInterval * 12.5))` codec frames for the first chunk. Truncation matters.
 [`NativeMemoryPolicyResolver`](../../Sources/QwenVoiceCore/NativeMemoryPolicyResolver.swift)
 resolves the interval before the bridge constructs a request. The number of frames in a step changes the
-samples, so every Mac takes the steps of 3.2.1 on a Mac with more than 10 GB of memory: later chunks are twice as
-long as the first, except for a Built-in Voice, where they are equally long. The iPhone doubles them in every mode.
+samples, so every device takes the steps of 3.2.1 on a Mac with more than 10 GB of memory: later chunks are twice as
+long as the first, except for a Built-in Voice, where they are equally long. 3.2.1 itself started with 7 frames on an
+iPhone or a smaller Mac.
 
 | Request | Interval | First / later frames | Built-in Voice |
 | --- | ---: | ---: | ---: |
-| Mac, from the app, `run` or `generate` | 0.32 s (`appStreamingInterval`) | 4 / 8 | 4 / 4 |
-| Mac, no interval named (only `vocello bench`) | 0.4 s | 5 / 10 | 5 / 5 |
-| iPhone | at least 0.6 s | 7 / 14 | 7 / 14 |
+| From an app, `run` or `generate` | 0.32 s (`appStreamingInterval`) | 4 / 8 | 4 / 4 |
+| No interval named (only `vocello bench`) | 0.4 s | 5 / 10 | 5 / 5 |
 
 [`ExactMimiDecoder.FirstStep`](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/ExactMimiDecoder.swift)
-lists the first steps of the Mac, and the exact path refuses any other. The host refuses a request with
+lists the first steps, and the engine refuses any other. The host refuses a request with
 `batchTotal`, as 3.2.1 did, so its interval of 0.8 s is never used.
 
 The first streaming chunk is decoded synchronously. Later steps can overlap decoder work
 with generation. Drain pending work and flush the final partial chunk in order.
-Non-streaming output still uses incremental decoder state in blocks of up to 25 frames. On the Mac
-the voice codes and the take then form one list, as in 3.2.1 (`decodeWhole`). State resets between
+Non-streaming output still uses incremental decoder state in blocks of up to 25 frames.
+The voice codes and the take then form one list, as in 3.2.1 (`decodeWhole`). State resets between
 independent takes and cancellation is checked between blocks.
 
 ### Source precision and derived weights
 
 `ExactMimiDecoder` reads the FP32 filters from the mapped model file and keeps no derived weights, except
-for 14.6 MB that it rearranges in memory. The rest of this section describes the first Metal 4 decoder, which only the iPhone
-app and the package tests use.
+for 14.6 MB that it rearranges in memory. The rest of this section describes the first Metal 4 decoder, which only the
+package tests use.
 
 [`Metal4MimiDecoder`](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiDecoder.swift)
-defaults to FP32 in isolation. The 4.0 host selects a derived FP16 cache and no decoder
-sliding-window override. The cache is self-contained as of format v2. It packs dense
+defaults to FP32 in isolation. Until December 30, 2026 the iPhone app used it with a derived FP16 cache and no
+decoder sliding-window override. The cache is self-contained as of format v2. It packs dense
 matrices in FP16 and retains auxiliary tensors such as codebooks, biases and norms in FP32.
 The derived decoder opens a file descriptor and reads the header, source fingerprint
 slices and SnakeBeta arrays. A cache miss also uses a temporary read-only CPU mapping
@@ -768,7 +766,7 @@ tolerance and would need its own screen.
 **No window (A-03).** By default the decoder attends causally over the whole take. Its fp32 KV grows
 by about 64 KiB per frame: about 48 MiB at 60 s and 128 MiB at the 2,048-frame cap. Since
 2026-11-11 `QWENVOICE_DECODER_WINDOW=on` (an internal-diagnostics build with `QWENVOICE_DEBUG=1`)
-applies the 72-frame window in every layer of the first Metal 4 path, and the Mac's exact path refuses it;
+applies the 72-frame window in every layer of the first Metal 4 path, and the exact path refuses it;
 the cache stays unbounded, and bounding it to the
 window is a separate change that keeps the output identical. The window changes only what a frame
 past the 72nd hears, so a take shorter than 5.76 s decodes the same either way, and the talker's
@@ -811,13 +809,11 @@ fixture is what will measure the difference.
 
 ### 5.5 Chunk sizes (A-15, fixed)
 
-A streaming chunk size travels from the contract to the talker loop as seconds
-(`frames / 12.5`) and back. `Qwen3StreamChunkSchedule.codecFrames(forStreamingInterval:)` now rounds
-(`Q:168-180`, commit `54842e39`, 2026-10-18); the earlier truncation lost a frame for 37 of the
-chunk sizes 1–512. The product's own tier mapper still truncates by design
-(`StreamChunkPolicy.currentShippingDefault`): 0.6 s is 7 frames there. The generic
-`streamingDecode(_:chunkTokens:)` helper defaults to 100 frames, which is 8 s of audio; production
-never uses that default.
+In 3.x a streaming chunk size travelled from the contract to the talker loop as seconds
+(`frames / 12.5`) and back. Truncation on the way back lost a frame for 37 of the chunk sizes 1–512
+until commit `54842e39` (2026-10-18) rounded it. The Metal 4 engine gets the number of frames itself.
+The host still truncates when it turns the interval into frames
+(`StreamChunkPolicy.currentShippingDefault`), as 3.2.1 did: 0.6 s is 7 frames there.
 
 ### 5.6 Dead code (A-22)
 

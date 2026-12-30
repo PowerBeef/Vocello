@@ -2475,58 +2475,34 @@ def verify_probe_conditioning(sentinel: dict[str, Any], rows: list[dict[str, Any
 
 
 def probe_observation(
-    option: str, source: Path, sentinel: dict[str, Any], rows: list[dict[str, Any]], *, audio_only: bool = False
+    option: str, sentinel: dict[str, Any], rows: list[dict[str, Any]], *, audio_only: bool = False
 ) -> dict[str, Any]:
     """Local, single-take observations. The armed keys still prevent later publication."""
     from summarize_generation_telemetry import metal_submission_summary
 
-    if option not in ("parity", "feedback", "counters") or len(rows) != 1 or sentinel.get("takes"):
+    # Runs before the exact engine could also time the parts of a frame ("counters").
+    if option not in ("feedback", "counters") or len(rows) != 1 or sentinel.get("takes"):
         raise PublicationError("Metal observation requires exactly one hardware probe take")
     row = rows[0]
     mode = sentinel.get("mode")
-    switch = quality_parity.SWITCH if option == "parity" else "QWENVOICE_METAL4_TIMING"
     receipt = _as_dict(row.get("requestReceipt"))
     if (mode not in ("custom", "design", "clone") or mode != row.get("mode")
             or not row.get("generationID") or row.get("generationID") != sentinel.get("generationID")
             or row.get("finishReason") != "eos" or sentinel.get("finishReason") != "eos"
             or sentinel.get("seed") != 19790615 or receipt.get("seed") != sentinel["seed"]
             or receipt.get("seedSource") != "requested"
-            or sorted(active_runtime_override_keys(row)) != quality_parity.probe_keys(mode, switch, audio_only=audio_only)):
+            or sorted(active_runtime_override_keys(row)) != quality_parity.probe_keys(
+                mode, "QWENVOICE_METAL4_TIMING", audio_only=audio_only)):
         raise PublicationError("unexpected phone input, seed or Metal observation environment")
     profile = row.get("metal4SubmissionProfile")
-    if option != "parity":
-        summary = metal_submission_summary(profile)
-        if (not summary or not summary["complete"] or not isinstance(profile, dict)
-                or profile.get("requestedTimestampHeap") is not (option == "counters")
-                or len(profile["submissions"]) != summary["observed"]
-                or (summary["frames"] > 0) != (option == "counters")
-                or _as_dict(row.get("notes")).get("metal4Parity")):
-            raise PublicationError("requested GPU timing did not cover the complete take")
-        return {"kind": option, "timings": summary}
-
-    audio = _as_dict(sentinel.get("outputEvidence"))
-    path = source.parent / "output.wav"
-    if (profile is not None or audio.get("artifactRelativePath") != "output.wav"
-            or path.is_symlink() or not path.is_file() or path.stat().st_size != audio.get("byteCount")
-            or not 0 < path.stat().st_size <= 256 * 1024 * 1024
-            or audio.get("sha256") != _as_dict(row.get("notes")).get("samplingWAVDigest")):
-        raise PublicationError("missing or inconsistent marked device output")
-    try:
-        import io
-        data = path.read_bytes()
-        with wave.open(io.BytesIO(data), "rb") as stream:
-            pcm = stream.readframes(stream.getnframes())
-        evidence = quality_parity.evidence(row, {
-            "finishReason": sentinel.get("finishReason"), "seed": sentinel["seed"],
-            "generatedCodeCount": _as_dict(row.get("timingsMS")).get("qwen_generated_code_count"),
-            "pcmSHA256": hashlib.sha256(pcm).hexdigest(),
-        }, data, mode, phone=True, audio_only=audio_only)
-    except (quality_parity.ParityError, wave.Error, OSError, EOFError, ValueError, TypeError) as error:
-        raise PublicationError("incomplete Metal parity evidence on the phone") from error
-    if (audio.get("frameCount") != evidence["frames"] or audio.get("sampleRate") != 24000
-            or audio.get("channelCount") != 1):
-        raise PublicationError("the sentinel and measured output disagree")
-    return {"kind": option, "parity": evidence}
+    summary = metal_submission_summary(profile)
+    if (not summary or not summary["complete"] or not isinstance(profile, dict)
+            or profile.get("requestedTimestampHeap") is not (option == "counters")
+            or len(profile["submissions"]) != summary["observed"]
+            or (summary["frames"] > 0) != (option == "counters")
+            or _as_dict(row.get("notes")).get("metal4Parity")):
+        raise PublicationError("requested GPU timing did not cover the complete take")
+    return {"kind": option, "timings": summary}
 
 
 def endurance_observation(
@@ -2679,7 +2655,7 @@ def ios_engine_command(
     if observe and (not local_probe or endurance):
         raise PublicationError("instrumentation requires a single-take designated local probe")
     if local_probe is not None:
-        expected = [quality_parity.SWITCH if observe == "parity" else "QWENVOICE_METAL4_TIMING"] if observe else []
+        expected = ["QWENVOICE_METAL4_TIMING"] if observe else []
         if audio_only:
             expected.append(quality_parity.AUDIO_ONLY)
         if not args.defer_record or uses_forced_memory_profile(rows) or armed_runtime_overrides(rows) != sorted(expected):
@@ -2787,9 +2763,7 @@ def ios_engine_command(
         engine_rows=rows,
     )
     if observe:
-        manifest["localMetal4Observation"] = probe_observation(
-            observe, args.sentinel, sentinel, rows, audio_only=audio_only
-        )
+        manifest["localMetal4Observation"] = probe_observation(observe, sentinel, rows, audio_only=audio_only)
     if endurance:
         observation = endurance_observation(sentinel, rows, qualified_memory)
         atomic_json(args.artifact_dir / "endurance.json", observation)
@@ -5473,7 +5447,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     ios_engine.add_argument("--floor-probe", choices=("iphone15", "iphone15pro", "iphone17pro"))
     ios_engine.add_argument("--audio-only", action="store_true")
     activity = ios_engine.add_mutually_exclusive_group()
-    activity.add_argument("--observe", choices=("parity", "feedback", "counters"))
+    activity.add_argument("--observe", choices=("feedback",))
     activity.add_argument("--endurance", action="store_true")
     ios_engine.add_argument("--memory-observations", action="store_true")
     expected = ios_engine.add_mutually_exclusive_group()

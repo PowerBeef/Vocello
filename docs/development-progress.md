@@ -17,19 +17,23 @@ then `0a63f634` (November 16 to 25), `3eeed981` (October 26 to November 15), `20
 
 ## Resume now
 
-### December 30, 2026 · The exact engine repeats 3.2.1 on an iPhone 17 Pro
+### December 30, 2026 · The iPhone app runs the exact engine
 
 [R400-10](ROADMAP.md) is the sole objective: reproduce shipped 3.2.1 MLX speech sample for sample
 on native Metal 4 and keep the Metal 4 speed, memory and energy advantages. The reference includes
 readings where 3.2.1 makes mistakes, because the maintainer treats 3.2.1 as the quality target. The
 method is to port MLX's kernels whole. On December 28 the maintainer asked to connect this path to the Mac
 app and the CLI, accepted an exact match with 3.2.1 in place of the RF-57 screen for it, and made 3.2.1 with
-neural accelerators the one reference for every device.
+neural accelerators the one reference for every device. On December 30, after the match on an iPhone, they asked to
+connect the iPhone app as well and to measure it there.
 
-- **On a real iPhone.** A private build of the iPhone app ran the exact path on an iPhone 17 Pro with iOS 27.3.1 and the Speed
+- **iPhone app.** It speaks through `ExactSynthesizer` and `ExactAudioSeal`, as the Mac app does. It carries their two
+  shader bundles, 1.8 MB, and shows MLX's licence notice. The first Metal 4 path, which matched 0 of 22 delivered recordings,
+  stays in the package and runs in no product.
+- **On a real iPhone.** Before that change a private build of the iPhone app ran the exact path on an iPhone 17 Pro with iOS 27.3.1 and the Speed
   models. It gave the samples of signed 3.2.1 in 171 of 171 readings, 49,356,480 samples, with its neural accelerators on and again
   with them switched off: 156 takes in every mode and ten languages and the 15 segments of the long texts. It refused the same two
-  requests. The product's iPhone app still runs the first Metal 4 path.
+  requests.
 - **What the iPhone found.** At first 2 of the 171 readings differed, by 1 in 0.3 percent of their samples. The GPU of this iPhone
   takes FP32 numbers below 2^-126 for zero, and the M6 keeps them. In the recurrent layers of the watermark such a number can
   decide how a sum rounds. Since `33c82646` these layers hold their numbers raised, which gives the bits of the M6 on both. Of 27
@@ -42,22 +46,20 @@ neural accelerators the one reference for every device.
   3.2.1, 4,932,480 samples: a designed voice and its clone against signed 3.2.1, and four long-form segments against a 3.2.1 built
   from the tagged source. The app keeps no project seed, and only a source build can speak a single segment with a chosen seed.
   That build first gave the samples of signed 3.2.1 for an ordinary take.
-- **One reference for every device.** 3.2.1 itself differed between chips. The engine of the Mac app and the CLI now makes the
+- **One reference for every device.** 3.2.1 itself differed between chips. The engine makes the
   choices of 3.2.1 with neural accelerators everywhere, and ordinary kernels give the bits of the accelerators on chips
   without them. With the accelerators of this M6 switched off, the finished CLI still gives all 196 signed recordings.
 - **Its cost.** With its accelerators off, this Mac needs 3 to 4 percent more time for a take. That is still 19 to 21 percent
   less than 3.2.1 needs with them.
 - **M1 and M2.** Their compiler refused one of the new kernels, and this Mac could not show it. Apple's offline translator did.
   The kernel is changed, every kernel asks for the threads it needs in a group, and a package test now compiles all ordinary
-  kernels for M1 to M4.
+  kernels for M1 to M4, and since December 30 for iPhones before the A19.
 - **Limits.** Two GPUs have confirmed it, an M6 and the A19 Pro of one iPhone. Without their accelerators they are still those two
   GPUs. Another one could round differently, and no M1 to M5 and no other iPhone has run it. Six takes of the Mac app were
   compared. Each language has few readings. Speed, memory and energy are measured on this Mac only.
-- **Next.** The maintainer's word on the iPhone app, then its speed and memory with the exact path. After that a real M1 to M4. The
+- **Next.** Speed, memory and battery use of the iPhone app, against the first Metal 4 path. After that a real M1 to M4. The
   [plan](reference/claude-takeover-plan.md#one-reference-for-every-chip) has the test for them.
-- **iPhone app.** It still runs the first Metal 4 path, which matched 0 of 22 delivered recordings. Its code paths, shaders
-  and samples did not change.
-- **Decisions the maintainer still holds.** When the iPhone app gets the exact path, and when 4.0 is released.
+- **Decision the maintainer still holds.** When 4.0 is released.
 - **Cost.** Through the finished CLI on this Mac, against signed 3.2.1: 22 to 23 percent less time (RTF 0.218 to 0.220), a
   quarter less GPU energy, the first audio 24 to 45 percent sooner, and at the peak of a warm take 174 to 188 MiB instead of
   2,323 to 2,831. That footprint leaves out the model files. With them, a take locks about 2.0 GiB of
@@ -70,8 +72,8 @@ neural accelerators the one reference for every device.
 - **Short and long voices.** 3.2.1 speaks from 1,280 samples (0.053 seconds) of voice on and takes at most 2 minutes. So does the
   exact path: 38 of 38 takes with voices of 0.053 to 119 seconds match on this Mac. With its accelerators off, 22 of 22 with
   clips of 0.2 to 0.9 seconds and voices of 61 to 119 match too. Shorter samples are refused by both.
-- **Decoding steps.** Every Mac takes 4 frames, then 8, or 4 for a Built-in Voice. 3.2.1 took 7 and 14 on Macs with up to 10 GB of
-  memory. `vocello bench` names no streaming interval, so its takes use steps of 5 frames. 16 of 16 match, with the
+- **Decoding steps.** Every device takes 4 frames, then 8, or 4 for a Built-in Voice. 3.2.1 started with 7 on iPhones and on Macs
+  with up to 10 GB of memory, so there it could give slightly other samples than the reference. `vocello bench` names no streaming interval, so its takes use steps of 5 frames. 16 of 16 match, with the
   accelerators on and off.
 - **Model version.** An app on an 8 GB Mac prefers the smaller Speed models and other Macs the Quality models, as before. The same
   take needs the same version.
@@ -82,9 +84,10 @@ neural accelerators the one reference for every device.
   unchanged since 3.2.1.
 - **What the exact path refuses.** Settings that 3.2.1 did not have or that no shipped app used: greedy sampling, top-p,
   min-p, a decoder window, other voice preparation and other decoding steps.
-- **What went with it.** The Mac no longer writes a decoder cache, and the bridge no longer frees the watermark weights
-  before a Clone, because the exact watermark keeps none. `runtimeProfileSignature` is `metal4-exact` on the Mac and
-  `metal4-native` on the iPhone, so records of the two never compare.
+- **What went with it.** No product writes a decoder cache any more, and the bridge no longer frees the watermark weights
+  before a Clone, because the exact watermark keeps none. `runtimeProfileSignature` is `metal4-exact`. Records of the first
+  path say `metal4-native`, and the two never compare. The iPhone probe keeps only `--observe feedback`, because the exact
+  path makes a frame in one submission and records no prompt digest.
 - **Goal for 4.0.** The exact path, as fast, light and stable as it can be without changing a sample, with the same samples
   on every supported device. The neural accelerators are used wherever a device has them, and older devices stay supported.
 

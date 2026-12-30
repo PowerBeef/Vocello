@@ -75,9 +75,9 @@ separates waveform reconstruction from the choice of codes.
 
 The 4.0 candidate executes Qwen3-TTS on Metal 4. Public 3.2.1 uses the earlier MLX
 implementation. Both read the same three [hybrid artifacts](hybrid-model.md).
-On `main` the Mac app and the CLI run the [exact path](../ARCHITECTURE.md#exact-321-path), which
-gives the samples of 3.2.1 on a Mac with neural accelerators. The iPhone app still runs the first Metal 4 path.
-Measurements below that name a commit before December 28, 2026 describe that first path, also on the Mac.
+On `main` both apps and the CLI run the [exact path](../ARCHITECTURE.md#exact-321-path), which
+gives the samples of 3.2.1 on a Mac with neural accelerators. Measurements below that name a commit before
+December 28, 2026, or before December 30 on the iPhone, describe the first Metal 4 path.
 The [product contract](../../Sources/Resources/qwenvoice_contract.json) defines the speaker
 inventory, default speaker (`aiden`), variant IDs and required files. Follow
 [model delivery](model-delivery.md) to check a local install or trace a receipt.
@@ -91,8 +91,7 @@ inventory, default speaker (`aiden`), variant IDs and required files. Follow
 The [host](../ARCHITECTURE.md#44-synthesis-pipeline) resolves a supported request,
 prepares spoken text and selects the [prompt layout](qwen3-tts-prompting-guide.md).
 [`ExactSynthesizer`](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/ExactSynthesizer.swift)
-on the Mac and [`Metal4Qwen3Synthesizer`](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift)
-on the iPhone run the 28-layer Talker and the five-layer Code Predictor. For each audio frame the
+runs the 28-layer Talker and the five-layer Code Predictor. For each audio frame the
 Talker supplies one code and the predictor fills the other 15. [Mimi](mimi-codec-guide.md)
 converts codes to 24 kHz mono PCM. The bridge owns the staged file, marking and Fast QC.
 The host retains the name `MLXTTSEngine`. No MLX package is loaded on this path.
@@ -107,12 +106,11 @@ predictor. The product budget is `2,048` new tokens with a two-frame minimum bef
 A certain budget overrun can be rejected during preparation. Reaching the cap during synthesis
 also prevents publication. A refused benchmark take remains a recorded outcome.
 
-Each request uses its supplied seed or a freshly resolved effective UInt64. On the Mac the
+Each request uses its supplied seed or a freshly resolved effective UInt64. The
 exact path draws everything from one Threefry key of that seed, as 3.2.1 did. A seed of 3.2.1 therefore
-gives the samples that 3.2.1 gave on a Mac with neural accelerators. On other chips 3.2.1 itself could give others.
-The iPhone engine uses Philox4x32-10 on the GPU and a second seed for the predictor, which the
-[bridge](../../Sources/QwenVoiceCore/Metal4GenerationBridge.swift) derives by wrapping addition of
-`0x9E37_79B9_7F4A_7C15`. There a seed of 3.2.1 gives another reading. Keep benchmark seeds fixed and compare like-for-like runtime identities.
+gives the samples that 3.2.1 gave on a Mac with neural accelerators. On other chips and on iPhones 3.2.1 itself
+could give others. The [bridge](../../Sources/QwenVoiceCore/Metal4GenerationBridge.swift) still derives a second
+seed for the predictor, which only the first Metal 4 path used. Keep benchmark seeds fixed and compare like-for-like runtime identities.
 Record the request kind, sampling receipt, model revision, prompt mode and build alongside
 any reproducibility claim. Keep private inputs local.
 
@@ -1020,7 +1018,7 @@ the result as a hardware bandwidth counter.
 
 ### How much history fits before a copy
 
-This section describes the first Metal 4 path, which the iPhone app runs. The exact path starts with
+This section describes the first Metal 4 path, which no product runs. The exact path starts with
 the rows of the prompt and grows by whole steps, one buffer at a time, so its old and new caches are
 never there together.
 
@@ -2018,7 +2016,7 @@ Consistent segment sampled as Balanced, rule `long-form-consistent-talker`), RF-
 endings ran only under Consistent, and no measurement showed a benefit of either. Old settings,
 plans and `--variation` arguments still decode, and the CLI warns that it samples as Expressive.
 The internal-diagnostics knobs (`QWENVOICE_TALKER_*`, `QWENVOICE_SUBTALKER_*`) can still override
-either stage for a screen. The Mac's exact path refuses top-p, min-p and greedy sampling, which it
+either stage for a screen. The exact path refuses top-p, min-p and greedy sampling, which it
 does not port.
 
 ### 9.3 Decoding
@@ -2035,7 +2033,7 @@ The talker's sampler (`Qwen3TTSSampling.swift:173-372`, called at `Qwen3TTS.swif
    `a730a68`). Min-p is 0 in production.
 5. **EOS.** EOS is filtered like any other token (D2, production since 2026-10-20). The older
    mlx-audio behavior re-inserted the EOS logit after the filters (`QWENVOICE_TALKER_FILTER_EOS=off`). The
-   Mac's exact path refuses it.
+   exact path refuses it.
 6. A categorical draw from the request's own random state. The take ends at the first EOS or at the
    2,048-frame cap; a capped take ends as `maxTokens`, and its quality report records the cap.
 
@@ -2067,9 +2065,9 @@ How the target text reaches the talker is generation semantics. The token-level 
 
 Every request carries an effective seed (requested or random) and runs on its own MLX random state;
 the sampling algorithm version is 2 (`Generation.swift:79-91`). Seeded takes are deterministic on one
-build: a rerun of a fixed seed reproduced its PCM byte for byte in the RF-18 screens. 4.0 on the Mac
-reproduces the takes that 3.2.1 made on a Mac with neural accelerators. The iPhone's 4.0 engine does not. A seed does not
-reproduce takes across these changes of 3.x either (this list is the one the other guides link to):
+build: a rerun of a fixed seed reproduced its PCM byte for byte in the RF-18 screens. 4.0
+reproduces the takes that 3.2.1 made on a Mac with neural accelerators. A seed does not
+reproduce takes across these changes of 3.x (this list is the one the other guides link to):
 
 - D3 float32 sampling (`c62390d6`, 2026-10-13, RF-14);
 - the CONV-21 refresh to mlx-swift 0.32.3 (`57196483`, 2026-10-16), whose inverse-CDF categorical
@@ -2237,7 +2235,7 @@ updated for RF-18. The upstream readings in the clone, loop and number rows were
 
 ## 12. Parity ledger
 
-This ledger compares Vocello with Qwen's reference, not with 3.2.1. The Mac's exact path keeps every choice
+This ledger compares Vocello with Qwen's reference, not with 3.2.1. The exact path keeps every choice
 of 3.2.1 and refuses the switches that would change one (`QWENVOICE_TALKER_FILTER_EOS`,
 `QWENVOICE_SAMPLER_FLOAT32`, `QWENVOICE_ENCODER_ROTARY`, `QWENVOICE_DECODER_WINDOW`, `QWENVOICE_ICL_TARGET_SPACE`,
 `QWENVOICE_REFERENCE_EDGES`, `QWENVOICE_REFERENCE_PADDING` and `QWENVOICE_CLONE_DECODER_HISTORY`).
@@ -2267,7 +2265,7 @@ Every verified place Vocello's runtime departs from Qwen's reference implementat
 | — | Dialect speakers under Chinese or Auto | dialect language id | same | matches | — |
 | — | Talker RoPE; decoder output | `rotate_half`; `clamp(-1, 1)` | same | matches | — |
 | — | Token cap | 8,192 in the config; 2,048 in evaluation | 2,048 | deliberate (= evaluation) | — |
-| — | Codec precision | bf16 in the README setup; the file is fp32 | fp32 in 3.2.1 and on the Mac, FP16 matrices in the iPhone's 4.0 engine | deliberate (an f16 codec opened streamed clone takes with a burst; withdrawn 2026-09-14) | — |
+| — | Codec precision | bf16 in the README setup; the file is fp32 | fp32 in 3.2.1 and 4.0 | deliberate (an f16 codec opened streamed clone takes with a burst; withdrawn 2026-09-14) | — |
 | — | Weights | bf16 | `attn` hybrid (RF-55/RF-59): 4-bit affine, group 64 base with 8-bit `text_embedding` and 8-bit talker `self_attn.{q,k,v,o}_proj` (113 per-layer 8-bit entries; §2.2–§2.3) | deliberate; never evaluated upstream; in the 2026-11-11 pre-screen 8-bit clones match the reference speaker better than 4-bit ones by 0.025 (§2.3) | — |
 
 **A-02, measured on 2026-11-11** ([review §4.1](../audits/2026-11-11-qwen3-tts-quality-report-review.md#41-the-encoders-rotary-convention-a-02)).

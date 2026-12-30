@@ -206,6 +206,7 @@
 		31B17C8C1CACD8B6BE71DB38 /* AudioQualityGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = C299927320A1CBCE655FCE7F /* AudioQualityGate.swift */; };
 		320BAB9A31DFEADE7AA4B574 /* MacControlMetrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B89FD9308B7279566126420 /* MacControlMetrics.swift */; };
 		325EFF9597E749D7B54D8C9A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 9B899A22B7619F15A40FC99C /* Assets.xcassets */; };
+		32AC442C1B3415A25E2FA652 /* VocelloExactShaders.bundle in Embed Dependencies */ = {isa = PBXBuildFile; fileRef = 87D2FFB01CDB1CB781285524 /* VocelloExactShaders.bundle */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		32BF4568D20FA95223921AB2 /* VocelloiOSCandidateJourneyUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A960A44112735834FA53D0D /* VocelloiOSCandidateJourneyUITests.swift */; };
 		32DAD5F127C308C6AE82802A /* MacVoicePrimitives.swift in Sources */ = {isa = PBXBuildFile; fileRef = D274615A8DDD81136676C039 /* MacVoicePrimitives.swift */; };
 		32E24B9604A4EB59A305BF15 /* AtomicWAVGenerationOutputSinkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84FBDE8D47186B68966CEAFE /* AtomicWAVGenerationOutputSinkTests.swift */; };
@@ -588,6 +589,7 @@
 		90ED25FEAA097BF611A395AB /* CLIFailure.swift in Sources */ = {isa = PBXBuildFile; fileRef = 580B56C597653DB43AF91B7F /* CLIFailure.swift */; };
 		91D1048A28B1BC87A4E47E43 /* MCPTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = 592B28C0A3B76798C449C304 /* MCPTools.swift */; };
 		9209D72BC3D97F44F463EB92 /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 90CCF06F522DF8986C274D30 /* InfoPlist.xcstrings */; };
+		920D52D80C8BD90205A6A616 /* VocelloExactAcceleratorShaders.bundle in Embed Dependencies */ = {isa = PBXBuildFile; fileRef = 5135BC7BEF526B3543F8A693 /* VocelloExactAcceleratorShaders.bundle */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		924D9EFE4F17CB216B884D48 /* IOSModelDownloadProgressMappingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B9984FC415FC93F5BF3E47A /* IOSModelDownloadProgressMappingTests.swift */; };
 		92B3B52908897207A381EB63 /* GenerationStartupDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70D894E4C00402DCD93B693A /* GenerationStartupDiagnostics.swift */; };
 		933923A5D1C8383CB08D38B0 /* MacInterfaceText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7BABBA7A7BD639B7281CDF97 /* MacInterfaceText.swift */; };
@@ -1102,6 +1104,13 @@
 			remoteGlobalIDString = 1AC811490BEB9ED2A301BD4E;
 			remoteInfo = QwenVoiceCore;
 		};
+		5056B5A00E16FAB166C10141 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = ED55BB692FF8964B44B4CF30 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 35CB94E0DAE73742EC77E4F4;
+			remoteInfo = VocelloExactAcceleratorShaders;
+		};
 		551D18E711E19CFD2F19FC10 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = ED55BB692FF8964B44B4CF30 /* Project object */;
@@ -1228,6 +1237,13 @@
 			remoteGlobalIDString = 939725D6CC844653EA90F39E;
 			remoteInfo = QwenVoice;
 		};
+		DF1198EE81F0CC3BAF3DC4D3 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = ED55BB692FF8964B44B4CF30 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = AFEBC09E58E0B4D7F7466C32;
+			remoteInfo = VocelloExactShaders;
+		};
 		E025D9913E6E014D94C719BB /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = ED55BB692FF8964B44B4CF30 /* Project object */;
@@ -1311,6 +1327,8 @@
 			dstSubfolderSpec = 7;
 			files = (
 				303E7967EB77FB4CFA23B36F /* VocelloMetal4Shaders.bundle in Embed Dependencies */,
+				32AC442C1B3415A25E2FA652 /* VocelloExactShaders.bundle in Embed Dependencies */,
+				920D52D80C8BD90205A6A616 /* VocelloExactAcceleratorShaders.bundle in Embed Dependencies */,
 			);
 			name = "Embed Dependencies";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -3621,6 +3639,8 @@
 				5D728D00C3AC3E3DAE751D9B /* PBXTargetDependency */,
 				85DA3D0ED2A12FE49A7F0C8D /* PBXTargetDependency */,
 				6243328271E0C020D7304CE4 /* PBXTargetDependency */,
+				EF9B4A3DFDE1230651175A73 /* PBXTargetDependency */,
+				7B36085BE73A299B8332EAAD /* PBXTargetDependency */,
 			);
 			name = VocelloiOS;
 			packageProductDependencies = (
@@ -5058,6 +5078,11 @@
 			target = AFEBC09E58E0B4D7F7466C32 /* VocelloExactShaders */;
 			targetProxy = C123ABF1CB4C85A58DC88CA9 /* PBXContainerItemProxy */;
 		};
+		7B36085BE73A299B8332EAAD /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 35CB94E0DAE73742EC77E4F4 /* VocelloExactAcceleratorShaders */;
+			targetProxy = 5056B5A00E16FAB166C10141 /* PBXContainerItemProxy */;
+		};
 		7BF3CDAC68A5B6E32DB2A1E3 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = 8E4346491ECB9C6C678CD73F /* VocelloiOS */;
@@ -5167,6 +5192,11 @@
 			isa = PBXTargetDependency;
 			target = 35CB94E0DAE73742EC77E4F4 /* VocelloExactAcceleratorShaders */;
 			targetProxy = 35A723BAFE00A600D9C3D443 /* PBXContainerItemProxy */;
+		};
+		EF9B4A3DFDE1230651175A73 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = AFEBC09E58E0B4D7F7466C32 /* VocelloExactShaders */;
+			targetProxy = DF1198EE81F0CC3BAF3DC4D3 /* PBXContainerItemProxy */;
 		};
 		F8F0D0746AAF725537E1C439 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;

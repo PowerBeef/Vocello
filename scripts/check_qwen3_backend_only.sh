@@ -14,7 +14,7 @@ RETIRED_MLX_DIRS=(
   "Packages/VocelloQwen3Core/Sources/MLXAudioMark"
   "Packages/VocelloQwen3Core/Sources/MLXAudioTTS"
 )
-METAL4_ENGINE_PATH="$PROJECT_DIR/Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift"
+METAL4_ENGINE_PATH="$PROJECT_DIR/Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/ExactSynthesizer.swift"
 CONTRACT_PATH="$PROJECT_DIR/Sources/Resources/qwenvoice_contract.json"
 
 # Switch markers that would indicate a generic multi-model TTS surface; the
@@ -78,7 +78,7 @@ validate_tts_model_switch() {
   fi
   for marker in "${FORBIDDEN_SWITCH_MARKERS[@]}"; do
     if grep -qF -- "$marker" "$METAL4_ENGINE_PATH"; then
-      fail "generic TTS model switch marker remains in Metal4SpeechEngine.swift: $marker"
+      fail "generic TTS model switch marker remains in ${METAL4_ENGINE_PATH##*/}: $marker"
     fi
   done
 }

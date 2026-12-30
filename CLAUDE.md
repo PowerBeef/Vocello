@@ -53,14 +53,14 @@ explicit paths. Never stash or broadly stage.
   [one reference for every device](docs/reference/claude-takeover-plan.md#one-reference-for-every-chip). A
   GPU without them runs ordinary kernels that give the same bits. [Comparing fresh takes](docs/reference/telemetry-and-benchmarking.md#compare-shipped-321-with-current-metal)
   with signed 3.2.1 is the test. The CLI matches on one Mac, and so did a private build of the iPhone app on an
-  iPhone 17 Pro, both with their accelerators on and off. The Mac app runs the same engine. No other Mac or
+  iPhone 17 Pro, both with their accelerators on and off. Both apps run the same engine. No other Mac or
   iPhone has been compared. Results apply only to their commits and devices.
 - **Method.** Port whole MLX kernels, compiled ahead of time, into the exact path (`Exact*` in
   `VocelloMetal4Core`). Compare every operation with recorded 3.2.1 values, then let the path generate
   freely. Do not chase single values, tune the current path or build new QC detectors or corpora.
   4.0 is to ship the exact path, so make it faster, lighter and more stable without changing a sample.
-  The Mac app and the CLI run it. The iPhone app keeps the first Metal 4 path until the maintainer asks to
-  connect it. MLX's kernels ship compiled. The MLX library stays test-only.
+  Both apps and the CLI run it. No product runs the first Metal 4 path, which stays in the package. MLX's
+  kernels ship compiled. The MLX library stays test-only.
 - **Sources of truth, in order:** `Sources/` and `Packages/` → `project.yml` → `config/` contracts →
   `scripts/` → CI → this file and the reference rules → other prose. Fix conflicting active prose.
 - `config/public-product-facts.json` owns public claims, `project.yml` the build version, and
@@ -77,13 +77,12 @@ explicit paths. Never stash or broadly stage.
   separate engine process.
 - **Generation.** `StudioGenerationCoordinator` → `IOSSingleTakeGenerationExecutor` →
   `TTSEngineStore.generate` → `MLXTTSEngine` (a retained name) → `Metal4GenerationBridge` →
-  `Metal4SpeechEngineActor` → `ExactSynthesizer` on the Mac, `Metal4Qwen3Synthesizer` on the iPhone.
-  The bridge limits PCM, stages a WAV, applies AudioSeal (`0x56C0`) and `LIST`/`INFO` provenance, runs
-  Fast QC and checks cancellation before atomic publication. One slot everywhere. Stream each section.
-  Respect explicit opt-outs.
+  `Metal4SpeechEngineActor` → `ExactSynthesizer`. The bridge limits PCM, stages a WAV, applies AudioSeal
+  (`0x56C0`) and `LIST`/`INFO` provenance, runs Fast QC and checks cancellation before atomic publication.
+  One slot everywhere. Stream each section. Respect explicit opt-outs.
 - **Owned packages.** `Packages/VocelloMetal4Core` is the Swift and Metal 4 engine with an
   ahead-of-time `VocelloMetal4Shaders.bundle/default.metallib` and no external dependencies. The exact
-  path adds two bundles to the Mac app and the CLI. Never edit `ExactKernels/Upstream`.
+  path adds two bundles to every product. Never edit `ExactKernels/Upstream`.
   `Packages/VocelloQwen3Core` holds zero-MLX contracts, capabilities and clone-prompt manifests.
 - **Models.** `qwenvoice_contract.json` and `qwenvoice_production_model_catalog.json` pin sizes and
   SHA-256. Verify before atomic activation. See [model delivery](docs/reference/model-delivery.md).

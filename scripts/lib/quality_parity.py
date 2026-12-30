@@ -144,13 +144,12 @@ def probe_keys(mode: str, instrument: str, *, audio_only: bool = False) -> list[
     return sorted(keys)
 
 
-def evidence(record: dict, row: dict, wav: bytes, mode: str, *, phone: bool = False, audio_only: bool = False) -> dict:
+def evidence(record: dict, row: dict, wav: bytes, mode: str) -> dict:
     receipt, notes = record.get("requestReceipt") or {}, record.get("notes") or {}
     qc = record.get("audioQC") or {}
     provenance = ((record.get("summary") or {}).get("runEnvironment") or {}).get("runtimeDebugProvenance") or {}
     codes = (record.get("timingsMS") or {}).get("qwen_generated_code_count")
-    expected = probe_keys(mode, SWITCH, audio_only=audio_only) if phone else [SWITCH]
-    if (notes.get("metal4Parity") != "v1" or provenance.get("activeOverrideKeys") != expected
+    if (notes.get("metal4Parity") != "v1" or provenance.get("activeOverrideKeys") != [SWITCH]
             or notes.get("inferenceBackend") != "metal4" or notes.get("deviceClassForced") != "false"
             or not notes.get("deviceClass") or record.get("mode") != mode
             or record.get("finishReason") != "eos" or row.get("finishReason") != "eos"

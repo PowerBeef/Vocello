@@ -165,8 +165,8 @@ class EnduranceReportTests(unittest.TestCase):
         self.assertEqual([entry["total"] for entry in outstanding["partsMS"].values()], [0, 1, 2, 2])
         self.assertEqual(sum(group["totalUncoveredMS"] for group in groups.values()),
                          result["meanGapMS"] * result["adjacentDecodePairs"])
-        for field, invalid in (("encodeStartMS", 11), ("encodeStartMS", 19), ("encodeStartMS", True),
-                               ("waitEndMS", float("nan")), ("waitEndMS", 99)):
+        for field, invalid in (("encodeStartMS", 2.5), ("encodeStartMS", 19), ("encodeStartMS", True),
+                               ("waitEndMS", float("nan")), ("waitEndMS", 2.5)):
             parent = sequence[1 if field == "waitEndMS" else 2]
             with self.subTest(field=field), patch.dict(parent, {field: invalid}), self.assertRaises(ValueError):
                 report.submission_gaps(sequence)
@@ -174,6 +174,19 @@ class EnduranceReportTests(unittest.TestCase):
         result = report.submission_gaps(sequence)
         self.assertEqual(result["pairsWithoutHostBoundaries"], 1)
         self.assertNotIn("mimiOutstandingAtDecodeCommit", result["uncoveredByBoundary"])
+
+    def test_gap_breakdown_accepts_a_frame_encoded_while_the_last_one_runs(self) -> None:
+        # The exact engine keeps two frames in flight, so it waits for one after encoding the next.
+        def decode(encode, commit, start, end, wake):
+            return {"phase": "decode", "encodeStartMS": encode, "commitMS": commit, "gpuStartMS": start,
+                    "gpuEndMS": end, "waitEndMS": wake}
+
+        result = report.submission_gaps([decode(0, 1, 2, 10, 10.5), decode(3, 4, 10, 18, 20), decode(19, 21, 22, 30, 31)])
+        self.assertEqual(result["pairsWithoutHostBoundaries"], 0)
+        groups = result["uncoveredByBoundary"]
+        self.assertEqual(groups["other"]["totalUncoveredMS"], 0)
+        self.assertEqual([entry["total"] for entry in groups["decode"]["partsMS"].values()], [1, 0, 2, 1])
+        self.assertEqual(groups["decode"]["totalUncoveredMS"], 4)
 
     def test_rejects_paths_and_links_before_reading_evidence(self) -> None:
         run = "ios-engine-20261214-120000-1234abcd"

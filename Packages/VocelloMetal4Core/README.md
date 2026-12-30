@@ -2,7 +2,7 @@
 
 `VocelloMetal4Core` is Vocello's first-party, zero-dependency Swift 6 and Metal 4 inference engine for **Qwen3-TTS 12 Hz** on Apple Silicon (`macOS 26+` and `iOS 26+`, introduced for Vocello 4.0). It replaces the third-party MLX and C++ inference stack across Mac, the `vocello` command line, and iPhone/iPad while loading the exact same `PowerBeef02/*-hybrid-attn` safetensors checkpoints installed by Vocello 3.1 and 3.2.x.
 
-The package holds two complete engines with the same interface. `ExactSynthesizer` runs MLX's own kernels, compiled ahead of time, and gives the samples of 3.2.1 on a Mac with neural accelerators. On a GPU without them it follows their arithmetic in ordinary kernels, which so far an M6 and an A19 Pro with their accelerators switched off have confirmed. The Mac app and the CLI use this engine (see [Exact 3.2.1 kernels](#exact-321-kernels)). `Metal4Qwen3Synthesizer`, the first Metal 4 engine, runs in the iPhone app and is described next.
+The package holds two complete engines with the same interface. `ExactSynthesizer` runs MLX's own kernels, compiled ahead of time, and gives the samples of 3.2.1 on a Mac with neural accelerators. On a GPU without them it follows their arithmetic in ordinary kernels, which so far an M6 and an A19 Pro with their accelerators switched off have confirmed. Both apps and the CLI use this engine (see [Exact 3.2.1 kernels](#exact-321-kernels)). `Metal4Qwen3Synthesizer`, the first Metal 4 engine, runs in no product any more and is described next.
 
 ## Subsystems of the first engine
 
@@ -21,7 +21,7 @@ All five neural runtime stages execute directly on Metal 4 with IEEE-safe floati
 - **Weight mappings.** `MappedSafetensors` opens read-only `MAP_SHARED` mappings and wraps
   them with `MTLDevice.makeBuffer(bytesNoCopy:)`. Residency sets track GPU use. Compare clean
   file-backed pages, kernel process footprint and observed Metal allocations separately.
-- **Mimi decoder of the first engine.** The iPhone host selects `Metal4MimiDerivedWeightsCache` v2. It combines
+- **Mimi decoder of the first engine.** It can use `Metal4MimiDerivedWeightsCache` v2, which combines
   prepacked FP16 matrices with FP32 auxiliary tensors in a purgeable, backup-excluded file.
   Source artifacts stay unchanged. The package's standalone initializer defaults to FP32.
   The exact engine writes no such file.
@@ -43,8 +43,8 @@ from tokens and the voice, and `ExactGenerator` runs the whole loop from a seed 
 `ExactMimiDecoder` turns the codes into 24 kHz samples in FP32, `ExactSpeech` runs both together for a
 streamed take, and `ExactAudioSeal` adds the watermark to the finished reading. For a new Clone voice,
 `ExactSpeakerEncoder` and `ExactMimiEncoder` turn its sample into the speaker values and voice codes.
-`ExactSynthesizer` puts all of this behind the interface of `Metal4Qwen3Synthesizer`. The Mac app and the CLI
-load it and contain both shader bundles. The iPhone app contains neither.
+`ExactSynthesizer` puts all of this behind the interface of `Metal4Qwen3Synthesizer`. Both apps and the CLI
+load it and contain both shader bundles.
 
 - `ExactKernels/Upstream/` holds MLX's own MIT-licensed kernel sources from the mlx-swift revision
   that 3.2.1 pinned, with their licence. `expm1f.h` (BSD) and `cexpf.h` (Apache-2.0) carry the notices of other
@@ -62,8 +62,8 @@ load it and contain both shader bundles. The iPhone app contains neither.
   finish the check, the engine takes the ordinary kernels. The check has a queue of its own, because a queue that failed once
   takes no more work. `Metal4Runtime.allowsNeuralAccelerators` leaves the accelerators out for a comparison.
 - **Compilers of older GPUs.** An M6 accepts code that the compilers for M1 and M2 refuse, such as a structure with BF16
-  vectors in threadgroup memory. `testCompilersOfOlderGPUsAcceptEveryKernel` compiles `Base` for M1 to M4 with Apple's
-  `metal-tt` and asks for as many threads in a group as the test's GPU allows. It runs nothing there.
+  vectors in threadgroup memory. `testCompilersOfOlderGPUsAcceptEveryKernel` compiles `Base` for M1 to M4 and for
+  iPhones before the A19 with Apple's `metal-tt` and asks for as many threads in a group as the test's GPU allows. It runs nothing there.
 - **Group sizes.** For long rows MLX takes the largest group that the GPU allows, and in a sum the size decides the order.
   The port has the sizes of the reference, up to 1,024 threads. The more registers a kernel uses, the fewer threads an M1 or
   M2 allows by itself, while an M6 always allows 1,024. So `ExactKernelLibrary.pipeline` asks for the threads that a kernel

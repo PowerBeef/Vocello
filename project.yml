@@ -615,8 +615,7 @@ targets:
 
   # The kernels shipped 3.2.1 ran, compiled ahead of time with MLX's settings:
   # safe math and fast FP32 functions. The files MLX itself shipped precompiled
-  # switch to fast math in their own source. The Mac app and the CLI speak with
-  # these. The iPhone app does not have them yet.
+  # switch to fast math in their own source. Both apps and the CLI speak with these.
   VocelloExactShaders:
     type: bundle
     supportedDestinations: [iOS, macOS]
@@ -866,6 +865,16 @@ targets:
       - target: VocelloSharedPolicies
       - target: VocelloiOSPolicies
       - target: VocelloMetal4Shaders
+        link: false
+        codeSign: false
+        copy:
+          destination: resources
+      - target: VocelloExactShaders
+        link: false
+        codeSign: false
+        copy:
+          destination: resources
+      - target: VocelloExactAcceleratorShaders
         link: false
         codeSign: false
         copy:

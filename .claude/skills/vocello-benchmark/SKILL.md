@@ -17,10 +17,11 @@ A missing or incompatible baseline gives no delta. For local UI probes use `--no
 benchmark and perf, plus `--retain-result` for multi-run work. For kernel correctness use
 `scripts/dev.sh test --metal`. Those tests cannot establish performance.
 
-For R400-10 report delivery and final PCM identity separately from performance. Mac lanes measure the
-exact 3.2.1 path (`runtimeProfileSignature` `metal4-exact`), iPhone lanes the first Metal 4 path
-(`metal4-native`). Records of the two are not comparable. A chip without neural accelerators runs other
-kernels. `QWENVOICE_NEURAL_ACCELERATORS=off` measures them on this Mac, in runs that are never published.
+For R400-10 report delivery and final PCM identity separately from performance. All lanes measure the
+exact 3.2.1 path (`runtimeProfileSignature` `metal4-exact`). Records before December 28, 2026, or before
+December 30 on the iPhone, belong to the first Metal 4 path (`metal4-native`) and are not comparable. A chip
+without neural accelerators runs other kernels. `QWENVOICE_NEURAL_ACCELERATORS=off` measures them on this
+Mac, in runs that are never published.
 Keep absolute wall time and audio duration beside RTF. Unequal readings make
 timing exploratory. Separate engine first chunk from audible playback, sampled
 memory from lifetime bounds and CPU time from energy. Reuse compatible device

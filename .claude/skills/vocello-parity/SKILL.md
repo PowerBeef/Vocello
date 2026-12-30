@@ -78,7 +78,8 @@ become one rounding.
 - **Without accelerators.** `QWENVOICE_DEBUG=1 QWENVOICE_NEURAL_ACCELERATORS=off` makes the CLI run the kernels of a chip
   without them. The samples must stay those of signed 3.2.1 on this Mac. Compare both ways after every change to an `Exact*`
   file. What 3.2.1 chose on other chips (`MLX_METAL_GPU_ARCH`) is no reference any more.
-- **Compilers of older GPUs.** `xcrun metal-tt` compiles a library for a GPU by its name. The package test uses it for M1 to M4.
+- **Compilers of older GPUs.** `xcrun metal-tt` compiles a library for a GPU by its name. The package test uses it for M1 to M4
+  and for iPhones before the A19.
 - **Inputs.** Give the engine what 3.2.1 gave it. The app first replaced curly apostrophes and quotes
   and normalized the text (`SpokenTextPlanning.swift` at `v3.2.1`). Check token hashes before blaming
   a kernel.
@@ -107,11 +108,12 @@ become one rounding.
 - Keep failures. Seal finished evidence with `evidence.sha256`. Keep audio, prompts and transcripts local.
 - For Metal faults use the `using-metal-validation`, `using-gpucapture` and `using-gpudebug` skills.
   For kernels use `creating-metal4-shader-pipelines`.
-- The Mac app and the CLI run the exact path, so for them an exact match with 3.2.1 replaces the RF-57
-  screen of `docs/reference/qc.md`. Any other change of product samples still needs that screen.
+- Both apps and the CLI run the exact path. For the Mac app and the CLI the maintainer accepted an exact match
+  with 3.2.1 in place of the RF-57 screen of `docs/reference/qc.md`. Any other change of product samples
+  still needs that screen.
 - For delivered audio use `scripts/pcm_identity.py compare-release --session NEW_ID`, with the procedure in
   `docs/reference/telemetry-and-benchmarking.md`. Refusals count as outcomes. It needs a commit and takes the CLI, so
-  it covers the whole product path. The iPhone app still runs the first Metal 4 path.
+  it covers the whole product path of the Mac. For the iPhone compare takes of its app with the CLI of the same commit.
 
 ## When to stop
 

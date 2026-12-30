@@ -197,16 +197,10 @@ public enum NativeMemoryPolicyResolver {
     }
 
     /// The seconds of audio in the first part of a stream. The number of frames in a decoding step changes
-    /// the samples, so every Mac takes the steps of 3.2.1, whatever its memory. The iPhone takes longer ones.
-    static func effectiveStreamingInterval(
-        requested: Double?,
-        request: GenerationRequest,
-        as321: Bool = StreamChunkPolicy.keepsStepsOf321
-    ) -> Double {
-        let isBatch = request.batchTotal != nil
-        let least = isBatch ? 0.8 : as321 ? 0.4 : 0.6
-        guard let requested else { return least }
-        return as321 && !isBatch ? requested : max(requested, least)
+    /// the samples, so every device takes the steps that 3.2.1 took on a Mac with more than 10 GB. In 3.2.1
+    /// an iPhone and a smaller Mac took longer ones, and so could give other samples.
+    static func effectiveStreamingInterval(requested: Double?, request: GenerationRequest) -> Double {
+        request.batchTotal == nil ? requested ?? 0.4 : max(requested ?? 0, 0.8)
     }
 
     public static func cloneCacheCapacity(deviceClass: NativeDeviceMemoryClass = deviceClass()) -> Int {

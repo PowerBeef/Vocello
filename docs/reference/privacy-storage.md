@@ -57,7 +57,7 @@ Maintained macOS subtrees and preferences:
   for a later pass, except the deleted model's own blobs, which its delete reclaims at once. The
   older prepared-model overlay in `cache/native_mlx/prepared_models/` can remain on an
   upgraded install. The 4.0 actor reads the verified model directory directly.
-- **Metal 4 derived weights.** The Mac app and the CLI no longer write any. Earlier 4.0 development builds left
+- **Metal 4 derived weights.** No product writes any. Earlier 4.0 development builds left
   a Mimi decoder cache in `Vocello/DerivedWeights/` under the user Caches directory. It holds model-derived weights
   and can be deleted. See [decoder precision](mimi-codec-guide.md#source-precision-and-derived-weights).
 - `.qwenvoice-model-update.json` (RF-59) records which modes an earlier Vocello installed whose
@@ -220,8 +220,9 @@ Maintained iPhone subtrees:
   `.qwenvoice-components-v1/` content-addressed store. Model-visible component paths are regular
   hard links; deletion preserves blobs still live in another strict installed manifest and reclaims
   the rest (see the macOS entry for the protections). Legacy prepared-model data under
-  `cache/native_mlx/prepared_models/` stays excluded from backup. The Metal 4 decoder uses
-  the backup-excluded `Vocello/DerivedWeights/` folder in the app's Caches directory.
+  `cache/native_mlx/prepared_models/` stays excluded from backup. Earlier 4.0
+  builds left a decoder cache in the backup-excluded `Vocello/DerivedWeights/` folder of the app's Caches
+  directory. Nothing reads it any more, and iOS can remove it.
 - `ios_model_delivery_state.json` under `downloads/` is the atomic schema-v2 delivery ledger. It stores only privacy-safe identifiers, relative paths, receipts, retry counts, byte progress, and terminal state.
 - `downloads/staging/` is the only iPhone delivery staging tree; it holds durable delegate files plus per-model verified files, partials, and resume data, and hard links to the shared blobs a delivery reuses.
 - `diagnostics/model-downloads/` stores allowlisted local transfer/failure summaries, capped at 200 records and 5 MB (the same shared store as macOS). It excludes raw URLs, absolute paths, device identity, and user data.

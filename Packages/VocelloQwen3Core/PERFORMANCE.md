@@ -10,11 +10,11 @@ version of this document with `git show v3.2.1:Packages/VocelloQwen3Core/PERFORM
 
 | Symptom | First boundary to inspect | Distinction to preserve |
 | --- | --- | --- |
-| Slow load or wake | `MLXTTSEngine.ensureMetal4ModelLoaded` and `Metal4SpeechEngineActor.ensureLoaded` | Cold load, derived decoder-cache creation, resident reuse and wake are separate cases. |
-| Slow clone startup | `Metal4GenerationBridge.resolveClonePreparation` and `Metal4Qwen3Synthesizer.extractVoiceClonePrompt` | Cache hits bypass normalization. Transcript-backed prompts also encode reference codes. The [manifest](CLONE_ARTIFACT_FORMAT.md) describes a separate serialization contract. |
-| Late first audio | `Metal4Qwen3PromptAssembler`, Talker prefill, first decoder window, bridge chunk drain | First generated codes, first written PCM, preview delivery and audible playback are different timestamps. |
-| Throughput | `Metal4TalkerEngine` and `Metal4TalkerBatchSession` | Match text, seeds, row count, mode, hardware and thermal state. Single-take latency and aggregate throughput answer different questions. |
-| Large memory peaks | `MappedSafetensors`, `Metal4MimiDerivedWeightsCache` and `Metal4MemoryAllocatorBackend` | Compare process footprint, clean mappings and observed GPU allocations separately. |
+| Slow load or wake | `MLXTTSEngine.ensureMetal4ModelLoaded` and `Metal4SpeechEngineActor.ensureLoaded` | Cold load, resident reuse and wake are separate cases. |
+| Slow clone startup | `Metal4GenerationBridge.resolveClonePreparation` and `ExactSynthesizer.extractVoiceClonePrompt` | Cache hits bypass normalization. Transcript-backed prompts also encode reference codes. The [manifest](CLONE_ARTIFACT_FORMAT.md) describes a separate serialization contract. |
+| Late first audio | `ExactPrompt`, Talker prefill, first decoder window, bridge chunk drain | First generated codes, first written PCM, preview delivery and audible playback are different timestamps. |
+| Throughput | `ExactTalker`, `ExactPredictor` and `ExactSpeech` | Match text, seeds, row count, mode, hardware and thermal state. Single-take latency and aggregate throughput answer different questions. |
+| Large memory peaks | `MappedSafetensors`, `ExactMimiDecoder` and `Metal4MemoryAllocatorBackend` | Compare process footprint, clean mappings and observed GPU allocations separately. |
 | Long completion tail | `Metal4GenerationBridge.finalizeAndPublishStagedWAV` | Finishing the staged WAV, marking, Fast QC and atomic publication are part of a completed product take. |
 
 ## Contracts to protect

@@ -274,9 +274,9 @@ public enum VocelloQwen3StreamEvaluationPolicy: String, Codable, Hashable, Senda
 /// Explicit codec-frame schedule carried by every actor-owned request.
 ///
 /// The compatibility Qwen loop derives its first chunk from a 12.5-Hz interval.
-/// The mode and the platform give the length of the later ones. Keeping the exact
-/// frame counts in the request prevents an actor cutover from silently
-/// substituting a generic interval.
+/// The mode gives the length of the later ones. Keeping the exact frame counts in
+/// the request prevents an actor cutover from silently substituting a generic
+/// interval.
 public struct VocelloQwen3StreamChunkConfiguration: Codable, Hashable, Sendable {
     public let firstCodecFrames: Int
     public let laterCodecFrames: Int
@@ -305,18 +305,10 @@ public struct VocelloQwen3StreamChunkConfiguration: Codable, Hashable, Sendable 
         return Self(firstCodecFrames: first, laterCodecFrames: later, pendingFrameLimit: later)
     }
 
-    #if os(macOS)
-    static let keepsStepsOf321 = true
-    #else
-    static let keepsStepsOf321 = false
-    #endif
-
-    /// macOS keeps the steps of 3.2.1, where only a Built-in Voice's later chunks were as long as the
-    /// first. The iPhone engine doubles them for every mode.
-    static func laterFrames(
-        after first: Int, for mode: VocelloQwen3SynthesisMode, as321: Bool = keepsStepsOf321
-    ) -> Int {
-        as321 && mode == .customVoice ? first : first * 2
+    /// As in 3.2.1, a Built-in Voice's later chunks are as long as the first, those of the other modes
+    /// twice as long.
+    static func laterFrames(after first: Int, for mode: VocelloQwen3SynthesisMode) -> Int {
+        mode == .customVoice ? first : first * 2
     }
 
     public func validated(for mode: VocelloQwen3SynthesisMode) throws -> Self {

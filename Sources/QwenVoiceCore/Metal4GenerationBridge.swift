@@ -200,19 +200,9 @@ final class Metal4SynthesisDiagnostics: Sendable {
         #if VOCELLO_INTERNAL_DIAGNOSTICS && (!os(iOS) || QVOICE_DEVICE_DIAGNOSTICS)
         let env = environment ?? ProcessInfo.processInfo.environment
         compareSamples = RuntimeDebugGate.value(for: "QWENVOICE_METAL4_PARITY", environment: env) == "1"
-        let mode = RuntimeDebugGate.value(for: "QWENVOICE_METAL4_TIMING", environment: env)
-        if mode == "feedback" || mode == "counters" {
-            // Only the iPhone's engine has several parts to time inside a frame. A frame of the exact
-            // engine is one submission.
-            #if os(macOS)
-            let sampleFrames = false
-            #else
-            let sampleFrames = mode == "counters"
-            #endif
-            timing = Metal4SubmissionProfile(originUptime: clock.startUptimeSeconds, sampleFrames: sampleFrames)
-        } else {
-            timing = nil
-        }
+        // A frame is one submission, so it has no parts to time.
+        timing = RuntimeDebugGate.value(for: "QWENVOICE_METAL4_TIMING", environment: env) == "feedback"
+            ? Metal4SubmissionProfile(originUptime: clock.startUptimeSeconds, sampleFrames: false) : nil
         guard captureRequested || captureRejectedAudio else {
             runID = nil
             return
@@ -483,8 +473,8 @@ final class Metal4SynthesisDiagnostics: Sendable {
 /// pipeline (limiter, runaway-silence stop, atomic hidden staging WAV,
 /// pre-marking silence measurement `RF-53`, Metal 4 AudioSeal `0x56C0` +
 /// `WAVProvenanceChunk`, Fast QC gate, SHA-256 receipt) onto
-/// `Metal4SpeechEngineActor` for both single takes (`B = 1`) and Mac `16 GB+`
-/// continuous-batching runs (`B = 2..4`, `R400-05`).
+/// `Metal4SpeechEngineActor` for single takes and for batches, whose takes the
+/// engine speaks one after another.
 enum Metal4GenerationBridge {
     /// Reference-parity and experimental A/B options resolved once at the host
     /// boundary. Distribution iOS builds omit every environment read and fix
@@ -843,7 +833,7 @@ enum Metal4GenerationBridge {
         )
     }
 
-    /// The Mac's engine refuses a clip that it cannot use, for example one that is too short. The clip
+    /// The engine refuses a clip that it cannot use, for example one that is too short. The clip
     /// is then at fault, so people hear about the clip and not about an engine failure. Every other
     /// error keeps its type.
     static func voiceSampleError(_ error: any Error) -> any Error {
@@ -1417,8 +1407,8 @@ enum Metal4GenerationBridge {
                 )
             }
 
-            // Segment 0 streams live chunks into its staging WAV and preview sink
-            // while segments 1..<N run concurrently in the same GPU command buffer.
+            // Segment 0 streams live chunks into its staging WAV and preview sink.
+            // The engine speaks the others after it, without a preview.
             let seg0Item = items[0]
             let seg0Streams = seg0Item.synthesisRequest.streaming
             let seg0SuppressesPreview = !seg0Streams

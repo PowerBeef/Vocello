@@ -28,13 +28,13 @@ Narrative authority: [`docs/development-progress.md`](development-progress.md)
 
 **Progress on `R400-10` · 2026-12-30**
 
-**One reference for every chip.** 3.2.1 differed between chips, so on December 28, 2026 the maintainer made signed 3.2.1 with neural accelerators the reference for all devices. The exact path follows it. A GPU without accelerators runs ordinary kernels that give the same bits. The Mac app and the CLI run this path since December 28 and the iPhone app since December 30.
+**Paused on December 30, 2026** at the maintainer's request. To resume, run the UI tests of the iPhone app on the phone, because none has run since the app changed engines. Then test a real M1 to M4. The [checkpoint](development-progress.md#resume-now) has the steps.
 
-**It matches on a Mac and an iPhone.** With the accelerators on and off, `vocello` repeated all 196 signed recordings on an M6, and a private build of the iPhone app all 171 readings on an iPhone 17 Pro, in every mode and ten languages. The iPhone's GPU drops numbers below 2^-126, so the watermark's recurrent layers now avoid them. No older device has confirmed it.
+**One reference for every chip.** 3.2.1 differed between chips, so signed 3.2.1 with neural accelerators is the reference for all devices. A GPU without them runs ordinary kernels that give the same bits. Both apps and the CLI run this exact path.
 
-**Cost on that Mac.** Against 3.2.1: 22 percent less time, a quarter less GPU energy, a footprint of 174 to 188 MiB instead of 2,323 to 2,831, without the 2 GiB of model files. Without the accelerators a take needs 2 to 4 percent more time. See the [plan](reference/claude-takeover-plan.md).
+**It matches on a Mac and an iPhone.** With the accelerators on and off, `vocello` repeated all 196 signed recordings on an M6, and a private build of the iPhone app all 171 readings on an iPhone 17 Pro, in every mode and ten languages.
 
-**Remaining.** Speed, memory and battery use on the iPhone, and a real M1 to M4.
+**Cost.** On that Mac, against 3.2.1: 22 percent less time, a quarter less GPU energy, a footprint of 174 to 188 MiB instead of 2,323 to 2,831. On that iPhone, against the first Metal 4 path: 6 to 9 percent less time, 15 to 49 percent less footprint, 9 percent less battery energy in a long session. See the [plan](reference/claude-takeover-plan.md).
 
 **Maintainer decision.** When 4.0 is released. Keep 3.2.1 public.
 

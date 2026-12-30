@@ -1354,7 +1354,8 @@ check cannot establish parity across every language, mode or platform.
 For performance use compatible optimized Metal runs. Keep wall time, audio duration
 and delivery beside wall/audio RTF. A longer reading can improve RTF while increasing
 wait time. Distinguish first engine chunk, audible playback and file completion.
-CPU time, thermal state and memory cannot establish energy savings. The controlled
+CPU time, thermal state and memory cannot establish energy savings. On an iPhone compare long
+runs with its [battery gauge](ios-device-testing.md#battery-use-over-wi-fi). The controlled
 Mac gate uses `benchmarks/baselines/mac-gate-bench.json`. The legacy full matrix
 lacks modern provenance. Local GPU receipt exceptions do not relax timing pins.
 

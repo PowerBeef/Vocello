@@ -26,7 +26,7 @@ improve on its readings is out of scope. `config/roadmap.json` assigns the work,
 | 1. Record every operation | Done for one Clone request. The other modes needed no recording |
 | 2. Port kernels by family | Done for every mode. GPUs without neural accelerators have kernels that give the bits of those accelerators |
 | 3. Run freely | On this Mac every reading matches with its neural accelerators and without them, through the finished CLI. `compare-release` passed on `33c82646` with 22 of 22 delivered pairs. A private build of the iPhone app gave the same samples on an iPhone 17 Pro, also both ways. Older Macs and iPhones are **next** |
-| 4. Measure and decide | [Measured on this Mac](#cost-of-the-exact-path-on-the-mac): 22 percent less time and a quarter less GPU energy than 3.2.1, with about a fourteenth of its memory. With its accelerators off, this Mac needs 3 to 4 percent more time for a take. The maintainer chose the exact path for 4.0. The Mac app and the CLI run it since December 28 and the iPhone app since December 30. Its speed, memory and battery use on the iPhone are **next** |
+| 4. Measure and decide | [Measured on this Mac](#cost-of-the-exact-path-on-the-mac): 22 percent less time and a quarter less GPU energy than 3.2.1, with about a fourteenth of its memory. With its accelerators off, this Mac needs 3 to 4 percent more time for a take. The maintainer chose the exact path for 4.0. The Mac app and the CLI run it since December 28 and the iPhone app since December 30. [On an iPhone 17 Pro](#cost-of-the-exact-path-on-an-iphone) it takes 6 to 9 percent less time and 15 to 49 percent less memory than the first Metal 4 path. 3.2.1 has not been measured there with the same requests |
 
 | Part of the exact path | State |
 | --- | --- |
@@ -98,7 +98,41 @@ Built-in / Design / Clone:
 - The first take with a voice decodes its sample. On December 27 that took 69 ms for 2.5 seconds of voice and 1.5 seconds
   for 60. Later takes need less than 3 ms.
 - 27 takes in a row in each mode, every ninth stopped early, gave the same samples, constant buffers and steady times.
-- The iPhone was not measured.
+
+### Cost of the exact path on an iPhone
+
+Measured on December 30, 2026 on one iPhone 17 Pro with iOS 27.3.1 and the Speed models, inside the app, from the request to the
+checked file. Both builds are optimized: the app before the change (`0e3c3677`, first Metal 4 path) and after it (`1000c27b`, exact
+path with neural accelerators). Medians of ten warm takes for each engine and mode, in two rounds of opposite order. The phone was
+unplugged, and cool before every take. Built-in / Design / Clone:
+
+| | First Metal 4 path | Exact path |
+| --- | --- | --- |
+| Warm RTF | 0.441 / 0.445 / 0.447 | 0.416 / 0.406 / 0.407 |
+| First audio, ms | 484 / 458 / 523 | 301 / 296 / 314 |
+| First audio when the model has to load, s | 2.24 / 2.20 / 2.79 | 2.24 / 2.20 / 2.58 |
+| Live playback can start, s | 1.41 / 1.39 / 1.46 | 0.57 / 0.80 / 0.81 |
+| Peak footprint of a run, MiB | 369 / 367 / 247 | 188 / 211 / 211 |
+| CPU time per second of audio, ms | 17 / 17 / 18 | 66 / 63 / 64 |
+
+- All 60 counted takes of the exact path have the samples of signed 3.2.1.
+- It takes 6 to 9 percent less time for a second of audio than the first path and peaks 15 to 49 percent lower.
+- Twelve long takes in a row, 436 seconds of speech from a Built-in Voice, took 0.49 seconds of work for each second of audio in
+  both runs. The first path took 0.59 and 0.56. In 4 of the 12 takes behind the 0.59 the phone had up to 2 GiB more memory locked than
+  in the other run. Every run warmed the phone to the thermal state `fair` and no further. The last takes were the slowest, at 0.52 for the
+  exact path and 0.60 to 0.65 for the first.
+- In those runs the whole phone took 3.8 J from its battery for each second of audio, against 4.1 to 4.2 with the first path.
+  That is 9 percent less, with the screen and the radio included. At rest, with the app in front, the phone draws 0.3 W. See
+  [how it was read](ios-device-testing.md#battery-use-over-wi-fi). iOS gives no figure for the app alone, and the other modes
+  were not measured.
+- Its first audio needs 4 frames and that of the first path 7, which explains part of the gain. The playback row applies the start
+  rule of the app (`LivePreviewStartPolicy`) to the recorded arrival times. Nobody listened for it.
+- Loading a model takes 2.0 seconds instead of 0.3. The first path needed that time during its first take, so the first audio
+  comes no later.
+- During a take the phone locks 1.6 to 1.7 GiB more memory than before it, and 1.5 to 1.6 with the first path.
+- 3.2.1 was not measured with these requests. Its run of December 9 on an iPhone 17 Pro
+  (`ios-memory-qualification-20261209-064756-c3414917`) had a warm RTF of 0.51 to 0.57 and peaks of 2,321 to 3,638 MiB, with other
+  texts and iOS 27.2.1.
 
 ### Chips with and without neural accelerators
 
@@ -406,8 +440,9 @@ audio, RTF, footprint and energy.
 | One component cannot match | Decide whether to accept it with a stated tolerance and a quality screen |
 | Most components cannot match | Return to MLX and bring its memory use down, or drop the exact-sample goal |
 
-The Mac passed on December 28 and the samples of the iPhone 17 Pro, whose GPU is `applegpu_g18p`, on
-December 30. Older GPUs and OS versions before 26.2 have kernels of their own for the
+The Mac passed on December 28. On December 30 the iPhone 17 Pro, whose GPU is `applegpu_g18p`, gave the samples of
+3.2.1 with less time and memory than the first Metal 4 path needs. 3.2.1 has not been measured on it with the same
+requests. Older GPUs and OS versions before 26.2 have kernels of their own for the
 [one reference](#one-reference-for-every-chip), so state results per device class until each has been tested.
 
 ## Checkpoints that stop the work

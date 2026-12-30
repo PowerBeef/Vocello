@@ -109,10 +109,12 @@ Add `--json` to inspect `code` when the status is `blocked-toolchain-component`.
 A platform repair grants no permission to run Simulator builds, tests or UI automation. See
 [Apple's additional Xcode components guide](https://developer.apple.com/documentation/xcode/downloading-and-installing-additional-xcode-components).
 
-After an Xcode update the paired iPhone may also need UI automation allowed again: a lane that ends
-with "Timed out while enabling automation mode" before any test starts is fixed on the phone (accept
-its prompt, or turn on Settings → Developer → Enable UI Automation), not by a retry of the same
-build (observed after the Xcode 27.1 update, October 16).
+A lane can also end with "Timed out while enabling automation mode" before any test starts. XCTest
+waits one minute for the phone, and iOS may be asking its owner on the screen. It can follow an
+Xcode update (October 16), but not only that. Check that Settings → Developer → Enable UI Automation
+is on, keep the phone unlocked and in view, accept a prompt if one appears and start the lane again.
+From October 25 to December 11 this stopped 14 runs on 13 occasions, and a later run always got
+through.
 
 ## Device preparation
 
@@ -364,6 +366,23 @@ energy per valid second or exercise UI scheduling. Use real playback, pressure
 and recovery checks plus separately authorized energy collection on the same
 hardware. Keep the public floor unchanged until the full matrix and distribution
 requirements are satisfied.
+
+### Battery use over Wi-Fi
+
+iOS refuses an app its own energy account, but the phone's battery gauge can compare two builds. With
+the phone unplugged and on the local network, `idevicediagnostics -n ioregentry AppleSmartBattery`
+from libimobiledevice reads it in under a second and changes nothing. In `PowerTelemetryData`,
+`AccumulatedSystemLoad` adds up the power of the whole phone in mW once a second, and
+`SystemLoadAccumulatorCount` counts those seconds. New totals appear every 20 seconds with the phone's
+own `UpdateTime`. The change of the first divided by the change of the second is the mean power.
+
+- It covers the whole phone. Keep the screen, its brightness and the network the same for both builds.
+- Use runs of several minutes without a pause, at least two for each build in opposite order, and divide by
+  the seconds of finished audio. Single takes are too short.
+- The entry also holds serial numbers. Save only the fields named here.
+
+On December 30 two runs of the same build agreed within 1 percent. See the
+[result](claude-takeover-plan.md#cost-of-the-exact-path-on-an-iphone).
 
 ### Development-device preflight
 

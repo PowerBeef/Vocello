@@ -162,8 +162,9 @@ is a correctness failure.
 ### Sampling invariants
 
 The exact path follows 3.2.1: MLX's own sort and running sum, and one Threefry key split
-per draw. It refuses greedy, top-p and min-p requests, which no product sends. See its
-[cost](claude-takeover-plan.md#cost-of-the-exact-path-on-the-mac). No iPhone has been measured. The
+per draw. It refuses greedy, top-p and min-p requests, which no product sends. See its cost
+[on the Mac](claude-takeover-plan.md#cost-of-the-exact-path-on-the-mac) and
+[on an iPhone](claude-takeover-plan.md#cost-of-the-exact-path-on-an-iphone). The
 rest of this section describes the first Metal 4 path, which no product runs.
 
 Its Talker sampler uses Philox4x32-10 with counter

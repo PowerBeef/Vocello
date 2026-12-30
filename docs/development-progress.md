@@ -27,12 +27,16 @@ app and the CLI, accepted an exact match with 3.2.1 in place of the RF-57 screen
 neural accelerators the one reference for every device. On December 30, after the match on an iPhone, they asked to
 connect the iPhone app as well and to measure it there.
 
-- **Paused.** The maintainer paused the work on December 30, with everything committed. To resume, run the UI tests of the iPhone
-  app with the phone unlocked and in view: `scripts/ui_test.sh --lead-only ios smoke` with `--scenario background-warmup`, with
-  `--scenario foreground-exit`, then without a scenario. iOS stopped the only run that reached the phone before its first test
-  (`ios-xcui-smoke-20261230-203838-5e5eebd4`), so no UI test has run on this app since the change. Then install the ordinary build on
-  the phone, and correct the comments in `IOSMemorySnapshot.swift` and `IOSAppBootstrap.swift` that still give the memory peak of the
-  first Metal 4 path.
+- **Paused.** The maintainer paused the work on December 30. To resume, repeat the one UI test that a notification interrupted:
+  `scripts/ui_test.sh --lead-only ios smoke --scenario studio-layout`, with the phone unlocked and 24 GiB free on the Mac. Then
+  install the ordinary build on the phone, and correct the comments in `IOSMemorySnapshot.swift` and `IOSAppBootstrap.swift` that
+  still give the memory peak of the first Metal 4 path.
+- **UI tests on the iPhone.** On December 30, on `11c1ce65` and the iPhone 17 Pro with iOS 27.3.1, leaving the app during a warm-up
+  (`ios-xcui-smoke-20261230-225530-20a19040`) and during a take (`ios-xcui-smoke-20261230-225719-23ca75d5`) passed. The full run
+  (`ios-xcui-smoke-20261230-225835-e3e26d9a`) passed 3 of 4 tests: the main journey with its cancellation and memory pressure, record
+  then play, and the long-form project. The Studio layout test failed. The log shows a notification banner over the mode switch when
+  the test tapped Design, and the mode did not change. The run stays a failure. Its repeat did not start, because the Mac had too
+  little free space. No run left a new crash report.
 - **iPhone app.** It speaks through `ExactSynthesizer` and `ExactAudioSeal`, as the Mac app does. It carries their two
   shader bundles, 1.8 MB, and shows MLX's licence notice. The first Metal 4 path, which matched 0 of 22 delivered recordings,
   stays in the package and runs in no product.
@@ -130,7 +134,7 @@ connect the iPhone app as well and to measure it there.
 - **CI.** The last complete pass is [`105d8842`](https://github.com/PowerBeef/Vocello/actions/runs/52233724587). On
   [`b34ae356`](https://github.com/PowerBeef/Vocello/actions/runs/52632249384) every job that got a machine passed. In three
   attempts GitHub had no Mac for the deterministic macOS tests and the iOS compile. Reruns need explicit approval.
-- **Device.** The iPhone 17 Pro has the measuring build of `1000c27b`, without inputs or results. Install the ordinary build
+- **Device.** The iPhone 17 Pro has the build of the UI tests. Install the ordinary build
   before other work there. Reuse compatible device baselines.
 - **Open causes.** Korean omissions and Mandarin slowdown remain unexplained. See the
   [root cause classifications](reference/metal4-speech-root-causes.md) and the

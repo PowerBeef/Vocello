@@ -52,9 +52,9 @@ explicit paths. Never stash or broadly stage.
   try to improve on its readings. 3.2.1 differed between chips, so 3.2.1 with neural accelerators is the
   [one reference for every device](docs/reference/claude-takeover-plan.md#one-reference-for-every-chip). A
   GPU without them runs ordinary kernels that give the same bits. [Comparing fresh takes](docs/reference/telemetry-and-benchmarking.md#compare-shipped-321-with-current-metal)
-  with signed 3.2.1 is the test. The CLI matches on the one Mac compared, with its accelerators on and off, and
-  the Mac app runs the same engine. No iPhone and no older Mac has been compared. Results apply only to
-  their commits and devices.
+  with signed 3.2.1 is the test. The CLI matches on one Mac, and so did a private build of the iPhone app on an
+  iPhone 17 Pro, both with their accelerators on and off. The Mac app runs the same engine. No other Mac or
+  iPhone has been compared. Results apply only to their commits and devices.
 - **Method.** Port whole MLX kernels, compiled ahead of time, into the exact path (`Exact*` in
   `VocelloMetal4Core`). Compare every operation with recorded 3.2.1 values, then let the path generate
   freely. Do not chase single values, tune the current path or build new QC detectors or corpora.

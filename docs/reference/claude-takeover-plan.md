@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-29
+reviewed: 2026-12-30
 summary: Active plan and status for reaching 3.2.1 parity by porting whole MLX kernels into the Metal 4 engine, with the phases, remaining parts and open maintainer decisions.
 sourceOfTruth:
   - config/roadmap.json
@@ -20,13 +20,13 @@ improve on its readings is out of scope. `config/roadmap.json` assigns the work,
 
 ## Where the plan stands
 
-| Phase | Status on December 29, 2026 |
+| Phase | Status on December 30, 2026 |
 | --- | --- |
 | 0. Claude Code harness | Done. See the [setup](development-workflow.md#claude-code-setup-and-tool-routing) |
 | 1. Record every operation | Done for one Clone request. The other modes needed no recording |
 | 2. Port kernels by family | Done for every mode. GPUs without neural accelerators have kernels that give the bits of those accelerators |
-| 3. Run freely | On this Mac every reading matches with its neural accelerators and without them, through the finished CLI. `compare-release` passed on `19c75865`, which has the one reference, with 22 of 22 delivered pairs. The iPhone and older Macs are **next** |
-| 4. Measure and decide | [Measured on this Mac](#cost-of-the-exact-path-on-the-mac): 22 percent less time and a quarter less GPU energy than 3.2.1, with about a fourteenth of its memory. With its accelerators off, this Mac needs 3 to 4 percent more time for a take. The maintainer chose the exact path for 4.0, and the Mac app and the CLI run it. The iPhone remains |
+| 3. Run freely | On this Mac every reading matches with its neural accelerators and without them, through the finished CLI. `compare-release` passed on `33c82646` with 22 of 22 delivered pairs. A private build of the iPhone app gave the same samples on an iPhone 17 Pro, also both ways. Older Macs and iPhones are **next** |
+| 4. Measure and decide | [Measured on this Mac](#cost-of-the-exact-path-on-the-mac): 22 percent less time and a quarter less GPU energy than 3.2.1, with about a fourteenth of its memory. With its accelerators off, this Mac needs 3 to 4 percent more time for a take. The maintainer chose the exact path for 4.0, and the Mac app and the CLI run it. The iPhone app waits for the maintainer's word, and its speed is not measured |
 
 | Part of the exact path | State |
 | --- | --- |
@@ -50,8 +50,8 @@ improve on its readings is out of scope. `config/roadmap.json` assigns the work,
 | Requests, voices and progress of the product (`ExactSynthesizer`) | Match through the CLI, including refusals, and in six takes of the Mac app. Settings that 3.2.1 did not have are refused |
 
 "Matches" means bit for bit against recordings made on one Mac (`applegpu_g18g`), the
-[reference](#one-reference-for-every-chip) for every device. No other device has run it. The Mac app and the CLI
-run the exact path. The iPhone app runs the first Metal 4 path.
+[reference](#one-reference-for-every-chip) for every device. An iPhone 17 Pro has repeated them, and no other device has run it. The
+Mac app and the CLI run the exact path. The iPhone app runs the first Metal 4 path.
 
 ### Cost of the exact path on the Mac
 
@@ -157,8 +157,22 @@ cannot change the samples unnoticed. The size of a thread group decides the orde
 device. `QWENVOICE_NEURAL_ACCELERATORS=off` leaves them out in a debug run, and the telemetry records
 which kernels made a take.
 
-**Evidence, on this Mac only.** With the accelerators switched off, the finished CLI gave all 196 signed recordings of this Mac,
-72,504,557 samples, in every mode and ten languages. With them on, it gave the same.
+**Numbers below 2^-126.** The M6 keeps such FP32 numbers, as IEEE 754 says. The GPU of the iPhone 17 Pro takes them for zero, as
+inputs and as results. A number that small matters only when a sum lies exactly between two results. FP16 weights make that common,
+about one product in 2,000, and the gates of the watermark's recurrent layers close to below 2^-126. The first run on the iPhone
+differed there in 2 of 171 readings, by 1 in 0.3 percent of their samples. `vocello_exact_recur` now holds its numbers times 2^64 and
+rounds the smallest as the M6 does, so the behaviour of a GPU no longer matters there. It costs about 3 ms for a take of 20
+seconds on this Mac.
+
+**Evidence on this Mac.** With the accelerators switched off, the finished CLI gave all 196 signed recordings of this Mac,
+72,504,557 samples, in every mode and ten languages. With them on, it gave the same. Both were repeated after the change of the
+recurrent layers.
+
+**Evidence on an iPhone 17 Pro**, iOS 27.3.1, December 30. The iPhone app does not run this path, so a private build of it did, with the
+installed Speed models. It took 156 takes and the 15 segments of the long texts as single requests. All 171 had the samples of
+signed 3.2.1, 49,356,480 samples, with the accelerators on and again with them switched off, and the two requests that 3.2.1
+refused were refused. The engine recorded which kernels made each take. Of 27 maths functions over all 2^32 FP32 inputs, only
+`fast::tanh` differs apart from the rule above, and no exact kernel uses it.
 
 **Cost on the ordinary cores of this Mac**, through the finished CLI with the accelerators on and off. Medians of eight warm takes
 for each mode, in two rounds of opposite order. Built-in / Design / Clone:
@@ -190,12 +204,13 @@ accelerators, because it refuses them even for the M6, which runs them.
 
 What remains:
 
-1. **Test real devices.** A small test runs every maths function on all FP32 inputs and every kernel on fixed inputs, and compares
-   the hashes with this Mac's: first on the iPhone 17 Pro, then on a real M1 to M4 and an M5. Whatever differs is replaced by explicit
-   arithmetic.
-2. **Check the other built-in operations.** On the M6 `simd_sum` adds neighbours in a tree, and the SIMD-group matrix product
-   adds one fused product after the other. Both can be written out if a chip does them differently. The risk is in the maths
-   functions, and in the kernels that MLX compiled with fast math, where the compiler of each GPU picks the order.
+1. **Test older devices.** An M6 or A19 Pro without its accelerators is still that GPU. A real M1 to M4, an M5 and an iPhone 15 Pro
+   or 16 come next. On a Mac the CLI and the signed recordings are enough. If a take differs, compare the maths functions on all
+   FP32 inputs and find the stage, as on the iPhone. Whatever differs is replaced by explicit arithmetic.
+2. **Check the other built-in operations there.** On the M6 `simd_sum` adds neighbours in a tree, and the SIMD-group matrix product
+   adds one fused product after the other. The takes of the iPhone agree with that. Both can be written out if a chip does them
+   differently. The risk is in the maths functions, and in the kernels that MLX compiled with fast math, where the compiler of
+   each GPU picks the order.
 
 ### What the port has taught
 
@@ -375,7 +390,7 @@ the package, because the iPhone app still runs it.
 2. Match final PCM on the existing 24-request comparison, including refusals.
 3. Extend to all four paths and ten languages, then long-form joins.
 
-**Done when** `compare-release` reports identical samples and outcomes. It does on this Mac, last on `19c75865`. 3.2.1 stays
+**Done when** `compare-release` reports identical samples and outcomes. It does on this Mac, last on `33c82646`. 3.2.1 stays
 public and 4.0 stays on hold until the maintainer decides to release it.
 
 ### Phase 4. Measure the cost, then decide

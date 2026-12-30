@@ -26,15 +26,15 @@ Narrative authority: [`docs/development-progress.md`](development-progress.md)
 
 ### Open items in detail
 
-**Progress on `R400-10` · 2026-12-29**
+**Progress on `R400-10` · 2026-12-30**
 
 **One reference for every chip.** 3.2.1 differed between chips, so on December 28, 2026 the maintainer made signed 3.2.1 with neural accelerators the reference for all devices. The exact path of the Mac app and the CLI follows it. A GPU without accelerators runs ordinary kernels that give the same bits. The iPhone app keeps the first Metal 4 path.
 
-**Every recording matches on one Mac.** With the accelerators of an M6 on and off, `vocello` repeated all 196 signed recordings, in every mode and ten languages. The Mac app passed its UI smoke run, 17 of 17, and six of its takes match too. No older device or iPhone has confirmed it.
+**It matches on a Mac and an iPhone.** With the accelerators on and off, `vocello` repeated all 196 signed recordings on an M6, and a private build of the iPhone app all 171 readings on an iPhone 17 Pro, in every mode and ten languages. The iPhone's GPU drops numbers below 2^-126, so the watermark's recurrent layers now avoid them. No older device has confirmed it.
 
 **Cost on that Mac.** Against 3.2.1: 22 percent less time, a quarter less GPU energy, a footprint of 174 to 188 MiB instead of 2,323 to 2,831, without the 2 GiB of model files. Without the accelerators a take needs 2 to 4 percent more time. See the [plan](reference/claude-takeover-plan.md).
 
-**Remaining.** Real devices: an iPhone 17 Pro and an M1 to M4.
+**Remaining.** Speed and energy on the iPhone, and a real M1 to M4.
 
 **Maintainer decisions.** When the iPhone app follows, and when 4.0 is released. Keep 3.2.1 public.
 

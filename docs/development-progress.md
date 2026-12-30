@@ -17,7 +17,7 @@ then `0a63f634` (November 16 to 25), `3eeed981` (October 26 to November 15), `20
 
 ## Resume now
 
-### December 29, 2026 · Every Mac chip gets one reference, tested on one Mac
+### December 30, 2026 · The exact engine repeats 3.2.1 on an iPhone 17 Pro
 
 [R400-10](ROADMAP.md) is the sole objective: reproduce shipped 3.2.1 MLX speech sample for sample
 on native Metal 4 and keep the Metal 4 speed, memory and energy advantages. The reference includes
@@ -26,9 +26,17 @@ method is to port MLX's kernels whole. On December 28 the maintainer asked to co
 app and the CLI, accepted an exact match with 3.2.1 in place of the RF-57 screen for it, and made 3.2.1 with
 neural accelerators the one reference for every device.
 
+- **On a real iPhone.** A private build of the iPhone app ran the exact path on an iPhone 17 Pro with iOS 27.3.1 and the Speed
+  models. It gave the samples of signed 3.2.1 in 171 of 171 readings, 49,356,480 samples, with its neural accelerators on and again
+  with them switched off: 156 takes in every mode and ten languages and the 15 segments of the long texts. It refused the same two
+  requests. The product's iPhone app still runs the first Metal 4 path.
+- **What the iPhone found.** At first 2 of the 171 readings differed, by 1 in 0.3 percent of their samples. The GPU of this iPhone
+  takes FP32 numbers below 2^-126 for zero, and the M6 keeps them. In the recurrent layers of the watermark such a number can
+  decide how a sum rounds. Since `33c82646` these layers hold their numbers raised, which gives the bits of the M6 on both. Of 27
+  maths functions over every FP32 input only `fast::tanh` also differs, and no exact kernel uses it.
 - **Through the product.** `vocello` delivers the same samples as the signed 3.2.1 CLI in 196 of 196 recordings,
   72,504,557 samples, on this M6: every mode, ten languages, long texts with their segments and joined files, batches and
-  takes without streaming. It refuses the same requests for the same reasons.
+  takes without streaming. It refuses the same requests for the same reasons. The new watermark layers gave all of them again.
 - **In the Mac app.** On December 29 the full UI smoke run passed on `6da4aec2`, 17 of 17
   (`macos-xcui-smoke-20261229-235541-99c13794`), the first run of the app with this engine. Six of its takes have the samples of
   3.2.1, 4,932,480 samples: a designed voice and its clone against signed 3.2.1, and four long-form segments against a 3.2.1 built
@@ -42,12 +50,12 @@ neural accelerators the one reference for every device.
 - **M1 and M2.** Their compiler refused one of the new kernels, and this Mac could not show it. Apple's offline translator did.
   The kernel is changed, every kernel asks for the threads it needs in a group, and a package test now compiles all ordinary
   kernels for M1 to M4.
-- **Limits.** This M6 without its accelerators is still an M6. The maths functions of another GPU could round differently, so no
-  older Mac and no iPhone has confirmed anything yet. Six takes of the Mac app were compared. Each language has few readings.
-  Speed, memory and energy are measured on this Mac only.
-- **Next.** The iPhone 17 Pro and a real M1 to M4. The
+- **Limits.** Two GPUs have confirmed it, an M6 and the A19 Pro of one iPhone. Without their accelerators they are still those two
+  GPUs. Another one could round differently, and no M1 to M5 and no other iPhone has run it. Six takes of the Mac app were
+  compared. Each language has few readings. Speed, memory and energy are measured on this Mac only.
+- **Next.** The maintainer's word on the iPhone app, then its speed and memory with the exact path. After that a real M1 to M4. The
   [plan](reference/claude-takeover-plan.md#one-reference-for-every-chip) has the test for them.
-- **iPhone.** The app still runs the first Metal 4 path, which matched 0 of 22 delivered recordings. Its code paths, shaders
+- **iPhone app.** It still runs the first Metal 4 path, which matched 0 of 22 delivered recordings. Its code paths, shaders
   and samples did not change.
 - **Decisions the maintainer still holds.** When the iPhone app gets the exact path, and when 4.0 is released.
 - **Cost.** Through the finished CLI on this Mac, against signed 3.2.1: 22 to 23 percent less time (RTF 0.218 to 0.220), a
@@ -85,7 +93,7 @@ neural accelerators the one reference for every device.
 - **Product.** Keep 3.2.1 public and 4.0 on hold. Keep the seeds fixed. After a change to an `Exact*` file repeat the
   comparison under a new name, and follow RF-57 for any other change of product samples.
 - **Output check.** The [independent comparison](reference/telemetry-and-benchmarking.md#compare-shipped-321-with-current-metal)
-  passed on `19c75865` with signed 3.2.1 and the optimized CLI (`r400-10-exact-dec29-01`). All 22 delivered pairs have the
+  passed on `33c82646` with signed 3.2.1 and the optimized CLI (`r400-10-exact-dec30-01`). All 22 delivered pairs have the
   same samples, and each engine repeated itself in 8 of 8 repeats. Both refused the long Korean script twice, at the same
   segment and for the same Fast QC reason. The segment saved before has the same samples, and only 4.0 keeps an index
   beside it. The first Metal 4 path matched 0 of 22 there.
@@ -97,7 +105,7 @@ neural accelerators the one reference for every device.
   `r400-10-cache-dec28-01` (the watermark, the one-kernel draw and the cache growth), `r400-10-chips-dec28-01` (joined kernels compiled for older GPUs),
   `r400-10-product-dec28-01` (all recordings through the CLI), `r400-10-nine-dec28-01` (short prompts and 8 GB Macs), `r400-10-bench-dec28-01`
   (`vocello bench`), `r400-10-lengths-dec28-01` (short and long voices), `r400-10-encoder-dec28-01` (values inside the voice analysis), `r400-10-silence-dec28-01` (a silent window never stops a take),
-  `r400-10-speed-dec28-04` (speed, memory and energy of the finished CLI), `r400-10-emulate-dec28-01` (the accelerators' rounding on ordinary GPU cores), `r400-10-app-dec29-01` (takes of the Mac app), `r400-10-reference-dec29-01` (the one reference in the engine: checks of its kernels, recordings and speed with the accelerators on and off), `r400-10-f0-text-body-dec24-01` (saved arrays and the latest `metal.patch` and `mlx.patch`),
+  `r400-10-speed-dec28-04` (speed, memory and energy of the finished CLI), `r400-10-emulate-dec28-01` (the accelerators' rounding on ordinary GPU cores), `r400-10-app-dec29-01` (takes of the Mac app), `r400-10-iphone-dec29-01` (the iPhone 17 Pro: every recording, the maths functions and the source of the test app), `r400-10-reference-dec29-01` (the one reference in the engine: checks of its kernels, recordings and speed with the accelerators on and off), `r400-10-f0-text-body-dec24-01` (saved arrays and the latest `metal.patch` and `mlx.patch`),
   `r400-10-f0-three-dec24-01` (predictor control), `r400-10-f0-text-wide-dec24-01/wide.patch` and
   [both archive sets](reference/privacy-storage.md#safe-cleanup-and-recovery).
 - **Replay builds.** The two [warm slots](reference/development-workflow.md#private-replay-builds) use
@@ -107,7 +115,8 @@ neural accelerators the one reference for every device.
 - **CI.** The last complete pass is [`105d8842`](https://github.com/PowerBeef/Vocello/actions/runs/52233724587). On
   [`b34ae356`](https://github.com/PowerBeef/Vocello/actions/runs/52632249384) every job that got a machine passed. In three
   attempts GitHub had no Mac for the deterministic macOS tests and the iOS compile. Reruns need explicit approval.
-- **Device.** No phone is needed now. Reuse compatible device baselines.
+- **Device.** The iPhone 17 Pro has the ordinary development build again, without the inputs of the test. Reuse compatible device
+  baselines.
 - **Open causes.** Korean omissions and Mandarin slowdown remain unexplained. See the
   [root cause classifications](reference/metal4-speech-root-causes.md) and the
   [research review](reference/metal4-speech-diagnosis.md).

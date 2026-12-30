@@ -2,7 +2,7 @@
 
 `VocelloMetal4Core` is Vocello's first-party, zero-dependency Swift 6 and Metal 4 inference engine for **Qwen3-TTS 12 Hz** on Apple Silicon (`macOS 26+` and `iOS 26+`, introduced for Vocello 4.0). It replaces the third-party MLX and C++ inference stack across Mac, the `vocello` command line, and iPhone/iPad while loading the exact same `PowerBeef02/*-hybrid-attn` safetensors checkpoints installed by Vocello 3.1 and 3.2.x.
 
-The package holds two complete engines with the same interface. `ExactSynthesizer` runs MLX's own kernels, compiled ahead of time, and gives the samples of 3.2.1 on a Mac with neural accelerators. On a GPU without them it follows their arithmetic in ordinary kernels, which so far only an M6 with its accelerators switched off has confirmed. The Mac app and the CLI use this engine (see [Exact 3.2.1 kernels](#exact-321-kernels)). `Metal4Qwen3Synthesizer`, the first Metal 4 engine, runs in the iPhone app and is described next.
+The package holds two complete engines with the same interface. `ExactSynthesizer` runs MLX's own kernels, compiled ahead of time, and gives the samples of 3.2.1 on a Mac with neural accelerators. On a GPU without them it follows their arithmetic in ordinary kernels, which so far an M6 and an A19 Pro with their accelerators switched off have confirmed. The Mac app and the CLI use this engine (see [Exact 3.2.1 kernels](#exact-321-kernels)). `Metal4Qwen3Synthesizer`, the first Metal 4 engine, runs in the iPhone app and is described next.
 
 ## Subsystems of the first engine
 

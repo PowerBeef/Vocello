@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import unittest
 
@@ -15,6 +16,38 @@ def probe(**fields: object) -> dict[str, object]:
     }
     value.update(fields)
     return value
+
+
+class IOSCrashSnapshotTests(unittest.TestCase):
+    """The list of crash reports on the phone before and after a run."""
+
+    def snapshot(self, copy: str):
+        shell = UIFunctionShell(self)
+        shell.tool("xcrun", 'while (( $# )); do case "$1" in --destination) out="$2" ;; esac; shift; done\n' + copy)
+        completed = shell.run(
+            ("snapshot_ios_crashes",),
+            "device=fixture-device BUNDLE_ID_IOS=fixture.app\nsnapshot_ios_crashes \"$PWD/before\"\n",
+        )
+        hashes = shell.path / "before/hashes.txt"
+        return completed, hashes.read_text(encoding="utf-8") if hashes.exists() else None
+
+    def test_a_phone_without_a_crash_folder_has_no_crashes(self) -> None:
+        source = "Library/Caches/Vocello/diagnostics/crashes"
+        for message in (f"Failed to retrieve the file node for {source} (CoreDeviceError error 7000)",
+                        f"There is nothing at the path ?{source}? on the device. (CoreDeviceError error 7005)"):
+            with self.subTest(message=message):
+                completed, hashes = self.snapshot(f"echo {quote(message)} >&2; exit 1")
+                self.assertEqual((completed.returncode, hashes), (0, ""), completed.stderr)
+
+    def test_a_failed_transfer_is_not_an_empty_list(self) -> None:
+        completed, hashes = self.snapshot("echo timeout >&2; exit 1")
+        self.assertEqual((completed.returncode, hashes), (1, None))
+        self.assertIn("could not collect the iPhone crash snapshot", completed.stderr)
+
+    def test_each_report_gets_its_hash(self) -> None:
+        completed, hashes = self.snapshot('mkdir -p "$out/crashes"; printf report >"$out/crashes/one.ips"')
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(hashes, f"{hashlib.sha256(b'report').hexdigest()}  crashes/one.ips\n")
 
 
 class IOSUIPreflightTests(unittest.TestCase):

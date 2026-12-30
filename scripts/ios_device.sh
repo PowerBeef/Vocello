@@ -156,10 +156,7 @@ pull_app_crash_reports() {
   if ! xcrun devicectl device copy from --device "$dev" \
       --domain-type appDataContainer --domain-identifier "$BUNDLE_ID" \
       --source "$source" --destination "$dest/crashes" --timeout 30 --quiet >"$log" 2>&1; then
-    if grep -Fq "Failed to retrieve the file node for $source" "$log" \
-        && grep -Fq 'CoreDeviceError error 7000' "$log"; then
-      return 0
-    fi
+    if device_path_is_missing "$log" "$source"; then return 0; fi
     warn "could not collect iOS crash reports (see $log)"
     return 1
   fi

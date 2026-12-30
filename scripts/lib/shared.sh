@@ -78,6 +78,21 @@ validate_benchmark_label() {
     || die "--label must be an opaque 1-96 character ID using letters, digits, dot, underscore, or hyphen"
 }
 
+# Whether a failed `devicectl device copy from` says that PATH is not on the phone, in the words of
+# Xcode 27.3 or of earlier versions. Any other failure, such as a lost connection, must not pass for
+# an empty folder.
+device_path_is_missing() {
+  local log="$1" path="$2"
+  if grep -Fq "Failed to retrieve the file node for $path" "$log"; then
+    grep -Fq 'CoreDeviceError error 7000' "$log"
+  else
+    # The locale decides how the quotes around the path are printed.
+    local quote='[^[:alnum:]/._-]{1,3}'
+    grep -Eq "There is nothing at the path $quote$path$quote on the device" "$log" \
+      && grep -Fq 'CoreDeviceError error 7005' "$log"
+  fi
+}
+
 benchmark_nonce() {
   python3 -c 'import secrets; print(secrets.token_hex(4))'
 }

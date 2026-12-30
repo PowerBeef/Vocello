@@ -271,7 +271,8 @@ class WirelessBenchmarkTests(unittest.TestCase):
         source = "Library/Caches/Vocello/diagnostics/crashes"
         missing = f"Failed to retrieve the file node for {source}"
         code = "CoreDeviceError error 7000"
-        for reason, ok in (("", True), (f"{missing} ({code})", True),
+        since_27_3 = f"There is nothing at the path ?{source}? on the device. (CoreDeviceError error 7005)"
+        for reason, ok in (("", True), (f"{missing} ({code})", True), (since_27_3, True),
                            ("timeout", False), (missing, False), (code, False)):
             with self.subTest(reason=reason):
                 shell = LaneShell(self, "ios_device.sh")

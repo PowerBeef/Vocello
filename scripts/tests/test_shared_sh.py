@@ -35,6 +35,40 @@ class BenchmarkLabelTests(unittest.TestCase):
                 self.assertIn("--label", completed.stderr)
 
 
+class MissingDevicePathTests(unittest.TestCase):
+    PATH = "Library/Caches/Vocello/diagnostics/crashes"
+
+    def is_missing(self, message: str, locale: str = "C") -> bool:
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "pull.log"
+            log.write_text(message + "\n", encoding="utf-8")
+            completed = run_helper('device_path_is_missing "$1" "$2"', str(log), self.PATH,
+                                   env={**os.environ, "LC_ALL": locale})
+        self.assertIn(completed.returncode, (0, 1), completed.stderr)
+        return completed.returncode == 0
+
+    def test_both_wordings_of_devicectl_are_known(self) -> None:
+        old = f"ERROR: Failed to retrieve the file node for {self.PATH} (com.apple.dt.CoreDeviceError error 7000 (0x1B58))"
+        for locale in ("C", "en_US.UTF-8"):
+            self.assertTrue(self.is_missing(old, locale))
+            for before, after in ("??", "\u201c\u201d"):
+                with self.subTest(locale=locale, quotes=before + after):
+                    self.assertTrue(self.is_missing(
+                        f"ERROR: There is nothing at the path {before}{self.PATH}{after} on the device. "
+                        "(com.apple.dt.CoreDeviceError error 7005 (0x1B5D))", locale))
+
+    def test_every_other_failure_stays_a_failure(self) -> None:
+        new = f"There is nothing at the path ?{self.PATH}? on the device."
+        for message in ("", "timeout", f"Failed to retrieve the file node for {self.PATH}", new,
+                        "CoreDeviceError error 7000", "CoreDeviceError error 7005",
+                        f"{new} (CoreDeviceError error 7000)",
+                        f"Failed to retrieve the file node for {self.PATH} (CoreDeviceError error 7005)",
+                        "There is nothing at the path ?Library/Caches? on the device. (CoreDeviceError error 7005)",
+                        f"There is nothing at the path ?{self.PATH}/a? on the device. (CoreDeviceError error 7005)"):
+            with self.subTest(message=message):
+                self.assertFalse(self.is_missing(message))
+
+
 class HelperTests(unittest.TestCase):
     def test_nonce_is_eight_hex_characters(self) -> None:
         completed = run_helper("benchmark_nonce")

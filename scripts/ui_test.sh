@@ -1104,16 +1104,15 @@ PY
 }
 
 snapshot_ios_crashes() {
-  local destination="$1"
+  local destination="$1" source="Library/Caches/Vocello/diagnostics/crashes"
   rm -rf "$destination"
   mkdir -p "$destination"
   if ! xcrun devicectl device copy from --device "$device" \
       --domain-type appDataContainer --domain-identifier "$BUNDLE_ID_IOS" \
-      --source "Library/Caches/Vocello/diagnostics/crashes" \
+      --source "$source" \
       --destination "$destination/pull" --timeout 30 --quiet \
       >"$destination/pull.log" 2>&1; then
-    if grep -Fq 'Failed to retrieve the file node for Library/Caches/Vocello/diagnostics/crashes' "$destination/pull.log" \
-      && grep -Fq 'CoreDeviceError error 7000' "$destination/pull.log"; then
+    if device_path_is_missing "$destination/pull.log" "$source"; then
       : >"$destination/hashes.txt"
       return 0
     fi

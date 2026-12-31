@@ -494,10 +494,10 @@ is a typed request refusal.
 Both apps and the CLI speak through a path that reproduces 3.2.1's arithmetic for
 [R400-10](ROADMAP.md): the same request, model and seed give the samples of 3.2.1 on a Mac with neural accelerators, the
 [one reference for every chip](reference/claude-takeover-plan.md#one-reference-for-every-chip). A GPU without them runs
-ordinary kernels. One Mac and one iPhone have given the same bits both ways. Where the GPU's own `exp`, `sin` and similar functions give
+ordinary kernels. One Mac and one iPhone have given the same bits both ways, and an iPhone 14 Pro without accelerators gave them too. Where the GPU's own `exp`, `sin` and similar functions give
 other bits, as on an A16, the kernels compute them with
-[portable maths functions](reference/claude-takeover-plan.md#maths-functions-of-older-gpus). An A16 confirmed most of them, but its takes still differed. Since then the kernels leave no order
-of additions to the compiler. Only this Mac has run that version.
+[portable maths functions](reference/claude-takeover-plan.md#maths-functions-of-older-gpus). The kernels leave no order
+of additions to the compiler.
 `ExactSynthesizer` has the interface of `Metal4Qwen3Synthesizer`, the first Metal 4 path, which stays in the
 package and runs in no product. `ExactGenerator` builds the prompt of any mode with `ExactPrompt`, then runs
 `ExactTalker`, `ExactPredictor` and `ExactSampler` until the end token. It keeps BF16 activations and

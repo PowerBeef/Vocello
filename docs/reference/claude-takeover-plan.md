@@ -25,7 +25,7 @@ improve on its readings is out of scope. `config/roadmap.json` assigns the work,
 | 0. Claude Code harness | Done. See the [setup](development-workflow.md#claude-code-setup-and-tool-routing) |
 | 1. Record every operation | Done for one Clone request. The other modes needed no recording |
 | 2. Port kernels by family | Done for every mode. GPUs without neural accelerators have kernels that give the bits of those accelerators |
-| 3. Run freely | On this Mac every reading matches with its neural accelerators and without them, through the finished CLI. `compare-release` passed on `33c82646` with 22 of 22 delivered pairs. A private build of the iPhone app gave the same samples on an iPhone 17 Pro, also both ways. On an iPhone 14 Pro (A16) none matched, also with [portable maths functions](#maths-functions-of-older-gpus). Since then the kernels leave no order of sums to the compiler, and they give every sample on this Mac. The A16 has to confirm it **next** |
+| 3. Run freely | On this Mac every reading matches with its neural accelerators and without them, through the finished CLI. `compare-release` passed on `33c82646` with 22 of 22 delivered pairs. A private build of the iPhone app gave the same samples on an iPhone 17 Pro, also both ways. `compare-release` also passed on `16eca5a9`. An iPhone 14 Pro (A16) needed [portable maths functions and strict kernels](#maths-functions-of-older-gpus). With them its 16 takes match. **Next** are a real M1 or M2 and the other modes on an A16 |
 | 4. Measure and decide | [Measured on this Mac](#cost-of-the-exact-path-on-the-mac): 22 percent less time and a quarter less GPU energy than 3.2.1, with about a fourteenth of its memory. With its accelerators off, this Mac needs 3 to 4 percent more time for a take. The maintainer chose the exact path for 4.0. The Mac app and the CLI run it since December 28 and the iPhone app since December 30. [On an iPhone 17 Pro](#cost-of-the-exact-path-on-an-iphone) it takes 6 to 9 percent less time and 15 to 49 percent less memory than the first Metal 4 path. 3.2.1 has not been measured there with the same requests |
 
 | Part of the exact path | State |
@@ -149,7 +149,7 @@ accelerators and 17.3 as an M3/M4.
 | Mac with an M5 or newer, macOS 26.2 or later | Accelerators | Accelerators, after the [start check](#one-reference-for-every-chip) |
 | Mac with an M1 to M4, or an older macOS | Kernels of its own choice | Ordinary kernels with the arithmetic of the accelerators, and [portable maths functions](#maths-functions-of-older-gpus) if the GPU needs them, as M1 and M2 probably do. Not compared yet |
 | iPhone 17 family and newer, iOS 26.2 or later | Accelerators | Accelerators, after the [start check](#one-reference-for-every-chip) |
-| Older iPhones and iPads, or an older iOS | Kernels of its own choice | Ordinary kernels with the arithmetic of the accelerators, and [portable maths functions](#maths-functions-of-older-gpus) if the GPU needs them, as an A16 does. Not compared yet with these |
+| Older iPhones and iPads, or an older iOS | Kernels of its own choice | Ordinary kernels with the arithmetic of the accelerators, and [portable maths functions](#maths-functions-of-older-gpus) if the GPU needs them, as an A16 does. An iPhone 14 Pro gave 16 of 16 takes. The A17 Pro and A18 are not compared yet |
 
 Until December 28 the exact path followed 3.2.1 on the same kind of chip instead. The signed 3.2.1 CLI chose the kernels of
 another chip on this Mac when `MLX_METAL_GPU_ARCH` named it, and the exact path repeated 365 of 365 readings with those
@@ -254,7 +254,7 @@ on random numbers and 33 maths functions on every FP32 number. The M6 repeats al
   rounds differently, which no recorded kernel showed.
 - **Hidden cases.** The BF16 vector attention, the BF16 gates and the draw also call `exp`. Rounding hid the difference in the recorded uses.
 - **Other chips.** Apple's compiler builds for A14, A15, A16, M1 and M2 with one design (`agx2`), and for A17 Pro, M3 and later with another
-  (`agx3`), to which the A19 Pro and the M6 belong. So M1 and M2 probably differ as the A16 does. No M1 to M5, A17 Pro or A18 has run it.
+  (`agx3`), to which the A19 Pro and the M6 belong. So M1 and M2 probably need the same as the A16. No M1 to M5, A17 Pro or A18 has run it.
 
 **Portable maths functions.** `ExactMaths.h` computes these functions with sums, products and whole numbers, which every GPU computes in the
 same way, and gives the bits of the M6. The rules come from the results of the M6, for every input:
@@ -303,13 +303,14 @@ rotary step accept only widths that are powers of two, because there the divisio
 With the strict kernels the finished CLI gave all 196 signed recordings again on December 30, 72,504,557 samples, forced to use the portable
 functions and also with nothing set (`r400-10-strict-dec30-01`).
 
-**Not proven yet.** Only this Mac has run the strict kernels and the new `log`. An A16 has to confirm them. The speed on an older GPU is known only from
-the rented phone, about 1.4 seconds of work for each second of speech.
+**The A16 confirmed it.** A fourth run on December 31, with the kernels of `16eca5a9`, gave **16 of 16 takes** of signed 3.2.1, 5,239,680 samples.
+Every code and every row of the Talker's cache matched the M6. So did all 12 maths functions for every FP32 input, 29 of 29 cases of the strict
+kernels and 251 of 251 dispatches. MLX's own fast math, compiled on that phone, gave the digits of the M6 in only 8 of the 29 cases. The takes are Built-in Voices in ten
+languages. The phone needed about 1.45 seconds of work for each second of speech. Evidence for all four runs: `r400-10-farm-dec30-01`.
 
 What remains:
 
-1. **Repeat the test on an A16**, with every strict kernel in FP32, the quotients, the 251 dispatches, the 16 takes and a trace that names the
-   first step that differs.
+1. **Compare the other modes on an A16**: Voice Design, Voice Cloning with its voice analysis, and long texts.
 2. **Test the other devices.** A real M1 or M2 first, then an M3 or M4, an M5 and an iPhone 15 Pro or 16. On a Mac the CLI and the signed
    recordings are enough.
 

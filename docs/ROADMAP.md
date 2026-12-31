@@ -28,15 +28,7 @@ Narrative authority: [`docs/development-progress.md`](development-progress.md)
 
 **Progress on `R400-10` · 2026-12-30**
 
-**Paused on December 30, 2026** at the maintainer's request. The iPhone app has passed its UI smoke tests on the phone since it changed engines. What remains is a real M1 to M4. The [checkpoint](development-progress.md#resume-now) has the steps.
-
-**One reference for every chip.** 3.2.1 differed between chips, so signed 3.2.1 with neural accelerators is the reference for all devices. A GPU without them runs ordinary kernels that give the same bits. Both apps and the CLI run this exact path.
-
-**It matches on a Mac and an iPhone.** With the accelerators on and off, `vocello` repeated all 196 signed recordings on an M6, and a private build of the iPhone app all 171 readings on an iPhone 17 Pro, in every mode and ten languages.
-
-**Cost.** On that Mac, against 3.2.1: 22 percent less time, a quarter less GPU energy, a footprint of 174 to 188 MiB instead of 2,323 to 2,831. On that iPhone, against the first Metal 4 path: 6 to 9 percent less time, 15 to 49 percent less footprint, 9 percent less battery energy in a long session. See the [plan](reference/claude-takeover-plan.md).
-
-**Maintainer decision.** When 4.0 is released. Keep 3.2.1 public.
+December 30: an iPhone 14 Pro (A16, not supported) ran the exact engine on a rented device without errors, and 0 of 16 takes had the samples of 3.2.1. A second run repeated 251 recorded dispatches of the M6 there. 72 of 90 kernels match in every recorded use. The other 18 all call exp, sin, cos, log, tanh or pow, whose last bits differ on the A16. Sums, products, conversions and matrix products match. Apple's compiler counts M1 and M2 to the same GPU design, so they probably differ too. Next: write these functions out in arithmetic that all GPUs share, with the bits of the M6, then repeat the test on an A16 and on a real M1 or M2. The maintainer wants to lower the minimum iPhone in the next iOS release. The minimum has not changed.
 
 - **`R400-10`** (in-flight) — Match 3.2.1 output and retain Metal 4 performance on the same workload.
   gate: Compare independent generations with identical model files, text, voice or reference, settings and seed. For every supported device the reference is signed 3.2.1 on a Mac with neural accelerators, as the maintainer decided on December 28, 2026. Match the delivery or refusal outcome. For delivered speech, require identical sample rate, channel count, length and every final PCM sample, including complete joined recordings. Exclude file metadata. Similar scores, matching transcripts or replayed codes alone cannot establish parity. Preserve time to first audio, sustained generation speed, peak physical memory and energy efficiency against comparable optimized Metal 4 results on the same device. Report unverified cases and performance tradeoffs explicitly. MLX is the reference only.

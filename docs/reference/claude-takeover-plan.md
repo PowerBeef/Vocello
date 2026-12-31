@@ -25,7 +25,7 @@ improve on its readings is out of scope. `config/roadmap.json` assigns the work,
 | 0. Claude Code harness | Done. See the [setup](development-workflow.md#claude-code-setup-and-tool-routing) |
 | 1. Record every operation | Done for one Clone request. The other modes needed no recording |
 | 2. Port kernels by family | Done for every mode. GPUs without neural accelerators have kernels that give the bits of those accelerators |
-| 3. Run freely | On this Mac every reading matches with its neural accelerators and without them, through the finished CLI. `compare-release` passed on `33c82646` with 22 of 22 delivered pairs. A private build of the iPhone app gave the same samples on an iPhone 17 Pro, also both ways. Older Macs and iPhones are **next** |
+| 3. Run freely | On this Mac every reading matches with its neural accelerators and without them, through the finished CLI. `compare-release` passed on `33c82646` with 22 of 22 delivered pairs. A private build of the iPhone app gave the same samples on an iPhone 17 Pro, also both ways. On an iPhone 14 Pro (A16) none matched. Its [maths functions](#maths-functions-of-older-gpus) are **next** |
 | 4. Measure and decide | [Measured on this Mac](#cost-of-the-exact-path-on-the-mac): 22 percent less time and a quarter less GPU energy than 3.2.1, with about a fourteenth of its memory. With its accelerators off, this Mac needs 3 to 4 percent more time for a take. The maintainer chose the exact path for 4.0. The Mac app and the CLI run it since December 28 and the iPhone app since December 30. [On an iPhone 17 Pro](#cost-of-the-exact-path-on-an-iphone) it takes 6 to 9 percent less time and 15 to 49 percent less memory than the first Metal 4 path. 3.2.1 has not been measured there with the same requests |
 
 | Part of the exact path | State |
@@ -147,9 +147,9 @@ accelerators and 17.3 as an M3/M4.
 | Device | 3.2.1 | Exact path |
 | --- | --- | --- |
 | Mac with an M5 or newer, macOS 26.2 or later | Accelerators | Accelerators, after the [start check](#one-reference-for-every-chip) |
-| Mac with an M1 to M4, or an older macOS | Kernels of its own choice | Ordinary kernels with the arithmetic of the accelerators |
+| Mac with an M1 to M4, or an older macOS | Kernels of its own choice | Ordinary kernels with the arithmetic of the accelerators. Not compared yet, and M1 and M2 probably [differ](#maths-functions-of-older-gpus) |
 | iPhone 17 family and newer, iOS 26.2 or later | Accelerators | Accelerators, after the [start check](#one-reference-for-every-chip) |
-| Older iPhones and iPads, or an older iOS | Kernels of its own choice | Ordinary kernels with the arithmetic of the accelerators |
+| Older iPhones and iPads, or an older iOS | Kernels of its own choice | Ordinary kernels with the arithmetic of the accelerators. An A16 [differs](#maths-functions-of-older-gpus) |
 
 Until December 28 the exact path followed 3.2.1 on the same kind of chip instead. The signed 3.2.1 CLI chose the kernels of
 another chip on this Mac when `MLX_METAL_GPU_ARCH` named it, and the exact path repeated 365 of 365 readings with those
@@ -236,15 +236,37 @@ the quantized products, because it had BF16 vectors in a structure in threadgrou
 package test now compiles every kernel of the base library for M1 to M4 and for iPhones before the A19. The translator cannot judge the kernels that use the
 accelerators, because it refuses them even for the M6, which runs them.
 
+#### Maths functions of older GPUs
+
+On December 30 the maintainer had a private build of the iPhone app tested on a rented iPhone 14 Pro (A16, `applegpu_g15p`, iOS 27.0),
+which Vocello does not support. All 16 takes finished, and **none had the samples of 3.2.1**. All 16 had another length too, so the voice
+codes differ early. A second run repeated 251 recorded dispatches of the M6 there, each with the inputs of the M6, 118 single operations
+on random numbers and 33 maths functions on every FP32 number. The M6 repeats all of them.
+
+- **The cause is the maths functions.** `exp`, `exp2`, `sin`, `cos`, `log`, `tanh` and `pow` give other last bits on the A16, in the
+  fast and the precise form. On ordinary numbers 24 to 93 percent of the results of `exp`, `exp2`, `pow`, `sin` and `cos` differ, 14 to 49
+  percent of the logarithms of positive ones, and 3 percent for the precise `tanh`.
+- **It explains every kernel.** 72 of 90 kernels gave the bits of the M6 in every recorded use. The 18 others all call one of these functions:
+  the rotary tables, the attention (`exp`), the FP32 gates, the snake activation, the recurrent gates, the Fourier transform and the logarithm.
+  The convolutions match and only the sine after them differs.
+- **The rest is the same.** FP32 and BF16 sums, products, quotients and fused products, conversions, precise roots, `simd_sum`, the
+  quantized products and the matrix products match. Like the A19 Pro, the A16 takes numbers below 2^-126 for zero. A joined BF16 product and sum
+  rounds differently, which no recorded kernel showed.
+- **Hidden cases.** The BF16 vector attention, the BF16 gates and the draw also call `exp`. Rounding hid the difference in the recorded uses, so
+  they need the same change.
+- **Other chips.** Apple's compiler builds for A14, A15, A16, M1 and M2 with one design (`agx2`), and for A17 Pro, M3 and later with another
+  (`agx3`), to which the A19 Pro and the M6 belong. So M1 and M2 probably differ as the A16 does. No M1 to M5, A17 Pro or A18 has run it.
+- **The way to fix it.** Write these functions out in the arithmetic that all GPUs share, with the bits of the M6. For the `exp` family this
+  looks possible: on the M6 `exp2` depends only on the fraction of its input, in 12.6 million of 12.6 million comparisons, and the fast
+  `exp` is `exp2` of one rounded product, in 8.4 million of 8.4 million. The rules of `sin`, `cos`, `log` and `tanh` are not known yet. GPUs that already
+  give these bits can keep their own functions, so they lose no speed.
+
 What remains:
 
-1. **Test older devices.** An M6 or A19 Pro without its accelerators is still that GPU. A real M1 to M4, an M5 and an iPhone 15 Pro
-   or 16 come next. On a Mac the CLI and the signed recordings are enough. If a take differs, compare the maths functions on all
-   FP32 inputs and find the stage, as on the iPhone. Whatever differs is replaced by explicit arithmetic.
-2. **Check the other built-in operations there.** On the M6 `simd_sum` adds neighbours in a tree, and the SIMD-group matrix product
-   adds one fused product after the other. The takes of the iPhone agree with that. Both can be written out if a chip does them
-   differently. The risk is in the maths functions, and in the kernels that MLX compiled with fast math, where the compiler of
-   each GPU picks the order.
+1. **Write out the maths functions** and compare them with the M6 on every input that can occur. Then repeat the 251 dispatches and the takes
+   on an A16.
+2. **Test the other devices.** A real M1 or M2 first, then an M3 or M4, an M5 and an iPhone 15 Pro or 16. On a Mac the CLI and the signed
+   recordings are enough.
 
 ### What the port has taught
 

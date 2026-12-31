@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-29
+reviewed: 2026-12-30
 summary: Current resume checkpoint. config/roadmap.json owns open work, config/roadmap-archive.json holds finished work, and older checkpoints live in Git history.
 sourceOfTruth:
   - config/roadmap.json
@@ -17,7 +17,7 @@ then `0a63f634` (November 16 to 25), `3eeed981` (October 26 to November 15), `20
 
 ## Resume now
 
-### December 30, 2026 · The iPhone app runs the exact engine
+### December 30, 2026 · An A16 runs the exact engine, with other samples
 
 [R400-10](ROADMAP.md) is the sole objective: reproduce shipped 3.2.1 MLX speech sample for sample
 on native Metal 4 and keep the Metal 4 speed, memory and energy advantages. The reference includes
@@ -25,9 +25,17 @@ readings where 3.2.1 makes mistakes, because the maintainer treats 3.2.1 as the 
 method is to port MLX's kernels whole. On December 28 the maintainer asked to connect this path to the Mac
 app and the CLI, accepted an exact match with 3.2.1 in place of the RF-57 screen for it, and made 3.2.1 with
 neural accelerators the one reference for every device. On December 30, after the match on an iPhone, they asked to
-connect the iPhone app as well and to measure it there.
+connect the iPhone app as well and to measure it there. Later that day they had it tested on a rented iPhone 14 Pro, asked why its
+samples differ, and want to lower the minimum iPhone in the next iOS release. The minimum has not changed.
 
-- **Paused.** The maintainer paused the work on December 30, after the UI tests of the iPhone app. To resume, correct the comments
+- **iPhone 14 Pro.** The A16 is not a supported chip. The app worked there: model download, takes and History, about 1.4 seconds of work
+  for each second of speech and less than 200 MB at its peak. But 0 of 16 takes had the samples of 3.2.1. AWS signs the app
+  again without its raised memory limit, so speed and memory are exploratory.
+- **Why it differs.** Its `exp`, `sin`, `cos`, `log`, `tanh` and `pow` give other last bits. This explains all 18 of 90 kernels
+  that differ with the inputs of the M6. Sums, products, conversions and matrix products match. Apple's compiler counts the A16 to
+  the same design as **M1 and M2**, which Vocello supports and which have not been compared. See the
+  [plan](reference/claude-takeover-plan.md#maths-functions-of-older-gpus). Evidence: `r400-10-farm-dec30-01`, `run-1` and `run-2`.
+- **Still open from the iPhone app.** Correct the comments
   in `IOSMemorySnapshot.swift` and `IOSAppBootstrap.swift` that still give the memory peak of the first Metal 4 path.
 - **UI tests on the iPhone.** The seven tests of three smoke runs have passed on the changed app, on December 30 with `11c1ce65` and `49f2fee1`
   (documents only between them) and the iPhone 17 Pro with iOS 27.3.1. Leaving the app during a warm-up
@@ -56,7 +64,7 @@ connect the iPhone app as well and to measure it there.
   from the tagged source. The app keeps no project seed, and only a source build can speak a single segment with a chosen seed.
   That build first gave the samples of signed 3.2.1 for an ordinary take.
 - **One reference for every device.** 3.2.1 itself differed between chips. The engine makes the
-  choices of 3.2.1 with neural accelerators everywhere, and ordinary kernels give the bits of the accelerators on chips
+  choices of 3.2.1 with neural accelerators everywhere, and ordinary kernels follow the arithmetic of the accelerators on chips
   without them. With the accelerators of this M6 switched off, the finished CLI still gives all 196 signed recordings.
 - **Its cost.** With its accelerators off, this Mac needs 3 to 4 percent more time for a take. That is still 19 to 21 percent
   less than 3.2.1 needs with them.
@@ -64,11 +72,11 @@ connect the iPhone app as well and to measure it there.
   The kernel is changed, every kernel asks for the threads it needs in a group, and a package test now compiles all ordinary
   kernels for M1 to M4, and since December 30 for iPhones before the A19.
 - **Limits.** Two GPUs have confirmed it, an M6 and the A19 Pro of one iPhone. Without their accelerators they are still those two
-  GPUs. Another one could round differently, and no M1 to M5 and no other iPhone has run it. Six takes of the Mac app were
+  GPUs. The A16 differs, and no M1 to M5 has run it. Six takes of the Mac app were
   compared. Each language has few readings. Speed, memory and energy are measured on this Mac and
   that iPhone only.
-- **Next.** The steps under Paused, then a real M1 to M4. The
-  [plan](reference/claude-takeover-plan.md#one-reference-for-every-chip) has the test for them.
+- **Next.** Write out the maths functions in arithmetic that all GPUs share, with the bits of the M6, repeat the test on an A16, then a
+  real M1 or M2. The [plan](reference/claude-takeover-plan.md#maths-functions-of-older-gpus) has the steps.
 - **Decision the maintainer still holds.** When 4.0 is released.
 - **Cost.** Through the finished CLI on this Mac, against signed 3.2.1: 22 to 23 percent less time (RTF 0.218 to 0.220), a
   quarter less GPU energy, the first audio 24 to 45 percent sooner, and at the peak of a warm take 174 to 188 MiB instead of

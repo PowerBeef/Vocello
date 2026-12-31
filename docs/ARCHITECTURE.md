@@ -494,7 +494,8 @@ is a typed request refusal.
 Both apps and the CLI speak through a path that reproduces 3.2.1's arithmetic for
 [R400-10](ROADMAP.md): the same request, model and seed give the samples of 3.2.1 on a Mac with neural accelerators, the
 [one reference for every chip](reference/claude-takeover-plan.md#one-reference-for-every-chip). A GPU without them runs
-ordinary kernels that give the same bits. One Mac and one iPhone have confirmed both ways.
+ordinary kernels. One Mac and one iPhone have given the same bits both ways. An A16 does not yet, because its
+[maths functions](reference/claude-takeover-plan.md#maths-functions-of-older-gpus) differ, and M1 and M2 may not either.
 `ExactSynthesizer` has the interface of `Metal4Qwen3Synthesizer`, the first Metal 4 path, which stays in the
 package and runs in no product. `ExactGenerator` builds the prompt of any mode with `ExactPrompt`, then runs
 `ExactTalker`, `ExactPredictor` and `ExactSampler` until the end token. It keeps BF16 activations and

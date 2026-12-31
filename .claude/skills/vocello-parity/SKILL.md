@@ -78,6 +78,9 @@ become one rounding.
 - **Without accelerators.** `QWENVOICE_DEBUG=1 QWENVOICE_NEURAL_ACCELERATORS=off` makes the CLI run the kernels of a chip
   without them. The samples must stay those of signed 3.2.1 on this Mac. Compare both ways after every change to an `Exact*`
   file. What 3.2.1 chose on other chips (`MLX_METAL_GPU_ARCH`) is no reference any more.
+- **As an older GPU.** `QWENVOICE_DEBUG=1 QWENVOICE_GPU_MATHS=off` also replaces the GPU's own `exp`, `sin` and similar
+  functions by those of `ExactMaths.h`, which an A16 and probably an M1 or M2 need. Compare this way after every change to
+  a kernel that calls one. Parts of the comparison: `cli/parts.sh` in `r400-10-maths-dec30-01`.
 - **Compilers of older GPUs.** `xcrun metal-tt` compiles a library for a GPU by its name. The package test uses it for M1 to M4
   and for iPhones before the A19.
 - **Inputs.** Give the engine what 3.2.1 gave it. The app first replaced curly apostrophes and quotes

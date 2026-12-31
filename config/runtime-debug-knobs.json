@@ -28,7 +28,7 @@
       "gateRequired": true,
       "compileCondition": "VOCELLO_INTERNAL_DIAGNOSTICS",
       "releaseBehavior": "unavailable-without-internal-capability",
-      "purpose": "Isolated storage, catalog, sampler, streaming, lifecycle, and memory-policy diagnostics. Legacy MLX-only load-time and allocator knobs were retired with MLX in Vocello 4.0 (R400-07). QWENVOICE_MODEL_UPDATE_AUTOSTART=off (RF-59, 2026-11-13) keeps the Mac's model update from starting on its own after an app update from an earlier Vocello, so a UI test can see the update states before any download; any other value is the shipped behavior, which starts it on an unmetered network. QVOICE_IOS_SIMULATED_AVAILABLE_BYTES (RF-59, 2026-11-21) overrides the iPhone launch free-space probe in IOSModelUpdateAutoStartPolicy so XCUITests can exercise low-space Make Room without draining device storage. QVOICE_IOS_SEED_RETIRED_MODELS (RF-59, 2026-11-21) seeds contract-listed retired earlier-Vocello model folders into an explicitly isolated QVOICE_APP_SUPPORT_DIR (never the canonical root) when no model-update ledger exists yet, so physical-iPhone upgrade XCUITests can exercise the one-time Update prompt, Later persistence, and Make Room hermetically. QWENVOICE_NEURAL_ACCELERATORS=off (R400-10, 2026-12-29) makes the engine leave the GPU's neural accelerators alone, so that a device that has them can compare and time the kernels of those that do not. The samples must stay the same.",
+      "purpose": "Isolated storage, catalog, sampler, streaming, lifecycle, and memory-policy diagnostics. Legacy MLX-only load-time and allocator knobs were retired with MLX in Vocello 4.0 (R400-07). QWENVOICE_GPU_MATHS=off (R400-10, 2026-12-30) runs the kernels of a GPU whose own exp, sin and similar functions give other bits, without neural accelerators. QWENVOICE_MODEL_UPDATE_AUTOSTART=off (RF-59, 2026-11-13) keeps the Mac's model update from starting on its own after an app update from an earlier Vocello, so a UI test can see the update states before any download; any other value is the shipped behavior, which starts it on an unmetered network. QVOICE_IOS_SIMULATED_AVAILABLE_BYTES (RF-59, 2026-11-21) overrides the iPhone launch free-space probe in IOSModelUpdateAutoStartPolicy so XCUITests can exercise low-space Make Room without draining device storage. QVOICE_IOS_SEED_RETIRED_MODELS (RF-59, 2026-11-21) seeds contract-listed retired earlier-Vocello model folders into an explicitly isolated QVOICE_APP_SUPPORT_DIR (never the canonical root) when no model-update ledger exists yet, so physical-iPhone upgrade XCUITests can exercise the one-time Update prompt, Later persistence, and Make Room hermetically. QWENVOICE_NEURAL_ACCELERATORS=off (R400-10, 2026-12-29) makes the engine leave the GPU's neural accelerators alone, so that a device that has them can compare and time the kernels of those that do not. The samples must stay the same.",
       "keys": [
         "QVOICE_APP_SUPPORT_DIR",
         "QVOICE_DOWNLOAD_ENGINE_PROFILE",
@@ -53,6 +53,7 @@
         "QWENVOICE_DESIGN_MERGE_FORM",
         "QWENVOICE_ENGLISH_DICTION_REINFORCEMENT",
         "QWENVOICE_FORCE_MEMORY_CLASS",
+        "QWENVOICE_GPU_MATHS",
         "QWENVOICE_LIVE_PREVIEW_DIAGNOSTICS",
         "QWENVOICE_LIVE_PREVIEW_PREBUFFER_CHUNKS",
         "QWENVOICE_LIVE_PREVIEW_PREBUFFER_SECONDS",

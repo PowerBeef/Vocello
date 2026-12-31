@@ -4,6 +4,7 @@
 // Talker and predictor run them in BF16, the speech decoder in FP32.
 #include <metal_stdlib>
 #include "../Upstream/utils.h"
+#include "../ExactMaths.h"
 #include "../Upstream/unary_ops.h"
 #include "../Upstream/binary_ops.h"
 

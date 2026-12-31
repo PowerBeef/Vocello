@@ -52,6 +52,9 @@ the slot. Keep MLX out of the product and use signed 3.2.1 for independent compa
   order of a sum.
 - A product that 3.2.1 made on the neural accelerators needs two kernels with the same bits: MLX's own, and an ordinary one
   that adds by the rule in `ExactAddition.h`. Compare the two in a test.
+- The last bits of `exp`, `exp2`, `log`, `sin`, `cos`, `tanh` and `pow` depend on the GPU. A kernel in `ExactKernels/Base` that
+  calls one includes `ExactMaths.h` after `utils.h` and before MLX's other files. Add its name to
+  `testKernelsRunThePortableMathsFunctions`.
 - This Mac's compiler accepts code that the compilers for older GPUs refuse. `testCompilersOfOlderGPUsAcceptEveryKernel`
   compiles `Base` for M1 to M4 and for iPhones before the A19. Keep it passing. State in `ExactKernelLibrary.pipeline` how many threads a group needs if
   that is more than 256, because an M1 or M2 can allow fewer by itself.

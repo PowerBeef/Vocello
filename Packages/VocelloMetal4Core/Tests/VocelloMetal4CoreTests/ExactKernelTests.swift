@@ -280,7 +280,7 @@ final class ExactKernelTests: XCTestCase {
                 .sorted { $0.index < $1.index }
             if constants.isEmpty { return [(nil, try pipeline("Base#\(name)"))] }
             let switches = constants.count { $0.type == .bool }
-            return try (switches > 4 ? [0, 1 << switches - 1] : Array(0 ..< 1 << switches)).map { choice in
+            return try (switches > 5 ? [0, 1 << switches - 1] : Array(0 ..< 1 << switches)).map { choice in
                 var rest = choice, chosen: [ExactKernelLibrary.Constant] = []
                 let values = constants.map { constant in
                     var (type, value) = ("Int", "\(numbers[constant.index] ?? 0)")
@@ -359,6 +359,7 @@ final class ExactKernelTests: XCTestCase {
         """
         #include <metal_stdlib>
         #include "../Upstream/utils.h"
+        #include "../ExactMaths.h"
         #include "../Upstream/unary_ops.h"
 
         using namespace metal;
@@ -413,6 +414,7 @@ final class ExactKernelTests: XCTestCase {
         """,
         """
         #include "../Upstream/utils.h"
+        #include "../ExactMaths.h"
         #include "../Upstream/sort.h"
         #include "../Upstream/searchsorted.h"
         #include "../Upstream/reduce_utils.h"
@@ -549,21 +551,34 @@ final class ExactKernelTests: XCTestCase {
         return library
     }
 
-    /// With the accelerators where they can be used, then without.
+    /// The kernels of a GPU whose own maths functions give other bits than those of the reference.
     @MainActor
-    func bothPaths() throws -> [ExactKernelLibrary] {
-        let plain = try library(accelerator: false)
+    private func portableLibrary() throws -> ExactKernelLibrary {
+        let shared = try shared()
+        shared.runtime.allowsGPUMaths = false
+        defer { shared.runtime.allowsGPUMaths = true }
+        let library = try ExactKernelLibrary(runtime: shared.runtime, base: shared.base, accelerator: shared.accelerator)
+        XCTAssertTrue(library.usesPortableMaths)
+        // The kernels for the accelerators have no portable maths.
+        XCTAssertFalse(library.usesAccelerators)
+        return library
+    }
+
+    /// With the accelerators where they can be used, then without, and last with portable maths functions.
+    @MainActor
+    func everyPath() throws -> [ExactKernelLibrary] {
+        let others = [try library(accelerator: false), try portableLibrary()]
         do {
-            return [try library(accelerator: true), plain]
+            return [try library(accelerator: true)] + others
         } catch is XCTSkip {
-            return [plain]
+            return others
         }
     }
 
     /// With the accelerators where they can be used. Call it on its own, because an assertion such as
     /// `XCTUnwrap` reports the skip of a Mac without Metal 4 as a failure.
     @MainActor
-    func preferredPath() throws -> ExactKernelLibrary { try bothPaths()[0] }
+    func preferredPath() throws -> ExactKernelLibrary { try everyPath()[0] }
 
     /// The tolerances of the comparisons below cannot see another rounding. These digests come from the code
     /// that reproduced 3.2.1 on a Mac with neural accelerators, the reference for every GPU, with or without them.
@@ -571,7 +586,7 @@ final class ExactKernelTests: XCTestCase {
     private func checkDigests(
         _ digests: [UInt64], _ expected: [UInt64], _ library: ExactKernelLibrary, file: StaticString = #filePath, line: UInt = #line
     ) {
-        let path = library.usesAccelerators ? "with accelerators" : "without accelerators"
+        let path = library.usesAccelerators ? "with accelerators" : library.usesPortableMaths ? "with portable maths" : "without accelerators"
         XCTAssertEqual(digests, expected, "\(library.runtime.device.architecture.name) \(path)", file: file, line: line)
     }
 
@@ -742,16 +757,202 @@ final class ExactKernelTests: XCTestCase {
         // a check can be done before anyone waits for it.
         let runtime = try TestMetal4Runtime.make()
         XCTAssertTrue(try (0 ..< 3).contains { _ in
-            try !ExactKernelLibrary(
-                runtime: runtime, base: shared.base, accelerator: shared.accelerator, timeoutMS: 0
-            ).usesAccelerators
+            let library = try ExactKernelLibrary(
+                runtime: runtime, base: shared.base, accelerator: shared.accelerator, acceleratorTimeoutMS: 0
+            )
+            XCTAssertFalse(library.usesPortableMaths)
+            return !library.usesAccelerators
         })
         XCTAssertNoThrow(try runtime.requireIdle())
         // A comparison can leave good ones out.
         runtime.allowsNeuralAccelerators = false
-        XCTAssertFalse(try ExactKernelLibrary(runtime: runtime, base: shared.base, accelerator: shared.accelerator).usesAccelerators)
+        let without = try ExactKernelLibrary(runtime: runtime, base: shared.base, accelerator: shared.accelerator)
+        XCTAssertFalse(without.usesAccelerators)
+        XCTAssertFalse(without.usesPortableMaths)
         // A library without the check is a broken product.
         XCTAssertThrowsError(try ExactKernelLibrary(runtime: shared.runtime, base: shared.base, accelerator: shared.base))
+    }
+
+    // MARK: - Maths functions
+
+    /// Reads one number from every result of a function, for all 2^32 inputs, with the GPU's own function and with
+    /// the portable one. Numbers below 2^-126 count as zero, because GPUs differ there. Angles end at 2^21.
+    private static let everyResult = """
+    #include <metal_stdlib>
+    #include "../ExactMaths.h"
+    #undef exp
+    #undef exp2
+    #undef log
+    #undef sin
+    #undef cos
+    #undef tanh
+    #undef pow
+
+    METAL_FUNC uint2 mixed(float value, uint input) {
+        uint bits = metal::isnan(value) ? 0x7FC00000u : as_type<uint>(value);
+        if ((bits & 0x7F800000u) == 0) { bits &= 0x80000000u; }
+        uint2 h = uint2(bits, bits ^ 0x5BD1E995u) + input * uint2(0x9E3779B1u, 0x85EBCA77u);
+        h = (h ^ h >> 15) * uint2(0xC2B2AE3Du, 0x27D4EB2Fu);
+        return h ^ h >> 13;
+    }
+
+    kernel void every_result(
+        device metal::atomic_uint* sums [[buffer(0)]], constant uint& function [[buffer(1)]],
+        uint thread_index [[thread_position_in_grid]]) {
+        uint2 given = 0, portable = 0;
+        for (uint n = 0; n < 256; n++) {
+            const uint bits = thread_index * 256 + n;
+            const float x = as_type<float>(bits);
+            if ((bits & 0x7F800000u) == 0 && (bits & 0x7FFFFFu) != 0) { continue; }
+            if (function >= 3 && function <= 6 && !(metal::abs(x) < 0x1p21f)) { continue; }
+            float a, b;
+            switch (function) {
+                case 0: a = metal::fast::exp2(x); b = exact_portable_exp2(x); break;
+                case 1: a = metal::fast::exp(x); b = exact_portable_exp(x); break;
+                case 2: a = metal::precise::exp(x); b = exact_portable_precise_exp(x); break;
+                case 3: a = metal::fast::sin(x); b = exact_portable_sin(x); break;
+                case 4: a = metal::precise::sin(x); b = exact_portable_precise_sin(x); break;
+                case 5: a = metal::fast::cos(x); b = exact_portable_cos(x); break;
+                case 6: a = metal::precise::cos(x); b = exact_portable_cos(x); break;
+                case 7: a = metal::precise::tanh(x); b = exact_portable_tanh(x); break;
+                case 8: a = metal::precise::log(x); b = exact_portable_log(x); break;
+                case 9: a = metal::fast::pow(1e4f, x); b = exact_portable_pow(1e4f, x); break;
+                default: a = metal::fast::pow(1e6f, x); b = exact_portable_pow(1e6f, x); break;
+            }
+            given += mixed(a, bits);
+            portable += mixed(b, bits);
+        }
+        for (uint k = 0; k < 2; k++) {
+            metal::atomic_fetch_add_explicit(&sums[k], given[k], metal::memory_order_relaxed);
+            metal::atomic_fetch_add_explicit(&sums[2 + k], portable[k], metal::memory_order_relaxed);
+        }
+    }
+    """
+
+    /// The numbers come from the functions of an M6. The portable ones must give them on every GPU.
+    @MainActor
+    func testPortableMathsFunctionsGiveEveryBitOfTheReference() throws {
+        let expected: [(name: String, sum: UInt64)] = [
+            ("fast exp2", 8_558_664_082_015_205_479), ("fast exp", 10_228_545_394_321_210_206),
+            ("precise exp", 6_537_165_066_816_917_024), ("fast sin", 12_968_705_033_050_218_412),
+            ("precise sin", 11_612_856_055_259_266_430), ("fast cos", 6_253_140_803_112_032_670),
+            ("precise cos", 6_253_140_803_112_032_670), ("precise tanh", 7_411_225_762_557_855_950),
+            ("precise log", 12_108_691_555_815_483_363), ("pow of 10,000", 8_729_160_304_094_592_372),
+            ("pow of 1,000,000", 336_011_188_778_520_550),
+        ]
+        let runtime = try shared().runtime, usesOwn = try !library(accelerator: false).usesPortableMaths
+        var seen: Set<URL> = []
+        let source = try Self.expand(Self.everyResult, in: Self.kernels("Base"), &seen)
+        let state = try runtime.makePipeline(
+            named: "every_result", in: runtime.device.makeLibrary(source: source, options: Self.options), requiredThreads: 256
+        )
+        for (function, (name, sum)) in expected.enumerated() {
+            let sums = try runtime.makeSharedBuffer(copying: [UInt32](repeating: 0, count: 4))
+            let parameters = try ExactParameters(runtime)
+            let dispatch = try ExactDispatch(
+                state, [(1, try parameters.add(UInt32(function)))], threads: (1 << 24, 1, 1), per: (256, 1, 1)
+            )
+            try runtime.submitAndWait(temporaryBuffers: [sums, parameters.buffer]) { encoder, table in
+                dispatch.encode(encoder, table, [sums.gpuAddress])
+            }
+            let read = sums.read(2) as [UInt64]
+            XCTAssertEqual(read[1], sum, "\(name), portable")
+            if usesOwn { XCTAssertEqual(read[0], sum, "\(name) of this GPU") }
+        }
+    }
+
+    /// Functions with other bits would give other samples, so the engine leaves them out.
+    @MainActor
+    func testMathsFunctionsWithOtherBitsAreLeftOut() throws {
+        let shared = try shared()
+        guard try !library(accelerator: false).usesPortableMaths else {
+            throw XCTSkip("The maths functions of this GPU do not give the bits of the reference")
+        }
+        var seen: Set<URL> = []
+        let check = try Self.source(Self.kernels("Base").appendingPathComponent("ExactCheckMaths.metal"), &seen)
+        // One result in about a million, one function, a check that compares nothing and one that cannot be built.
+        for (rule, other) in [
+            ("exact_portable_tanh(curve),", "exact_portable_tanh(curve) + (i == 77777 ? 0x1p-20f : 0.0f),"),
+            ("exact_portable_pow(base, exponent)};", "metal::precise::pow(base, exponent)};"),
+            ("as_type<uint>(portable[f]), 1)", "as_type<uint>(portable[f]), 0)"),
+            ("max_total_threads_per_threadgroup(32)", "max_total_threads_per_threadgroup(16)"),
+        ] {
+            XCTAssertEqual(check.components(separatedBy: rule).count, 2, rule)
+            let changed = try shared.runtime.device.makeLibrary(
+                source: check.replacingOccurrences(of: rule, with: other), options: Self.options
+            )
+            let library = try ExactKernelLibrary(
+                runtime: shared.runtime, base: [changed] + shared.base, accelerator: shared.accelerator
+            )
+            XCTAssertTrue(library.usesPortableMaths, other)
+            XCTAssertFalse(library.usesAccelerators, other)
+            // Two kernels with maths functions and one without.
+            for name in ["vocello_exact_snake_table", "vocello_exact_swiglu", "vocello_exact_product"] {
+                XCTAssertNoThrow(try library.pipeline(name, name.hasSuffix("product") ? [.flag(0, false), .flag(1, true)] : [], threads: nil))
+            }
+        }
+        // So does a check that the GPU does not finish in time. See the test of the accelerators.
+        let runtime = try TestMetal4Runtime.make()
+        XCTAssertTrue(try (0 ..< 3).contains { _ in
+            try ExactKernelLibrary(runtime: runtime, base: shared.base, accelerator: [], mathsTimeoutMS: 0).usesPortableMaths
+        })
+        XCTAssertNoThrow(try runtime.requireIdle())
+        // A library without the check is a broken product.
+        XCTAssertThrowsError(try ExactKernelLibrary(runtime: shared.runtime, base: shared.accelerator, accelerator: []))
+    }
+
+    /// Where both kinds of functions give the same bits, a kernel that lost the portable ones passes every other test.
+    @MainActor
+    func testKernelsRunThePortableMathsFunctions() throws {
+        let shared = try shared()
+        let switched = shared.base.flatMap { library in
+            library.functionNames.filter { name in
+                library.makeFunction(name: name)?.functionConstantsDictionary.values.contains { $0.index == 1_000 } ?? false
+            }
+        }
+        let types = ["bfloat16", "float16", "float32"]
+        let ropes = ["rope", "rope_single", "rope_large", "rope_freqs", "rope_single_freqs", "rope_freqs_large"]
+        let expected = ropes.flatMap { kernel in types.map { "\(kernel)_\($0)" } } + [
+            "block_softmax_float32", "looped_softmax_float32", "fft_mem_1024_float_float2", "generate_bluestein_twiddles",
+            "sdpa_vector_bfloat16_t_128_128", "sdpa_vector_float_64_64", "sdpa_vector_2pass_1_bfloat16_t_128_128",
+            "sdpa_vector_2pass_2_bfloat16_t_128",
+        ] + [
+            "activate", "attention_bfloat16", "attention_float32", "convolve", "convolve_shared", "gelu", "inverse_frequencies",
+            "log_mel", "pad", "recur", "rotary_table", "rotary_table_float", "sample", "silu", "snake_table", "swiglu",
+            "swiglu_float", "upsample", "upsample_shared",
+        ].map { "vocello_exact_\($0)" }
+        XCTAssertEqual(switched.filter { !$0.hasPrefix("separate_") }.sorted(), expected.sorted())
+
+        // The engine sets the switch: a changed portable function shows, and only where the engine asks for these.
+        var seen: Set<URL> = []
+        let rule = "exponent == 1.0f ? base : exact_portable_exp2"
+        let source = try Self.source(Self.kernels("Base").appendingPathComponent("ExactLayers.metal"), &seen)
+        XCTAssertEqual(source.components(separatedBy: rule).count, 2)
+        let changed = try shared.runtime.device.makeLibrary(
+            source: source.replacingOccurrences(of: rule, with: "exponent == 1.0f ? base : 2.0f * exact_portable_exp2"),
+            options: Self.options
+        )
+        func frequencies(gpuMaths: Bool, _ base: [any MTLLibrary]) throws -> [Float] {
+            let runtime = shared.runtime
+            runtime.allowsGPUMaths = gpuMaths
+            defer { runtime.allowsGPUMaths = true }
+            let library = try ExactKernelLibrary(runtime: runtime, base: base, accelerator: [])
+            let output = try runtime.makeSharedBuffer(byteCount: 64 * 4), parameters = try ExactParameters(runtime)
+            let dispatch = try ExactDispatch(
+                library.pipeline("vocello_exact_inverse_frequencies"),
+                [(1, try parameters.add(Float(1_000_000))), (2, try parameters.add(UInt32(64)))], threads: (64, 1, 1), per: (64, 1, 1)
+            )
+            try runtime.submitAndWait(temporaryBuffers: [output, parameters.buffer]) { encoder, table in
+                dispatch.encode(encoder, table, [output.gpuAddress])
+            }
+            return output.read(64)
+        }
+        let reference = try frequencies(gpuMaths: false, shared.base)
+        XCTAssertEqual(reference.first, 1)
+        XCTAssertEqual(try frequencies(gpuMaths: false, [changed] + shared.base), reference.map { $0 / 2 })
+        if try !library(accelerator: false).usesPortableMaths {
+            XCTAssertEqual(try frequencies(gpuMaths: true, [changed] + shared.base), reference)
+        }
     }
 
     @MainActor
@@ -800,7 +1001,7 @@ final class ExactKernelTests: XCTestCase {
 
     @MainActor
     func testDenseProductsAreTheSameWithoutAccelerators() throws {
-        let both = try bothPaths()
+        let paths = try everyPath()
         var noise = Noise(52), seen: Set<String> = []
         for (rows, inputs, outputs, biased, transposed) in [
             (100, 1_024, 4_096, true, true), (800, 1_152, 96, false, true), (300, 513, 128, false, false),
@@ -808,7 +1009,7 @@ final class ExactKernelTests: XCTestCase {
             (37, 1_152, 96, true, true), (70, 4_096, 1_024, true, true), (200, 513, 128, false, false), (264, 24_576, 768, false, true),
         ] {
             let x = noise.spread(rows * inputs), weight = noise.spread(outputs * inputs), bias = noise.spread(outputs)
-            let results = try both.map {
+            let results = try paths.map {
                 try multiply(
                     $0, rows: rows, inputs: inputs, outputs: outputs, x: x, weight: weight, bias: biased ? bias : nil,
                     transposed: transposed
@@ -816,7 +1017,7 @@ final class ExactKernelTests: XCTestCase {
             }
             let choice = try Rules.denseProduct(rows: rows, inputs: inputs, outputs: outputs), part = choice.parts(of: inputs).size
             seen.insert("\(choice)")
-            XCTAssertTrue(results[0] == results[both.count - 1], "\(choice) \(rows)x\(inputs)x\(outputs)")
+            XCTAssertTrue(results.allSatisfy { $0 == results[0] }, "\(choice) \(rows)x\(inputs)x\(outputs)")
             for row in [0, rows / 2, rows - 1] {
                 for output in stride(from: row % 7, to: outputs, by: 13) {
                     let sum = Self.sum(
@@ -925,7 +1126,7 @@ final class ExactKernelTests: XCTestCase {
 
     @MainActor
     func testDecoderProductsComputeTheProduct() throws {
-        for library in try bothPaths() {
+        for library in try everyPath() {
             var seen = Set<String>()
             for (rows, inputs, outputs, biased) in [
                 (1, 1_024, 512, true), (1, 512, 1_024, false), (3, 512, 1_024, false), (25, 1_024, 512, true),
@@ -961,7 +1162,7 @@ final class ExactKernelTests: XCTestCase {
     /// product. These values round, so another kernel or row block would show.
     @MainActor
     func testTiledProductsMatchTheWholeProduct() throws {
-        for library in try bothPaths() {
+        for library in try everyPath() {
             for (rows, inputs, outputs, tile) in [(600, 512, 2_048, 256), (800, 1_152, 96, 256), (1_300, 1_152, 96, 128)] {
                 let choice = try Rules.denseProduct(rows: rows, inputs: inputs, outputs: outputs)
                 var noise = Noise(3)
@@ -1308,7 +1509,7 @@ final class ExactKernelTests: XCTestCase {
     /// The recorded 3.2.1 requests, which are private, are the evidence of parity.
     @MainActor
     func testWatermarkFollowsTheProductEngine() async throws {
-        for library in try bothPaths() {
+        for library in try everyPath() {
             checkDigests([try await checkWatermarkFollowsTheProductEngine(library)], [11_577_016_217_784_719_554], library)
         }
     }
@@ -1411,7 +1612,7 @@ final class ExactKernelTests: XCTestCase {
 
     @MainActor
     func testVoiceAnalysisSumsFollowTheirFormulas() throws {
-        for library in try bothPaths() { try checkVoiceAnalysisSums(library) }
+        for library in try everyPath() { try checkVoiceAnalysisSums(library) }
     }
 
     @MainActor
@@ -1494,7 +1695,7 @@ final class ExactKernelTests: XCTestCase {
     /// which are private, are the evidence of parity.
     @MainActor
     func testSpeakerEncoderFollowsTheProductEngine() async throws {
-        for library in try bothPaths() {
+        for library in try everyPath() {
             checkDigests(try await checkSpeakerEncoderFollowsTheProductEngine(library), [
                 15_651_584_788_425_936_565, 15_379_273_744_348_471_709, 7_938_424_638_562_313_754,
             ], library)
@@ -1598,7 +1799,7 @@ final class ExactKernelTests: XCTestCase {
 
     @MainActor
     func testSpeechEncoderFollowsTheProductEngine() async throws {
-        for library in try bothPaths() {
+        for library in try everyPath() {
             checkDigests(try await checkSpeechEncoderFollowsTheProductEngine(library), [
                 14_784_594_240_374_777_773, 1_400_500_102_621_235_414,
             ], library)
@@ -1741,7 +1942,7 @@ final class ExactKernelTests: XCTestCase {
     @MainActor
     func testJoinedUpsamplingsMatchTheirSeparateSteps() throws {
         var passes: Set<Bool> = [], digests: Set<UInt64> = []
-        for library in try bothPaths() {
+        for library in try everyPath() {
             var noise = Noise(43), digest: UInt64 = 0xCBF2_9CE4_8422_2325
             let spare = try library.runtime.makeSharedBuffer(byteCount: 8 << 20)
             for (inputs, outputs, taps, step) in [
@@ -1970,7 +2171,7 @@ final class ExactKernelTests: XCTestCase {
     /// The recorded 3.2.1 requests, which are private, are the evidence of parity.
     @MainActor
     func testDecoderStepsCarryTheirState() throws {
-        for library in try bothPaths() {
+        for library in try everyPath() {
             checkDigests([try checkDecoderStepsCarryTheirState(library)], [9_563_138_260_588_341_320], library)
         }
     }
@@ -2031,7 +2232,7 @@ final class ExactKernelTests: XCTestCase {
     /// Without streaming, a voice sample and its take are decoded as one list.
     @MainActor
     func testDecoderTakesAWholeListInFixedSteps() async throws {
-        for library in try bothPaths() { try await checkDecoderTakesAWholeList(library) }
+        for library in try everyPath() { try await checkDecoderTakesAWholeList(library) }
     }
 
     @MainActor
@@ -2112,7 +2313,7 @@ final class ExactKernelTests: XCTestCase {
     /// A take after a known voice sounds as if the sample had been decoded again.
     @MainActor
     func testDecoderKeepsRecentVoices() async throws {
-        for library in try bothPaths() { try await checkDecoderKeepsRecentVoices(library) }
+        for library in try everyPath() { try await checkDecoderKeepsRecentVoices(library) }
     }
 
     @MainActor
@@ -2313,7 +2514,7 @@ final class ExactKernelTests: XCTestCase {
     /// on GPU timing, so this cannot be relied on to find one.
     @MainActor
     func testTalkerFollowsTheFP32EngineAndCacheGrowthChangesNothing() throws {
-        for library in try bothPaths() { checkDigests([try checkTalker(library)], [1_577_325_743_316_644_410], library) }
+        for library in try everyPath() { checkDigests([try checkTalker(library)], [1_577_325_743_316_644_410], library) }
     }
 
     /// Returns a digest of every score and state.
@@ -2363,7 +2564,7 @@ final class ExactKernelTests: XCTestCase {
     @MainActor
     func testTalkerContinuesPastTheLimitOfOnePass() throws {
         let prompt = 4_093, count = prompt + 6
-        for library in try bothPaths() {
+        for library in try everyPath() {
             let engine = try talkerEngine(library.runtime), hidden = engine.configuration.hiddenSize
             let heads = engine.configuration
             XCTAssertEqual(
@@ -3021,7 +3222,7 @@ final class ExactKernelTests: XCTestCase {
     /// the FP32 engine within BF16 error.
     @MainActor
     func testPromptPlacesAndAddsEveryRow() throws {
-        for library in try bothPaths() {
+        for library in try everyPath() {
             checkDigests([
                 try checkPrompt(library, text: 40, route: .split(partitions: 8)),
                 try checkPrompt(library, text: 520, route: .accelerated(rowBlock: 64)),
@@ -3219,7 +3420,7 @@ final class ExactKernelTests: XCTestCase {
     /// the pad, and the predictor gets the keys in the order that 3.2.1 split them.
     @MainActor
     func testGeneratorRunsFromItsSeedAndStopsAtTheEndToken() throws {
-        for library in try bothPaths() { try checkGenerator(library) }
+        for library in try everyPath() { try checkGenerator(library) }
     }
 
     @MainActor
@@ -3308,7 +3509,7 @@ final class ExactKernelTests: XCTestCase {
     /// Neither the decoder nor the frames beside it may change what the other computes.
     @MainActor
     func testSpeechDecodesBesideItsFrames() async throws {
-        for library in try bothPaths() { try await checkSpeech(library) }
+        for library in try everyPath() { try await checkSpeech(library) }
     }
 
     @MainActor

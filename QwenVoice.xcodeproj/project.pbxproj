@@ -148,6 +148,7 @@
 		20D1D3FAE3935020D9C292CF /* IOSBackgroundTime.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7133D9DA656F805C4FA2466 /* IOSBackgroundTime.swift */; };
 		20E608D9AF2E397F97C5EB23 /* IOSVoiceDesignBriefSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFBD634CD77E118C1D065EEB /* IOSVoiceDesignBriefSheet.swift */; };
 		20EA3D07ED63F11312025928 /* VocelloPlaybackCaptureSupportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7862D0ACDA382D996FAA8258 /* VocelloPlaybackCaptureSupportTests.swift */; };
+		21396A999604EFD44E4882B7 /* ExactCheckMaths.metal in Sources */ = {isa = PBXBuildFile; fileRef = 14B50F06C0E74C557C8DA655 /* ExactCheckMaths.metal */; };
 		219B75598935A0140B0DFD99 /* DatabaseService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AE6246EDCA8B09170C7F0FF /* DatabaseService.swift */; };
 		21FBCF38B24E9089267071B8 /* IOSDeviceDiagnosticsRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63551F5BB4006AFB6012047F /* IOSDeviceDiagnosticsRecorder.swift */; };
 		221EB5F147B661B78C0F203C /* sohee.wav in Resources */ = {isa = PBXBuildFile; fileRef = B03BDEE35746990C5202A7A9 /* sohee.wav */; };
@@ -1441,6 +1442,7 @@
 		14202A5EA4A0355319DF2F34 /* AppLaunchDiagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLaunchDiagnostics.swift; sourceTree = "<group>"; };
 		14482C525452FB71AA16CB4D /* SharedModelComponentStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedModelComponentStore.swift; sourceTree = "<group>"; };
 		148674639A63596087529EC2 /* IOSModelDeliverySupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSModelDeliverySupport.swift; sourceTree = "<group>"; };
+		14B50F06C0E74C557C8DA655 /* ExactCheckMaths.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = ExactCheckMaths.metal; sourceTree = "<group>"; };
 		14FCE406FD57559F25B5FF68 /* MLXModelLoadCoordinatorSeamTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MLXModelLoadCoordinatorSeamTests.swift; sourceTree = "<group>"; };
 		1508491795F870E9001E80D4 /* IOSModelDownloadProgressMapping.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSModelDownloadProgressMapping.swift; sourceTree = "<group>"; };
 		161127EEB014DBA8BE62C53C /* Generation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Generation.swift; sourceTree = "<group>"; };
@@ -3346,6 +3348,7 @@
 			isa = PBXGroup;
 			children = (
 				33B2147BE162C4FA33954DD5 /* ExactAttention.metal */,
+				14B50F06C0E74C557C8DA655 /* ExactCheckMaths.metal */,
 				7AB2B19493882E53BB368F0C /* ExactConvolution.metal */,
 				36F3C250CF3576A33C99426B /* ExactDecoder.metal */,
 				185B1F6987B25B2E911EAB7C /* ExactDense.metal */,
@@ -4906,6 +4909,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				8C4F167C478584555589B8F5 /* ExactAttention.metal in Sources */,
+				21396A999604EFD44E4882B7 /* ExactCheckMaths.metal in Sources */,
 				8739572DD41641F803EF4BFF /* ExactConvolution.metal in Sources */,
 				0755D5144DA811439D105B37 /* ExactDecoder.metal in Sources */,
 				D45A5FFC457DD97BBE33AA09 /* ExactDense.metal in Sources */,

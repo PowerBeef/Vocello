@@ -9,6 +9,9 @@ import Metal
 /// accelerators, and used only if these add as those of the reference did. Everywhere
 /// else kernels in ordinary arithmetic take their place. On an M6, which runs both, the
 /// two give the same values.
+///
+/// Metal also leaves the last bits of `exp`, `sin` and similar functions to each GPU. Where these are not
+/// those of the reference, the kernels compute the functions themselves, as ExactMaths.h says.
 final class ExactKernelLibrary {
     enum Constant: Equatable {
         case flag(Int, Bool)
@@ -28,22 +31,37 @@ final class ExactKernelLibrary {
     /// past the end of the argument table, and it overwrites other memory.
     static let argumentBuffers = 16
 
+    /// A kernel that compares what the GPU does with the rules of the reference. It counts the results that
+    /// differ and all of them.
+    private struct Check {
+        let name: String
+        let groups: Int
+        let results: UInt32
+
+        static let maths = Check(name: "vocello_exact_check_maths", groups: 128, results: 10_485_760)
+        static let accelerators = Check(name: "vocello_exact_check_accelerated", groups: 320, results: 294_912)
+    }
+
     let runtime: Metal4Runtime
-    /// Whether the larger products run on the neural accelerators.
+    /// Whether the kernels leave out the GPU's own maths functions, because one gave other bits.
+    let usesPortableMaths: Bool
+    /// Whether the larger products run on the neural accelerators. Their kernels have only the GPU's own maths functions.
     let usesAccelerators: Bool
     private let libraries: [any MTLLibrary]
     private var pipelines: [String: any MTLComputePipelineState] = [:]
 
-    /// `accelerator` is empty where there are no accelerators. The check of these ends after `timeoutMS`.
+    /// `accelerator` is empty where there are no accelerators. A check of the GPU ends after its number of milliseconds.
     init(
-        runtime: Metal4Runtime, base: [any MTLLibrary], accelerator: [any MTLLibrary], timeoutMS: UInt64 = 10_000
+        runtime: Metal4Runtime, base: [any MTLLibrary], accelerator: [any MTLLibrary],
+        mathsTimeoutMS: UInt64 = 10_000, acceleratorTimeoutMS: UInt64 = 10_000
     ) throws {
         guard runtime.maxArgumentBuffers >= Self.argumentBuffers else {
             throw Metal4Error.invalidInput("Exact kernels require maxArgumentBuffers >= \(Self.argumentBuffers).")
         }
         self.runtime = runtime
-        usesAccelerators = try runtime.allowsNeuralAccelerators && !accelerator.isEmpty
-            && Self.addsAsReference(accelerator, runtime, timeoutMS: timeoutMS)
+        usesPortableMaths = try !runtime.allowsGPUMaths || !Self.passes(.maths, base, runtime, timeoutMS: mathsTimeoutMS)
+        usesAccelerators = try !usesPortableMaths && runtime.allowsNeuralAccelerators && !accelerator.isEmpty
+            && Self.passes(.accelerators, accelerator, runtime, timeoutMS: acceleratorTimeoutMS)
         libraries = base + (usesAccelerators ? accelerator : [])
     }
 
@@ -73,19 +91,20 @@ final class ExactKernelLibrary {
         return generation >= (name.last == "p" ? 18 : 17)
     }
 
-    /// Whether the accelerators give every sum that the ordinary kernels give. These follow the
-    /// accelerators of an M6, and Apple promises the same order and rounding for no other GPU or system.
-    /// The check has every shape of product that the engine makes on them. A GPU that cannot build or
-    /// finish it does without them, so it has a queue of its own: a failure stops only that one.
-    private static func addsAsReference(
-        _ libraries: [any MTLLibrary], _ runtime: Metal4Runtime, timeoutMS: UInt64
+    /// Whether the GPU gives every result that the ordinary kernels expect. These follow the maths functions
+    /// and the accelerators of an M6, and Apple promises the same bits for no other GPU or system. The checks
+    /// have every shape of product and every function that the engine leaves to the GPU. They cannot see the parts of
+    /// `log` and `tanh` that ExactMaths.h always leaves to it. A GPU that cannot build or finish a check does without
+    /// them, so it has a queue of its own: a failure stops only that one.
+    private static func passes(
+        _ kernel: Check, _ libraries: [any MTLLibrary], _ runtime: Metal4Runtime, timeoutMS: UInt64
     ) throws -> Bool {
-        let name = "vocello_exact_check_accelerated"
-        guard let library = libraries.first(where: { $0.functionNames.contains(name) }) else {
-            throw Metal4Error.missingShaderFunction(name)
+        guard let library = libraries.first(where: { $0.functionNames.contains(kernel.name) }) else {
+            throw Metal4Error.missingShaderFunction(kernel.name)
         }
-        guard let state = try? runtime.makePipeline(named: name, in: library, requiredThreads: 32) else { return false }
-        let check = try ExactDispatch(state, groups: (320, 1, 1), per: (32, 1, 1)), queue = try Metal4Runtime(beside: runtime)
+        guard let state = try? runtime.makePipeline(named: kernel.name, in: library, requiredThreads: 32) else { return false }
+        let check = try ExactDispatch(state, groups: (kernel.groups, 1, 1), per: (32, 1, 1))
+        let queue = try Metal4Runtime(beside: runtime)
         let counts = try queue.makeSharedBuffer(copying: [UInt32](repeating: 0, count: 2), label: "Exact.Check")
         do {
             try queue.submitAndWait(temporaryBuffers: [counts], timeoutMS: timeoutMS) { encoder, table in
@@ -95,8 +114,7 @@ final class ExactKernelLibrary {
             if !queue.drainAllInFlightSubmissions() { runtime.unfinishedChecks.append((queue, check)) }
             return false
         }
-        // How many sums differ, and how many there were.
-        return counts.read(2) == [0, 294_912] as [UInt32]
+        return counts.read(2) == [0, kernel.results]
     }
 
     /// The library that everything on one runtime shares, so that each pipeline is built once. The
@@ -127,7 +145,10 @@ final class ExactKernelLibrary {
         guard let library = libraries.first(where: { $0.functionNames.contains(name) }) else {
             throw Metal4Error.missingShaderFunction(name)
         }
-        let state = try runtime.makePipeline(named: name, in: library, constants: constants, requiredThreads: threads ?? 32)
+        // The switch of ExactMaths.h. A kernel without maths functions ignores it.
+        let state = try runtime.makePipeline(
+            named: name, in: library, constants: constants + [.flag(1_000, usesPortableMaths)], requiredThreads: threads ?? 32
+        )
         pipelines[key] = state
         return state
     }

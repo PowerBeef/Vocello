@@ -100,12 +100,12 @@ copying evidence. Offline triage verifies that the verdict, receipt and summary
 belong to that run. Older receipts lack this extra binding.
 
 For the exact 3.2.1 path use `scripts/dev.sh test --metal --only ExactKernelTests`. It needs no weights.
-Its digests come from an `applegpu_g18g` and must hold on every GPU, with its neural accelerators and
-without them. No other GPU has run them yet. A pass shows that the arithmetic did not change. It does not
+Its digests come from an `applegpu_g18g` and must hold on every GPU, with its neural accelerators,
+without them, and with the maths functions of `ExactMaths.h`. No other GPU has run them yet. A pass shows that the arithmetic did not change. It does not
 compare with 3.2.1.
 
 The full local synthetic lane requires every test to pass. The independent
-`config/metal4-synthetic-tests.json` roster currently lists 30 CPU and 129
+`config/metal4-synthetic-tests.json` roster currently lists 30 CPU and 132
 hardware-dependent cases. Review it whenever tests move, change names or gain a
 hardware requirement. Full results and replacement receipts must match the entire
 roster. No CPU skip qualifies for hardware fallback. Focused methods must appear

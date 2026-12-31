@@ -2699,13 +2699,17 @@ for index, row in enumerate(rows):
         XCTAssertEqual(rejection?.failureCode, .audioQualityRejected)
     }
 
-    func testOnlyADebugRunLeavesTheNeuralAcceleratorsOut() {
-        for (environment, allowed) in [
-            ([:], true), (["QWENVOICE_NEURAL_ACCELERATORS": "off"], true),
-            (["QWENVOICE_DEBUG": "1", "QWENVOICE_NEURAL_ACCELERATORS": "on"], true),
-            (["QWENVOICE_DEBUG": "1", "QWENVOICE_NEURAL_ACCELERATORS": "off"], !RuntimeDebugGate.internalDiagnosticsAvailable),
-        ] as [([String: String], Bool)] {
-            XCTAssertEqual(Metal4SpeechEngineActor.allowsNeuralAccelerators(environment: environment), allowed)
+    func testOnlyADebugRunLeavesPartsOfTheGPUOut() {
+        let locked = !RuntimeDebugGate.internalDiagnosticsAvailable
+        for (environment, accelerators, maths) in [
+            ([:], true, true), (["QWENVOICE_NEURAL_ACCELERATORS": "off", "QWENVOICE_GPU_MATHS": "off"], true, true),
+            (["QWENVOICE_DEBUG": "1", "QWENVOICE_NEURAL_ACCELERATORS": "on", "QWENVOICE_GPU_MATHS": "on"], true, true),
+            (["QWENVOICE_DEBUG": "1", "QWENVOICE_NEURAL_ACCELERATORS": "off"], locked, true),
+            (["QWENVOICE_DEBUG": "1", "QWENVOICE_GPU_MATHS": "off"], true, locked),
+        ] as [([String: String], Bool, Bool)] {
+            let allowed = Metal4SpeechEngineActor.allowedHardware(environment: environment)
+            XCTAssertEqual(allowed.accelerators, accelerators)
+            XCTAssertEqual(allowed.maths, maths)
         }
     }
 

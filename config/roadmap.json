@@ -46,7 +46,7 @@
         "R400-08",
         "R400-09"
       ],
-      "notes": "December 30: an iPhone 14 Pro (A16, not supported) ran the exact engine on a rented device without errors, and 0 of 16 takes had the samples of 3.2.1. A second run repeated 251 recorded dispatches of the M6 there. 72 of 90 kernels match in every recorded use. The other 18 all call exp, sin, cos, log, tanh or pow, whose last bits differ on the A16. Sums, products, conversions and matrix products match. Apple's compiler counts M1 and M2 to the same GPU design, so they probably differ too. Next: write these functions out in arithmetic that all GPUs share, with the bits of the M6, then repeat the test on an A16 and on a real M1 or M2. The maintainer wants to lower the minimum iPhone in the next iOS release. The minimum has not changed."
+      "notes": "December 30: the engine has its own exp, sin, cos, log, tanh and pow with the bits of the M6, in arithmetic that all GPUs share, because an iPhone 14 Pro (A16, not supported) gave 0 of 16 takes of 3.2.1 with the functions of its GPU. A check at the start lets a GPU that already gives these bits keep its own functions and accelerators. On this Mac the CLI gave the samples of signed 3.2.1 in 196 of 196 recordings, forced to use the portable functions and also with nothing set. No older GPU has run this version, and log close to 1 still uses the GPU's own function. Next: repeat the test on an A16, which needs a new yes for the rented phone, then on a real M1 or M2. The maintainer wants to lower the minimum iPhone in the next iOS release. The minimum has not changed."
     }
   ]
 }

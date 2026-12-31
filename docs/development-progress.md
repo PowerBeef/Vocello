@@ -17,7 +17,7 @@ then `0a63f634` (November 16 to 25), `3eeed981` (October 26 to November 15), `20
 
 ## Resume now
 
-### December 30, 2026 · An A16 runs the exact engine, with other samples
+### December 30, 2026 · The engine has its own maths functions for older GPUs
 
 [R400-10](ROADMAP.md) is the sole objective: reproduce shipped 3.2.1 MLX speech sample for sample
 on native Metal 4 and keep the Metal 4 speed, memory and energy advantages. The reference includes
@@ -26,15 +26,20 @@ method is to port MLX's kernels whole. On December 28 the maintainer asked to co
 app and the CLI, accepted an exact match with 3.2.1 in place of the RF-57 screen for it, and made 3.2.1 with
 neural accelerators the one reference for every device. On December 30, after the match on an iPhone, they asked to
 connect the iPhone app as well and to measure it there. Later that day they had it tested on a rented iPhone 14 Pro, asked why its
-samples differ, and want to lower the minimum iPhone in the next iOS release. The minimum has not changed.
+samples differ, and want to lower the minimum iPhone in the next iOS release. The minimum has not changed. They then asked for the
+fix, which is written and checked on this Mac only.
 
 - **iPhone 14 Pro.** The A16 is not a supported chip. The app worked there: model download, takes and History, about 1.4 seconds of work
   for each second of speech and less than 200 MB at its peak. But 0 of 16 takes had the samples of 3.2.1. AWS signs the app
   again without its raised memory limit, so speed and memory are exploratory.
 - **Why it differs.** Its `exp`, `sin`, `cos`, `log`, `tanh` and `pow` give other last bits. This explains all 18 of 90 kernels
   that differ with the inputs of the M6. Sums, products, conversions and matrix products match. Apple's compiler counts the A16 to
-  the same design as **M1 and M2**, which Vocello supports and which have not been compared. See the
-  [plan](reference/claude-takeover-plan.md#maths-functions-of-older-gpus). Evidence: `r400-10-farm-dec30-01`, `run-1` and `run-2`.
+  the same design as **M1 and M2**, which Vocello supports and which have not been compared. Evidence: `r400-10-farm-dec30-01`, `run-1` and `run-2`.
+- **The fix.** `ExactMaths.h` computes these functions with the bits of the M6 in arithmetic that all GPUs share. A check of about 3 ms at the start
+  lets a GPU that already gives these bits keep its own functions and accelerators. Otherwise all kernels take the portable ones. On this
+  Mac, forced to use them, the CLI gave the samples of signed 3.2.1 in 196 of 196 recordings, 72,504,557 samples. With nothing set it did so too.
+  **No older GPU has run it yet**, and `log` close to 1 still uses the GPU's own function. The shader bundles grow from 1.8 to 4.4 MB. See the
+  [plan](reference/claude-takeover-plan.md#maths-functions-of-older-gpus). Evidence: `r400-10-maths-dec30-01`.
 - **Still open from the iPhone app.** Correct the comments
   in `IOSMemorySnapshot.swift` and `IOSAppBootstrap.swift` that still give the memory peak of the first Metal 4 path.
 - **UI tests on the iPhone.** The seven tests of three smoke runs have passed on the changed app, on December 30 with `11c1ce65` and `49f2fee1`
@@ -45,7 +50,7 @@ samples differ, and want to lower the minimum iPhone in the next iOS release. Th
   the test tapped Design, and the mode did not change. That run stays a failure. The test passed when it was repeated alone
   (`ios-xcui-smoke-20261230-232040-048354f1`), so no single full run has passed yet. No run left a new crash report.
 - **iPhone app.** It speaks through `ExactSynthesizer` and `ExactAudioSeal`, as the Mac app does. It carries their two
-  shader bundles, 1.8 MB, and shows MLX's licence notice. The first Metal 4 path, which matched 0 of 22 delivered recordings,
+  shader bundles and shows MLX's licence notice. The first Metal 4 path, which matched 0 of 22 delivered recordings,
   stays in the package and runs in no product.
 - **On a real iPhone.** Before that change a private build of the iPhone app ran the exact path on an iPhone 17 Pro with iOS 27.3.1 and the Speed
   models. It gave the samples of signed 3.2.1 in 171 of 171 readings, 49,356,480 samples, with its neural accelerators on and again
@@ -72,10 +77,10 @@ samples differ, and want to lower the minimum iPhone in the next iOS release. Th
   The kernel is changed, every kernel asks for the threads it needs in a group, and a package test now compiles all ordinary
   kernels for M1 to M4, and since December 30 for iPhones before the A19.
 - **Limits.** Two GPUs have confirmed it, an M6 and the A19 Pro of one iPhone. Without their accelerators they are still those two
-  GPUs. The A16 differs, and no M1 to M5 has run it. Six takes of the Mac app were
+  GPUs. The A16 differed before the fix, and no M1 to M5 has run it. Six takes of the Mac app were
   compared. Each language has few readings. Speed, memory and energy are measured on this Mac and
   that iPhone only.
-- **Next.** Write out the maths functions in arithmetic that all GPUs share, with the bits of the M6, repeat the test on an A16, then a
+- **Next.** Repeat the test on an A16 with the portable maths functions, which needs a new yes for the rented phone, then a
   real M1 or M2. The [plan](reference/claude-takeover-plan.md#maths-functions-of-older-gpus) has the steps.
 - **Decision the maintainer still holds.** When 4.0 is released.
 - **Cost.** Through the finished CLI on this Mac, against signed 3.2.1: 22 to 23 percent less time (RTF 0.218 to 0.220), a

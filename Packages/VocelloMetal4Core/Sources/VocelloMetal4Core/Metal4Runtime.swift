@@ -537,6 +537,11 @@ public final class Metal4Runtime {
     public var allowsNeuralAccelerators = true
     /// Whether they do. Nil while nothing uses these kernels.
     public var usesNeuralAccelerators: Bool? { exactLibrary?.usesAccelerators }
+    /// Whether these kernels may use the GPU's own `exp`, `sin` and similar functions, where they give the bits
+    /// of the reference. Without them an M6 runs the kernels of an older GPU. Set it before the first model opens.
+    public var allowsGPUMaths = true
+    /// Whether they compute these functions themselves. Nil while nothing uses these kernels.
+    public var usesPortableMaths: Bool? { exactLibrary?.usesPortableMaths }
     public private(set) var peakStaticThreadgroupBytes = 0
     private var attachedResidencySets: [ObjectIdentifier: any MTLResidencySet] = [:]
     /// Set once a GPU submission times out or reports a Metal driver commit-feedback fault,

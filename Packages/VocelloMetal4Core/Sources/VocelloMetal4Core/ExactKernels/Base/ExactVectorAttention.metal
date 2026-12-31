@@ -3,6 +3,7 @@
 #pragma METAL fp math_mode(fast)
 #include <metal_stdlib>
 #include "../Upstream/utils.h"
+#include "../ExactMaths.h"
 #include "../Upstream/sdpa_vector.h"
 
 using namespace metal;

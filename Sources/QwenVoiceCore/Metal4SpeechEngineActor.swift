@@ -136,6 +136,7 @@ actor Metal4SpeechEngineActor {
         ]
         if let family = caps.appleFamily { notes["metal4AppleFamily"] = String(family) }
         if let used = runtime.usesNeuralAccelerators { notes["metal4NeuralAccelerators"] = String(used) }
+        if let used = runtime.usesPortableMaths { notes["metal4PortableMaths"] = String(used) }
         return (rate, notes)
     }
 
@@ -287,20 +288,23 @@ actor Metal4SpeechEngineActor {
 
     private static func makeRuntime() throws -> Metal4Runtime {
         let runtime = try Metal4Runtime()
-        runtime.allowsNeuralAccelerators = allowsNeuralAccelerators()
+        (runtime.allowsNeuralAccelerators, runtime.allowsGPUMaths) = allowedHardware()
         return runtime
     }
 
-    /// A device that has the neural accelerators can run the kernels of one that does not, to compare and
-    /// time them. The samples must stay the same.
-    static func allowsNeuralAccelerators(
+    /// A device can run the kernels of one without neural accelerators, or of one whose maths functions give
+    /// other bits, to compare and time them. The samples must stay the same.
+    static func allowedHardware(
         environment: [String: String] = ProcessInfo.processInfo.environment
-    ) -> Bool {
+    ) -> (accelerators: Bool, maths: Bool) {
         #if os(iOS) && !VOCELLO_INTERNAL_DIAGNOSTICS
         _ = environment
-        return true
+        return (true, true)
         #else
-        return RuntimeDebugGate.value(for: "QWENVOICE_NEURAL_ACCELERATORS", environment: environment) != "off"
+        return (
+            RuntimeDebugGate.value(for: "QWENVOICE_NEURAL_ACCELERATORS", environment: environment) != "off",
+            RuntimeDebugGate.value(for: "QWENVOICE_GPU_MATHS", environment: environment) != "off"
+        )
         #endif
     }
 

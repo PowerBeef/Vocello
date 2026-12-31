@@ -3,6 +3,7 @@
 // zeros, and multiplied it tap by tap. These kernels add in the same order, but read the factors where
 // they are and skip the zeros, which change no sum. ExactAddition.h has the rule for the additions.
 #include "../Upstream/utils.h"
+#include "../ExactMaths.h"
 
 #pragma METAL fp contract(off)
 #include "../ExactAddition.h"

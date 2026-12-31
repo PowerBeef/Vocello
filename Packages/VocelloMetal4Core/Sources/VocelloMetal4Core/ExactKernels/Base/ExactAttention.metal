@@ -2,6 +2,7 @@
 // systems without them: the Talker's prompt in BF16, the speech decoder and encoder in FP32. Follows
 // `attention_nax` in steel_attention_nax.h of MLX (MIT) for rows that see all earlier keys.
 #include "../Upstream/utils.h"
+#include "../ExactMaths.h"
 #include "../Upstream/steel/attn/params.h"
 
 #pragma METAL fp contract(off)

@@ -3,6 +3,7 @@
 // both decide which code is drawn. One kernel does it here. It keeps the first of equal scores, as MLX's
 // stable sort did, and adds in the order of MLX's sum and running sum.
 #include "../Upstream/utils.h"
+#include "../ExactMaths.h"
 #include "../Upstream/sort.h"
 
 #pragma METAL fp contract(off)

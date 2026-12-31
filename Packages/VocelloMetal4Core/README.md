@@ -2,7 +2,7 @@
 
 `VocelloMetal4Core` is Vocello's first-party, zero-dependency Swift 6 and Metal 4 inference engine for **Qwen3-TTS 12 Hz** on Apple Silicon (`macOS 26+` and `iOS 26+`, introduced for Vocello 4.0). It replaces the third-party MLX and C++ inference stack across Mac, the `vocello` command line, and iPhone/iPad while loading the exact same `PowerBeef02/*-hybrid-attn` safetensors checkpoints installed by Vocello 3.1 and 3.2.x.
 
-The package holds two complete engines with the same interface. `ExactSynthesizer` runs MLX's own kernels, compiled ahead of time, and gives the samples of 3.2.1 on a Mac with neural accelerators. On a GPU without them it follows their arithmetic in ordinary kernels, which so far an M6 and an A19 Pro with their accelerators switched off have confirmed. An A16 differs, because its [maths functions](../../docs/reference/claude-takeover-plan.md#maths-functions-of-older-gpus) give other last bits. Both apps and the CLI use this engine (see [Exact 3.2.1 kernels](#exact-321-kernels)). `Metal4Qwen3Synthesizer`, the first Metal 4 engine, runs in no product any more and is described next.
+The package holds two complete engines with the same interface. `ExactSynthesizer` runs MLX's own kernels, compiled ahead of time, and gives the samples of 3.2.1 on a Mac with neural accelerators. On a GPU without them it follows their arithmetic in ordinary kernels, which so far an M6 and an A19 Pro with their accelerators switched off have confirmed. Where the GPU's own `exp`, `sin` and similar functions give other last bits, as on an A16, it uses [portable ones](../../docs/reference/claude-takeover-plan.md#maths-functions-of-older-gpus), which so far only the M6 has confirmed. Both apps and the CLI use this engine (see [Exact 3.2.1 kernels](#exact-321-kernels)). `Metal4Qwen3Synthesizer`, the first Metal 4 engine, runs in no product any more and is described next.
 
 ## Subsystems of the first engine
 
@@ -61,6 +61,10 @@ load it and contain both shader bundles.
   sums, and each is compared with the rule (`ExactCheckAccelerator.metal`). If one differs, or this GPU cannot build or
   finish the check, the engine takes the ordinary kernels. The check has a queue of its own, because a queue that failed once
   takes no more work. `Metal4Runtime.allowsNeuralAccelerators` leaves the accelerators out for a comparison.
+- **Maths functions.** Metal leaves the last bits of `exp`, `exp2`, `log`, `sin`, `cos`, `tanh` and `pow` to each GPU. `ExactMaths.h` computes
+  them with the bits of the M6 in arithmetic that all GPUs share. It renames the calls in MLX's files, so include it after `utils.h` and
+  before the others. `ExactMathsTables.h` is generated. A first check (`ExactCheckMaths.metal`) compares the GPU's own functions with these when `ExactKernelLibrary`
+  opens. If one result differs, all kernels take the portable functions, and the accelerators stay out. `Metal4Runtime.allowsGPUMaths` does the same for a comparison.
 - **Compilers of older GPUs.** An M6 accepts code that the compilers for M1 and M2 refuse, such as a structure with BF16
   vectors in threadgroup memory. `testCompilersOfOlderGPUsAcceptEveryKernel` compiles `Base` for M1 to M4 and for
   iPhones before the A19 with Apple's `metal-tt` and asks for as many threads in a group as the test's GPU allows. It runs nothing there.

@@ -4,6 +4,7 @@
 // then the next 16. These kernels add in the same order, but read the factors where they are. The size
 // of a tile changes nothing.
 #include "../Upstream/utils.h"
+#include "../ExactMaths.h"
 #include "../Upstream/steel/gemm/gemm.h"
 
 #pragma METAL fp contract(off)

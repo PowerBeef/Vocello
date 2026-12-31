@@ -239,7 +239,7 @@ final class TTSEngineStore: nonisolated ObservableObject, TTSEngine {
             for await event in events {
                 guard let self else { return }
                 guard case .chunk(let chunk) = event else { continue }
-                guard chunk.previewAudio != nil || chunk.chunkPath != nil else { continue }
+                guard chunk.previewAudio != nil || chunk.chunkPath != nil || chunk.isFinal else { continue }
                 NotificationCenter.default.post(
                     name: .generationChunkReceived,
                     object: self,

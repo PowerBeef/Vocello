@@ -1141,12 +1141,16 @@ enum Metal4GenerationBridge {
     /// Executes a single Metal 4 take end-to-end with live chunk streaming,
     /// `PCM16StreamLimiter`, runaway-silence stop, atomic hidden staging WAV,
     /// `RF-53` pre-marking silence measurement, Metal 4 AudioSeal `0x56C0` +
-    /// `WAVProvenanceChunk`, Fast QC gate, and atomic publication.
+    /// `WAVProvenanceChunk`, Fast QC gate, and atomic publication. A test passes
+    /// `synthesizeOverride` in place of the actor's synthesis.
     @concurrent static func runSingle(
         item: PreparedSynthesisItem,
         actor: Metal4SpeechEngineActor,
         cancellationIngress: GenerationCancellationIngress,
-        emitEvent: @escaping @Sendable @concurrent (UUID, GenerationEvent) async -> Bool
+        emitEvent: @escaping @Sendable @concurrent (UUID, GenerationEvent) async -> Bool,
+        synthesizeOverride: (
+            @Sendable (@Sendable ([Float]) throws -> Void) async throws -> Metal4Qwen3Synthesizer.SynthesisResult
+        )? = nil
     ) async throws -> GenerationResult {
         NativeMemoryPolicyResolver.resetPeakMemory()
         let signpostCorrelation = Metal4RuntimeSignposts.Correlation.current(
@@ -1216,54 +1220,56 @@ enum Metal4GenerationBridge {
             )
             let retainAudio = retainsSingleTakeAudio(for: item.synthesisRequest)
             let synthResult = try await preview.run(ingress: cancellationIngress) { @concurrent in
-                try await actor.synthesizeSingle(
+                let onAudioChunk: @Sendable ([Float]) throws -> Void = { rawChunk in
+                    guard !rawChunk.isEmpty else { return }
+                    if !retainAudio { item.telemetry.observations?.observeRawPCM(rawChunk) }
+                    let emittedChunk: GenerationChunk? = try streamStateLock.withLock { state in
+                        guard var current = state else { return nil }
+                        // Give the callback sole ownership of the scratch
+                        // arrays, including when the writer throws.
+                        state = nil
+                        defer { state = current }
+                        current.receivedSamples += rawChunk.count
+                        current.scratchBuffer.convertLimited(rawChunk, into: &current.pcmScratch)
+                        if let runaway = current.runawaySilence.observeChunk(
+                            current.pcmScratch,
+                            streaming: itemStreams,
+                            sampleRate: sampleRate
+                        ) {
+                            throw runaway
+                        }
+                        guard !current.pcmScratch.isEmpty else { return nil }
+                        if current.totalFramesWritten > 0 {
+                            current.seamFrameOffsets.append(Int(current.totalFramesWritten))
+                        }
+                        let frameOffset = current.totalFramesWritten
+                        try current.writer.append(pcmSamples: current.pcmScratch)
+                        current.totalFramesWritten += Int64(current.pcmScratch.count)
+                        let seq = current.chunkSequence
+                        current.chunkSequence &+= 1
+                        return Self.makeStreamingChunk(
+                            generationID: item.generationID,
+                            requestID: item.requestID,
+                            mode: item.request.mode.rawValue,
+                            spokenText: item.spokenText,
+                            sampleRate: sampleRate,
+                            frameOffset: frameOffset,
+                            totalFramesWritten: current.totalFramesWritten,
+                            pcmSamples: current.pcmScratch,
+                            scratchBuffer: current.scratchBuffer,
+                            chunkSequence: seq,
+                            itemStreams: itemStreams,
+                            suppressesPreview: suppressesPreview
+                        )
+                    }
+                    if let emittedChunk {
+                        try preview.send(.chunk(emittedChunk))
+                    }
+                }
+                if let synthesizeOverride { return try await synthesizeOverride(onAudioChunk) }
+                return try await actor.synthesizeSingle(
                     item.synthesisRequest,
-                    onAudioChunk: { rawChunk in
-                        guard !rawChunk.isEmpty else { return }
-                        if !retainAudio { item.telemetry.observations?.observeRawPCM(rawChunk) }
-                        let emittedChunk: GenerationChunk? = try streamStateLock.withLock { state in
-                            guard var current = state else { return nil }
-                            // Give the callback sole ownership of the scratch
-                            // arrays, including when the writer throws.
-                            state = nil
-                            defer { state = current }
-                            current.receivedSamples += rawChunk.count
-                            current.scratchBuffer.convertLimited(rawChunk, into: &current.pcmScratch)
-                            if let runaway = current.runawaySilence.observeChunk(
-                                current.pcmScratch,
-                                streaming: itemStreams,
-                                sampleRate: sampleRate
-                            ) {
-                                throw runaway
-                            }
-                            guard !current.pcmScratch.isEmpty else { return nil }
-                            if current.totalFramesWritten > 0 {
-                                current.seamFrameOffsets.append(Int(current.totalFramesWritten))
-                            }
-                            let frameOffset = current.totalFramesWritten
-                            try current.writer.append(pcmSamples: current.pcmScratch)
-                            current.totalFramesWritten += Int64(current.pcmScratch.count)
-                            let seq = current.chunkSequence
-                            current.chunkSequence &+= 1
-                            return Self.makeStreamingChunk(
-                                generationID: item.generationID,
-                                requestID: item.requestID,
-                                mode: item.request.mode.rawValue,
-                                spokenText: item.spokenText,
-                                sampleRate: sampleRate,
-                                frameOffset: frameOffset,
-                                totalFramesWritten: current.totalFramesWritten,
-                                pcmSamples: current.pcmScratch,
-                                scratchBuffer: current.scratchBuffer,
-                                chunkSequence: seq,
-                                itemStreams: itemStreams,
-                                suppressesPreview: suppressesPreview
-                            )
-                        }
-                        if let emittedChunk {
-                            try preview.send(.chunk(emittedChunk))
-                        }
-                    },
+                    onAudioChunk: onAudioChunk,
                     retainAudio: retainAudio,
                     observer: item.telemetry.observations?.observer(tracking: allocatorStages),
                     bufferObserver: AllocatorStageTracker.bufferObserver([allocatorStages], marking: false),
@@ -1302,6 +1308,12 @@ enum Metal4GenerationBridge {
 
             await item.telemetry.telemetryRecorder?.mark(stage: .streamGenerationEnded)
             await item.telemetry.telemetrySampler?.captureBoundary("final_audio_materialized")
+            if !suppressesPreview {
+                let end = Self.makeStreamEnd(
+                    for: item, frames: finalState.totalFramesWritten, sampleRate: sampleRate
+                )
+                _ = await emitEvent(item.generationID, .chunk(end))
+            }
             let result = try await finalizeAndPublishStagedWAV(
                 item: item,
                 writer: finalState.writer,
@@ -1576,6 +1588,12 @@ enum Metal4GenerationBridge {
                                 throw StreamingExecutionContext.finalAudioQCRejectionError(flags: ["empty"])
                             }
                             throw VocelloQwen3GenerationOutputFailure.noAudioProduced
+                        }
+                        if !seg0SuppressesPreview {
+                            let end = Self.makeStreamEnd(
+                                for: item, frames: seg0State.totalFramesWritten, sampleRate: sampleRate
+                            )
+                            _ = await emitEvent(item.generationID, .chunk(end))
                         }
                         publishedResult = try await finalizeAndPublishStagedWAV(
                             item: item,
@@ -2199,6 +2217,24 @@ enum Metal4GenerationBridge {
             streamSessionDirectory: nil,
             previewAudio: previewAudio,
             chunkSequence: chunkSequence
+        )
+    }
+
+    /// Follows the last chunk with audio. Marking and checking the file take seconds on a slow
+    /// device, and a live preview that keeps audio back has to know that no more will come.
+    static func makeStreamEnd(
+        for item: PreparedSynthesisItem, frames: Int64, sampleRate: Int
+    ) -> GenerationChunk {
+        GenerationChunk(
+            generationID: item.generationID,
+            requestID: item.requestID,
+            mode: item.request.mode.rawValue,
+            title: String(item.spokenText.prefix(40)),
+            chunkPath: nil,
+            isFinal: true,
+            chunkDurationSeconds: 0,
+            cumulativeDurationSeconds: Double(frames) / Double(sampleRate),
+            streamSessionDirectory: nil
         )
     }
 

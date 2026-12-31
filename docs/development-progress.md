@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-30
+reviewed: 2026-12-31
 summary: Current resume checkpoint. config/roadmap.json owns open work, config/roadmap-archive.json holds finished work, and older checkpoints live in Git history.
 sourceOfTruth:
   - config/roadmap.json
@@ -48,6 +48,15 @@ fix, which that phone has confirmed.
 - **Speed on the A16.** About 1.45 seconds of work for each second of speech, and 1.8 for Voice Cloning, whose prompt holds the voice sample.
   After a take the app held 129 to 193 MB with about 2.9 GB left. In 11 minutes of speaking the phone went from nominal to fair heat. AWS signs the app
   again without its raised memory limit, so speed and memory are exploratory.
+- **Live preview at every speed.** On December 31 the maintainer asked for a preview that suits devices much slower and much faster than
+  real time. Both apps now start it when the audio lasts to the end of the take, or at 12 seconds of audio, and let a long take on a slow
+  device pause only where the speech pauses ([how](ARCHITECTURE.md#9-cross-platform-sharing)). No sample of a take changes. In a replay of 126
+  recorded takes at the speed of the iPhone 14 Pro (1.45), takes of 12 to 30 seconds paused in 9 percent of the cases instead of 42. Longer ones
+  start after 18 seconds instead of 12, pause 1.3 times instead of 1.7 and are silent for 14 seconds instead of 20, always between phrases. Fast
+  devices start as soon as before, and in half that time from the second take of a mode. The engine now tells the player when a stream has
+  ended, so the last phrase no longer waits until the file is marked and checked. Unit tests drive the player at these speeds, and with the
+  changed code the CLI gave the samples of 3.2.1 in 9 of 9 recordings from seven requests (`r400-10-product-dec28-01`, `preview-dec31-02`).
+  Nobody has listened to the preview, and it has not run on a phone.
 - **Still open from the iPhone app.** Correct the comments
   in `IOSMemorySnapshot.swift` and `IOSAppBootstrap.swift` that still give the memory peak of the first Metal 4 path.
 - **UI tests on the iPhone.** The seven tests of three smoke runs have passed on the changed app, on December 30 with `11c1ce65` and `49f2fee1`
@@ -88,7 +97,7 @@ fix, which that phone has confirmed.
   run it. Apple's compiler counts M1 and M2 to the same design as the A16. Six takes of the Mac app were
   compared. Each language has few readings. Speed, memory and energy are measured on this Mac and
   that iPhone only.
-- **Next.** Compare a real M1 or M2. For a lower minimum iPhone see the [eligibility rules](reference/ios-device-testing.md#hardware-eligibility-for-the-lower-floor-experiment). The [plan](reference/claude-takeover-plan.md#maths-functions-of-older-gpus) has the steps.
+- **Next.** Listen to the live preview on an iPhone, best on a slow one. Compare a real M1 or M2. For a lower minimum iPhone see the [eligibility rules](reference/ios-device-testing.md#hardware-eligibility-for-the-lower-floor-experiment). The [plan](reference/claude-takeover-plan.md#maths-functions-of-older-gpus) has the steps.
 - **Decision the maintainer still holds.** When 4.0 is released.
 - **Cost.** Through the finished CLI on this Mac, against signed 3.2.1: 22 to 23 percent less time (RTF 0.218 to 0.220), a
   quarter less GPU energy, the first audio 24 to 45 percent sooner, and at the peak of a warm take 174 to 188 MiB instead of

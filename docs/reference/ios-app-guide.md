@@ -462,7 +462,7 @@ its next chunk. It also holds the one observer of the session's interruptions an
 player sheet, the inline card, voice samples and clip review, none of which resumes on its own; the
 shared Studio player keeps its own observers, which resume a file after a call. A Pause, an interruption, unplugged headphones or another player (even while the
 preview is still buffering or the take has no chunk yet) holds the take: no chunk, underrun
-recovery or final-file handoff plays it again, only Play; an underrun alone resumes on its own. Leaving the foreground drops every claim and hands the session back; until the app
+recovery or final-file handoff plays it again, only Play; an underrun alone resumes on its own, and [when the preview starts or pauses](../ARCHITECTURE.md#9-cross-platform-sharing) follows the speed of the device. Leaving the foreground drops every claim and hands the session back; until the app
 is active again a claim changes nothing, so a late live chunk or an interruption ending in the
 background cannot reactivate the session. `AVAudioPlayer` players claim without blocking
 (`activateAsync`); only the player sheet's load and the recorder's start use the blocking

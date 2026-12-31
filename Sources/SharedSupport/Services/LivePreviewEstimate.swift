@@ -13,34 +13,20 @@ struct LivePreviewEstimate: Equatable, Sendable {
         estimatedAudioDuration = estimate
     }
 
-    /// The audio the preview queues before it starts.
-    ///
-    /// Without a measured `pace` this is the smooth-first buffer:
-    /// `max(minimum, min(maximum, estimate * fraction))`, capped by the
-    /// estimate. With one, a take that is arriving faster than it plays needs
-    /// less (RF-48): once the pace, less a safety margin, is at or above
-    /// `LivePreviewPace.comfortablePace` the buffer only has to cover the
-    /// spacing of the chunks, and between real time and that pace the two
-    /// buffers are blended. A take at or below real time keeps the
-    /// smooth-first buffer, so a slow device waits no longer than before.
+    /// The audio the preview queues before it starts while nothing is known about how fast the
+    /// take arrives: `max(minimum, min(maximum, estimate * fraction))`, capped by the estimate.
+    /// Once the pace is known, `LivePreviewSupply.startBuffer` replaces it.
     func requiredBufferDuration(
         minimumBufferedDuration: TimeInterval,
         maximumBufferedDuration: TimeInterval = 8,
-        fraction: Double = 0.35,
-        pace: Double? = nil
+        fraction: Double = 0.35
     ) -> TimeInterval {
         guard estimatedAudioDuration > 0 else { return 0 }
         let smoothBuffer = max(
             minimumBufferedDuration,
             min(maximumBufferedDuration, estimatedAudioDuration * fraction)
         )
-        let conservative = min(estimatedAudioDuration, smoothBuffer)
-        guard let pace, pace.isFinite else { return conservative }
-        let safePace = pace * LivePreviewPace.safetyFactor
-        guard safePace > 1 else { return conservative }
-        let jitterBuffer = min(conservative, LivePreviewPace.jitterBufferDuration)
-        let headroom = min(1, (safePace - 1) / (LivePreviewPace.comfortablePace - 1))
-        return conservative + (jitterBuffer - conservative) * headroom
+        return min(estimatedAudioDuration, smoothBuffer)
     }
 
     private static func estimatedAudioDuration(for text: String) -> TimeInterval {
@@ -128,27 +114,26 @@ private struct CJKScriptCount {
 /// own chunks (RF-48): audio seconds received per second of wall time since
 /// its first chunk. The first chunk's own audio is left out, because the time
 /// before it (prompt and prefill) is not part of the steady rate.
-///
-/// The preview uses it to stop waiting for a buffer it does not need. On a
-/// Mac or an iPhone that generates two to four times faster than playback,
-/// the fixed 3.25-second buffer delayed the first sound by most of a second
-/// for no gain; a device at or below real time keeps that buffer.
 struct LivePreviewPace: Equatable, Sendable {
     /// Chunks after the first before the pace is trusted.
     static let minimumChunks = 2
     /// Wall time after the first chunk before the pace is trusted.
     static let minimumSpan: TimeInterval = 0.25
-    /// The measured pace is discounted by this much: generation slows as a
-    /// device warms, and an early measurement is the fastest it will be.
-    static let safetyFactor = 0.8
-    /// At this discounted pace and above, only the jitter buffer is kept.
-    static let comfortablePace = 1.5
-    /// The least queued audio a fast take starts from. The pace is trusted
-    /// only after two chunks follow the first, so three chunks (1.2 s or more
-    /// at the engine's chunk sizes) are queued by then and this floor rarely
-    /// binds; it is what a resumed or re-evaluated start is held to.
-    static let jitterBufferDuration: TimeInterval = 0.8
+    /// The share of the measured pace a start counts on: generation slows as a
+    /// device warms, and an early measurement is the least certain. The share
+    /// grows from the first value to the second over `settlingSpan`.
+    static let earlyTrust = 0.8
+    static let settledTrust = 0.92
+    static let settlingSpan: TimeInterval = 8
+    /// The share of an earlier take's pace a start counts on.
+    static let recalledTrust = 0.85
 
+    /// The pace of the last take of the same mode. It stands in until this
+    /// take's own pace is known, so a fast device starts from its second chunk.
+    var recalledPace: Double?
+    /// All audio received so far, the first chunk included.
+    private(set) var receivedSeconds: TimeInterval = 0
+    private var longestChunkSeconds: TimeInterval = 0
     private var firstChunkAt: TimeInterval?
     private var latestChunkAt: TimeInterval = 0
     private var audioAfterFirstChunk: TimeInterval = 0
@@ -158,6 +143,10 @@ struct LivePreviewPace: Equatable, Sendable {
     /// Records one chunk received from the engine at `now` (monotonic
     /// seconds). A time that runs backwards makes the take unmeasurable.
     mutating func record(chunkAudioSeconds: TimeInterval, at now: TimeInterval) {
+        if chunkAudioSeconds.isFinite, chunkAudioSeconds > 0 {
+            receivedSeconds += chunkAudioSeconds
+            longestChunkSeconds = max(longestChunkSeconds, chunkAudioSeconds)
+        }
         guard !unmeasurable else { return }
         guard let firstChunkAt else {
             self.firstChunkAt = now
@@ -173,20 +162,139 @@ struct LivePreviewPace: Equatable, Sendable {
         chunksAfterFirst += 1
     }
 
-    /// A take promoted from the queue behind another take has no pace, with
-    /// or without stored chunks: the chunks it replays did not reach the
-    /// player as they were generated, so their arrival times say nothing
-    /// about how fast it is generated.
-    mutating func markUnmeasurable() {
-        unmeasurable = true
-    }
-
     /// Audio seconds received per wall second since the first chunk; nil
     /// until enough chunks and time have passed to trust it.
     var audioSecondsPerSecond: Double? {
-        guard !unmeasurable, let firstChunkAt, chunksAfterFirst >= Self.minimumChunks else { return nil }
-        let span = latestChunkAt - firstChunkAt
-        guard span >= Self.minimumSpan else { return nil }
-        return audioAfterFirstChunk / span
+        guard !unmeasurable, firstChunkAt != nil, chunksAfterFirst >= Self.minimumChunks,
+              measuredSpan >= Self.minimumSpan else { return nil }
+        return audioAfterFirstChunk / measuredSpan
+    }
+
+    private var measuredSpan: TimeInterval { latestChunkAt - (firstChunkAt ?? latestChunkAt) }
+
+    /// What the take will still deliver, nil while no pace is known.
+    func supply(for estimate: LivePreviewEstimate) -> LivePreviewSupply? {
+        let pace: Double
+        let trust: Double
+        if let measured = audioSecondsPerSecond {
+            pace = measured
+            let settled = min(1, measuredSpan / Self.settlingSpan)
+            trust = Self.earlyTrust + (Self.settledTrust - Self.earlyTrust) * settled
+        } else if let recalledPace {
+            pace = recalledPace
+            trust = Self.recalledTrust
+        } else {
+            return nil
+        }
+        return LivePreviewSupply(
+            pace: pace,
+            trust: trust,
+            chunkSeconds: longestChunkSeconds,
+            receivedSeconds: receivedSeconds,
+            estimatedSeconds: estimate.estimatedAudioDuration
+        )
+    }
+}
+
+/// Whether the audio a preview holds, together with what still arrives, lasts to the end of the
+/// take. One rule covers every device: a fast one starts almost at once, and a slow one waits
+/// until playback and generation end together, or as long as `longestStartBuffer` allows.
+struct LivePreviewSupply: Equatable, Sendable {
+    /// No start waits for more audio than this. A long take on a slow device then pauses on the
+    /// way, in a pause of the speech where it can, instead of staying silent for most of the take.
+    static let longestStartBuffer: TimeInterval = 12
+    /// The least audio a start waits for.
+    static let shortestStartBuffer: TimeInterval = 0.6
+    /// The most audio kept back from the player node while waiting for a pause of the speech.
+    static let longestHold: TimeInterval = 4
+    /// With less than this left in the middle of a phrase, a late chunk is not waited for any
+    /// longer. The playhead that looks at it ticks three times a second.
+    static let latestRelease: TimeInterval = 1
+    /// A take of a slow device is taken to run on by this share of what has arrived, because one
+    /// that outlasts its forecast would otherwise look finished with every chunk.
+    static let forecastSlack = 0.12
+
+    let pace: Double
+    private let trustedPace: Double
+    private let chunkSeconds: TimeInterval
+    /// Audio still to come.
+    private let remainingSeconds: TimeInterval
+
+    init?(
+        pace: Double,
+        trust: Double,
+        chunkSeconds: TimeInterval,
+        receivedSeconds: TimeInterval,
+        estimatedSeconds: TimeInterval
+    ) {
+        let trustedPace = pace * trust
+        guard trustedPace.isFinite, trustedPace > 0 else { return nil }
+        self.pace = pace
+        self.trustedPace = trustedPace
+        self.chunkSeconds = chunkSeconds
+        remainingSeconds = max(
+            estimatedSeconds - receivedSeconds,
+            trustedPace < 1 ? receivedSeconds * Self.forecastSlack : 0
+        )
+    }
+
+    /// The audio to queue before the preview starts, or resumes after `underruns` pauses: what
+    /// playback will gain on generation, and a cushion for chunks that come late. The cushion
+    /// grows with each pause the take has had.
+    func startBuffer(underruns: Int = 0) -> TimeInterval {
+        let cushion = max(Self.shortestStartBuffer, 0.1 + 1.5 * chunkSeconds / trustedPace)
+        let growth = min(1 + 0.5 * Double(max(underruns, 0)), 3)
+        return min(Self.longestStartBuffer, shortfall(at: trustedPace) + cushion * growth)
+    }
+
+    /// Whether `queuedSeconds` of audio last to the end of the take at the measured pace.
+    func lasts(queuedSeconds: TimeInterval) -> Bool {
+        queuedSeconds >= shortfall(at: pace) + chunkSeconds / pace
+    }
+
+    /// With less than this left to play, the node could run dry before a later chunk is looked at.
+    var leadSeconds: TimeInterval { 1.5 * chunkSeconds / pace + chunkSeconds + 0.2 }
+
+    private func shortfall(at pace: Double) -> TimeInterval {
+        max(0, remainingSeconds * (1 / pace - 1))
+    }
+}
+
+/// Finds the pauses of the speech in streamed audio, where a preview that has to wait can stop
+/// without cutting a word. A pause may begin in one chunk and end in a later one.
+struct LivePreviewPauseFinder: Equatable, Sendable {
+    static let windowSeconds = 0.02
+    /// 120 ms of quiet make a pause.
+    static let windowsPerPause = 6
+    /// -42 dBFS, as the mean square of 16-bit samples.
+    private static let quietMeanSquare = 67_749.0
+
+    private var quietWindows = 0
+
+    /// The frame of this chunk that lies in its latest pause, nil without one. Every chunk of a
+    /// take has to pass through here in order.
+    mutating func lastPause<Samples: RandomAccessCollection>(
+        in samples: Samples, sampleRate: Int
+    ) -> Int? where Samples.Element == Int16, Samples.Index == Int {
+        let window = Int(Double(sampleRate) * Self.windowSeconds)
+        guard window >= 4 else { return nil }
+        var pause: Int?
+        var start = 0
+        while start + window <= samples.count {
+            var sum = 0.0
+            var measured = 0.0
+            for offset in stride(from: start, to: start + window, by: 4) {
+                let sample = Double(samples[samples.startIndex + offset])
+                sum += sample * sample
+                measured += 1
+            }
+            quietWindows = sum < Self.quietMeanSquare * measured ? quietWindows + 1 : 0
+            if quietWindows >= Self.windowsPerPause {
+                // The middle of the shortest pause, so that both sides keep some quiet.
+                pause = max(0, start + window - window * Self.windowsPerPause / 2)
+            }
+            start += window
+        }
+        return pause
     }
 }

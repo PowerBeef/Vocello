@@ -186,8 +186,21 @@ final class AVLivePreviewAudioGraph: LivePreviewAudioGraph {
 /// mechanics only — session identity, staleness guards, published UI state,
 /// timers, and telemetry stay with the owning view model, which calls back
 /// through the completion hook it passes to `enqueue`.
+///
+/// Received audio waits in this queue until the owner releases it to the node. When generation
+/// cannot keep up, the last of it stays back (`releaseThroughLastPause`), so that the node runs
+/// dry in a pause of the speech and not in the middle of a word.
 @MainActor
 final class LiveStreamingPlaybackEngine {
+    private struct HeldBuffer {
+        let buffer: AVAudioPCMBuffer
+        let seconds: TimeInterval
+        /// The frame in the latest pause of the speech that this buffer holds.
+        var lastPauseFrame: Int?
+        let sessionID: String?
+        let onDataPlayedBack: @MainActor (String?) -> Void
+    }
+
     private var graph: (any LivePreviewAudioGraph)?
     private let makeGraph: @MainActor (AVAudioFormat) -> any LivePreviewAudioGraph
     private(set) var format: AVAudioFormat?
@@ -203,21 +216,36 @@ final class LiveStreamingPlaybackEngine {
         self.makeGraph = makeGraph
     }
 
-    /// Number of scheduled-but-not-yet-played buffers.
+    /// Buffers the node has and has not played yet.
     private(set) var scheduledCount = 0
-    /// Real audio-second queue depth used by `shouldStartLivePlayback`.
-    /// Bumped on every `enqueue` and decremented in `drainCompletedBuffer`
-    /// (FIFO via `bufferDurations`). Distinct from the view model's
-    /// `livePreviewDuration`, which is monotonically-cumulative total
-    /// received audio used for UI / `final_handoff` audio-length reporting.
-    /// Audit Finding #3 (May 2026): the prior code path reused
-    /// `livePreviewDuration` for queue health, which after an underrun read
-    /// multi-second-stale, and the `shouldStartLivePlayback` predicate
-    /// would resume playback with a buffer claim of 6+ s while the
-    /// AVAudioEngine queue actually held one fresh chunk (~0.6 s).
-    /// Repeated resume/cutoff cycles followed.
-    private(set) var queuedAudioSeconds: TimeInterval = 0
-    private var bufferDurations: [TimeInterval] = []
+    private(set) var scheduledSeconds: TimeInterval = 0
+    private var scheduledDurations: [TimeInterval] = []
+    /// Received buffers the node does not have yet, in order.
+    private var held: [HeldBuffer] = []
+    private(set) var heldSeconds: TimeInterval = 0
+    /// Whether the audio the node was given so far ends in a pause of the speech.
+    private(set) var scheduledAudioEndsInPause = false
+
+    /// Received buffers that have not been played, held ones included.
+    var queuedCount: Int { scheduledCount + held.count }
+
+    /// Received audio that has not been played, held audio included. A buffer
+    /// counts until it has played to its end.
+    ///
+    /// Distinct from the view model's `livePreviewDuration`, the monotonic
+    /// total of received audio. Audit Finding #3 (May 2026): reading that
+    /// total as the queue's depth claimed seconds of audio after an underrun
+    /// while the queue held one fresh chunk, and playback resumed and stopped
+    /// over and over.
+    var queuedAudioSeconds: TimeInterval { scheduledSeconds + heldSeconds }
+
+    /// `queuedAudioSeconds` less what the node has played of its current buffer.
+    var unplayedSeconds: TimeInterval { unplayedScheduledSeconds + heldSeconds }
+
+    private var unplayedScheduledSeconds: TimeInterval {
+        let playedOfCurrentBuffer = heardSeconds.map { max(0, $0 - playhead.playedSeconds) } ?? 0
+        return max(0, scheduledSeconds - playedOfCurrentBuffer)
+    }
 
     /// Called on the main actor when the output hardware changes under the
     /// current graph (`AVAudioEngineConfigurationChange`, MAC-18): the engine
@@ -290,8 +318,8 @@ final class LiveStreamingPlaybackEngine {
         }
     }
 
-    /// Schedules a decoded chunk and updates the FIFO bookkeeping. The
-    /// session ID is captured at scheduling time: the completion callback
+    /// Adds a decoded chunk to the queue. The node gets it with the next release. The
+    /// session ID is captured here: the completion callback
     /// is hopped to MainActor via a `Task`, which can be delayed — by the
     /// time it runs, the owner's session may have moved on
     /// (warm-after-cold). The owner receives the captured ID and applies
@@ -299,9 +327,60 @@ final class LiveStreamingPlaybackEngine {
     func enqueue(
         _ buffer: AVAudioPCMBuffer,
         chunkAudioSeconds: TimeInterval,
+        lastPauseFrame: Int? = nil,
         sessionID: String?,
         onDataPlayedBack: @escaping @MainActor (String?) -> Void
     ) {
+        held.append(HeldBuffer(
+            buffer: buffer,
+            seconds: chunkAudioSeconds,
+            lastPauseFrame: lastPauseFrame,
+            sessionID: sessionID,
+            onDataPlayedBack: onDataPlayedBack
+        ))
+        heldSeconds += chunkAudioSeconds
+    }
+
+    /// Gives the node everything in the queue.
+    func releaseAll() {
+        guard !held.isEmpty else { return }
+        let released = held
+        clearHeldAudio()
+        scheduledAudioEndsInPause = false
+        for next in released { schedule(next) }
+    }
+
+    /// Gives the node the queue up to the latest pause of the speech and keeps the rest, because
+    /// the queue will run dry before the take ends. Everything goes when keeping it would do
+    /// harm: the node has nothing to play, it would run dry in the middle of a phrase, or no
+    /// pause has come for a long time.
+    func releaseThroughLastPause(supply: LivePreviewSupply) {
+        if let index = held.lastIndex(where: { $0.lastPauseFrame != nil }) {
+            let released = held.prefix(index)
+            let (beforePause, afterPause) = Self.split(held[index])
+            let kept = [afterPause].compactMap(\.self) + held.dropFirst(index + 1)
+            clearHeldAudio()
+            for next in released { schedule(next) }
+            if let beforePause { schedule(beforePause) }
+            held = kept
+            heldSeconds = kept.reduce(0) { $0 + $1.seconds }
+            scheduledAudioEndsInPause = true
+        }
+        let nodeRunsDryInPhrase = !scheduledAudioEndsInPause && unplayedScheduledSeconds < supply.leadSeconds
+        if scheduledCount == 0 || nodeRunsDryInPhrase || heldSeconds > LivePreviewSupply.longestHold {
+            releaseAll()
+        }
+    }
+
+    /// Gives the node the audio kept back when a chunk is so late that the node would stop in the
+    /// middle of a phrase. By the time its last buffer reports back, the gap is already audible.
+    func releaseBeforePhraseRunsDry() {
+        guard !held.isEmpty, !scheduledAudioEndsInPause,
+              unplayedScheduledSeconds < LivePreviewSupply.latestRelease else { return }
+        releaseAll()
+    }
+
+    private func schedule(_ next: HeldBuffer) {
         if scheduledCount == 0, let graph, graph.isNodePlaying {
             // The node is playing an empty queue: Play was pressed during an underrun, before
             // this chunk arrived. Its clock ran while nothing was heard, so the playhead is
@@ -309,9 +388,11 @@ final class LiveStreamingPlaybackEngine {
             playhead.underrun(nodeSeconds: graph.nodeSeconds, leadingSilenceSeconds: 0)
         }
         scheduledCount += 1
-        bufferDurations.append(chunkAudioSeconds)
-        queuedAudioSeconds += chunkAudioSeconds
-        graph?.schedule(buffer) { @Sendable in
+        scheduledDurations.append(next.seconds)
+        scheduledSeconds += next.seconds
+        let sessionID = next.sessionID
+        let onDataPlayedBack = next.onDataPlayedBack
+        graph?.schedule(next.buffer) { @Sendable in
             // AVFAudio invokes completion handlers on its own queue, so keep
             // the callback nonisolated and hop back to MainActor explicitly.
             Task { @MainActor in
@@ -320,16 +401,59 @@ final class LiveStreamingPlaybackEngine {
         }
     }
 
+    private func clearHeldAudio() {
+        held.removeAll(keepingCapacity: true)
+        heldSeconds = 0
+    }
+
+    /// Cuts a buffer at its last pause. A side without audio is nil. A buffer that cannot be cut
+    /// stays whole and goes to the node.
+    private static func split(_ whole: HeldBuffer) -> (beforePause: HeldBuffer?, afterPause: HeldBuffer?) {
+        let frames = Int(whole.buffer.frameLength)
+        guard let cut = whole.lastPauseFrame, cut < frames else { return (whole, nil) }
+        guard cut > 0 else {
+            var uncut = whole
+            uncut.lastPauseFrame = nil
+            return (nil, uncut)
+        }
+        func part(_ range: Range<Int>) -> HeldBuffer? {
+            guard let buffer = copy(whole.buffer, frames: range) else { return nil }
+            return HeldBuffer(
+                buffer: buffer,
+                seconds: whole.seconds * Double(range.count) / Double(frames),
+                lastPauseFrame: nil,
+                sessionID: whole.sessionID,
+                onDataPlayedBack: whole.onDataPlayedBack
+            )
+        }
+        guard let before = part(0..<cut), let after = part(cut..<frames) else { return (whole, nil) }
+        return (before, after)
+    }
+
+    /// The streamed chunks are 16-bit mono; nil for anything else.
+    private static func copy(_ source: AVAudioPCMBuffer, frames: Range<Int>) -> AVAudioPCMBuffer? {
+        guard source.format.commonFormat == .pcmFormatInt16, source.format.channelCount == 1,
+              frames.lowerBound >= 0, frames.upperBound <= Int(source.frameLength),
+              let copy = AVAudioPCMBuffer(
+                  pcmFormat: source.format, frameCapacity: AVAudioFrameCount(frames.count)
+              ),
+              let from = unsafe source.int16ChannelData?[0],
+              let to = unsafe copy.int16ChannelData?[0] else { return nil }
+        copy.frameLength = AVAudioFrameCount(frames.count)
+        unsafe to.update(from: from + frames.lowerBound, count: frames.count)
+        return copy
+    }
+
     /// Decrements the scheduled count and the audio-second queue depth in
     /// lock-step. AVAudioEngine plays scheduled buffers FIFO, so the head
-    /// of `bufferDurations` is the buffer that just completed
+    /// of `scheduledDurations` is the buffer that just completed
     /// (`.dataPlayedBack`). Callers apply session-staleness guards FIRST —
     /// a stale completion must never reach this bookkeeping.
     func drainCompletedBuffer() {
         scheduledCount = max(0, scheduledCount - 1)
-        if !bufferDurations.isEmpty {
-            let drained = bufferDurations.removeFirst()
-            queuedAudioSeconds = max(0, queuedAudioSeconds - drained)
+        if !scheduledDurations.isEmpty {
+            let drained = scheduledDurations.removeFirst()
+            scheduledSeconds = scheduledDurations.isEmpty ? 0 : max(0, scheduledSeconds - drained)
             playhead.bufferPlayed(seconds: drained)
         }
     }
@@ -383,8 +507,10 @@ final class LiveStreamingPlaybackEngine {
     /// paths).
     func resetBookkeeping() {
         scheduledCount = 0
-        queuedAudioSeconds = 0
-        bufferDurations.removeAll(keepingCapacity: true)
+        scheduledSeconds = 0
+        scheduledDurations.removeAll(keepingCapacity: true)
+        clearHeldAudio()
+        scheduledAudioEndsInPause = false
         playhead = LivePreviewPlayhead()
     }
 

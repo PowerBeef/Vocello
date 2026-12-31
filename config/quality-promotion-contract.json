@@ -466,6 +466,7 @@
           "Sources/SharedSupport/Views/**",
           "Sources/SharedSupport/ViewModels/**",
           "Sources/SharedSupport/Theme/**",
+          "Sources/SharedSupport/Services/LivePreviewEstimate.swift",
           "Sources/SharedSupport/Services/LiveStreamingPlaybackEngine.swift",
           "Sources/SharedSupport/Services/AudioPlaybackResumePolicy.swift",
           "Sources/SharedSupport/Telemetry/MainThreadStallWatchdog.swift",

@@ -12,14 +12,23 @@ final class FakeLivePreviewGraph: LivePreviewAudioGraph {
     }
 
     private(set) var scheduled: [Scheduled] = []
+    /// The scheduled 16-bit audio, without the silences.
+    private(set) var samples: [Int16] = []
     private(set) var isNodePlaying = false
     private(set) var isRunning = false
     private(set) var retired = false
     var isIntact = true
     private var clock: TimeInterval = 0
     private var configurationHandler: (@MainActor () -> Void)?
-    /// The completions of the chunks still queued, in the order they were scheduled.
-    private var pendingCompletions: [@Sendable () -> Void] = []
+    /// What the node still has to play, in the order it was scheduled.
+    private var queue: [(frames: Int, onPlayedBack: (@Sendable () -> Void)?)] = []
+    private var playedFramesOfHead = 0
+    /// A real output reports a buffer as played only after its latency.
+    var outputLatencyFrames = 0
+    private var renderedFrames = 0
+    /// Frames the node played with nothing scheduled, not even a silence.
+    private(set) var emptyFrames = 0
+    private var playedBack: [(due: Int, report: @Sendable () -> Void)] = []
 
     var nodeSeconds: TimeInterval? { isNodePlaying ? clock : nil }
 
@@ -28,15 +37,49 @@ final class FakeLivePreviewGraph: LivePreviewAudioGraph {
         scheduled.append(
             onPlayedBack == nil ? .silence(frames: buffer.frameLength) : .audio(frames: buffer.frameLength)
         )
-        if let onPlayedBack { pendingCompletions.append(onPlayedBack) }
+        queue.append((Int(buffer.frameLength), onPlayedBack))
+        if onPlayedBack != nil, let data = unsafe buffer.int16ChannelData?[0] {
+            unsafe samples.append(contentsOf: UnsafeBufferPointer(start: data, count: Int(buffer.frameLength)))
+        }
     }
 
     /// The node plays its oldest queued chunk to the end: the clock advances by its length and
     /// its completion fires, as AVFAudio does off the main actor.
     func playOldestChunk(seconds: TimeInterval) {
-        guard isNodePlaying, !pendingCompletions.isEmpty else { return }
+        guard isNodePlaying, let chunk = queue.firstIndex(where: { $0.onPlayedBack != nil }) else { return }
         clock += seconds
-        pendingCompletions.removeFirst()()
+        let onPlayedBack = queue[chunk].onPlayedBack
+        queue.removeFirst(chunk + 1)
+        onPlayedBack?()
+    }
+
+    /// Render time passes and the node plays its queue frame by frame, silence included. Its
+    /// clock runs on when the queue is empty. Returns the frames of audio it played.
+    func render(frames: Int, sampleRate: Double) -> Int {
+        guard isNodePlaying else { return 0 }
+        clock += Double(frames) / sampleRate
+        renderedFrames += frames
+        var remaining = frames
+        var audio = 0
+        while remaining > 0, let head = queue.first {
+            let played = min(remaining, head.frames - playedFramesOfHead)
+            remaining -= played
+            playedFramesOfHead += played
+            if head.onPlayedBack != nil { audio += played }
+            if playedFramesOfHead == head.frames {
+                queue.removeFirst()
+                playedFramesOfHead = 0
+                if let report = head.onPlayedBack {
+                    playedBack.append((renderedFrames + outputLatencyFrames, report))
+                }
+            }
+        }
+        emptyFrames += remaining
+        while let next = playedBack.first, next.due <= renderedFrames {
+            playedBack.removeFirst()
+            next.report()
+        }
+        return audio
     }
 
     func startIfNeeded() throws { isRunning = true }
@@ -49,7 +92,9 @@ final class FakeLivePreviewGraph: LivePreviewAudioGraph {
         isNodePlaying = false
         clock = 0
         scheduled.removeAll()
-        pendingCompletions.removeAll()
+        queue.removeAll()
+        playedBack.removeAll()
+        playedFramesOfHead = 0
     }
 
     func observeConfigurationChange(_ handler: @escaping @MainActor () -> Void) {
@@ -95,6 +140,120 @@ final class LiveStreamingPlaybackEngineTests: XCTestCase {
         let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format(), frameCapacity: frames))
         buffer.frameLength = frames
         engine.enqueue(buffer, chunkAudioSeconds: seconds, sessionID: "take") { _ in }
+        engine.releaseAll()
+    }
+
+    // MARK: - Audio kept back for a pause
+
+    /// One second of 16-bit audio whose samples count up, so a cut shows what each part holds.
+    private func hold(on engine: LiveStreamingPlaybackEngine, pauseAt frame: Int? = nil) throws {
+        let format = try streamFormat()
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 24_000))
+        buffer.frameLength = 24_000
+        let samples = try unsafe XCTUnwrap(buffer.int16ChannelData?[0])
+        for index in 0..<24_000 { unsafe samples[index] = Int16(index) }
+        engine.enqueue(buffer, chunkAudioSeconds: 1, lastPauseFrame: frame, sessionID: "take") { _ in }
+    }
+
+    private func streamFormat() throws -> AVAudioFormat {
+        try XCTUnwrap(AVAudioFormat(
+            commonFormat: .pcmFormatInt16, sampleRate: Self.sampleRate, channels: 1, interleaved: false
+        ))
+    }
+
+    /// A take that arrives at half the speed it plays.
+    private func slowSupply() throws -> LivePreviewSupply {
+        try XCTUnwrap(LivePreviewSupply(
+            pace: 0.5, trust: 0.9, chunkSeconds: 0.32, receivedSeconds: 3, estimatedSeconds: 60
+        ))
+    }
+
+    func testAudioAfterTheLastPauseStaysBackAndNoFrameIsLost() throws {
+        let (engine, graphs) = makeEngine()
+        engine.configure(with: try streamFormat())
+        let graph = try XCTUnwrap(graphs().first)
+        try hold(on: engine, pauseAt: 6_000)
+        try hold(on: engine, pauseAt: 18_000)
+        try hold(on: engine)
+        XCTAssertEqual(graph.scheduled, [], "nothing reaches the node before a release")
+        XCTAssertEqual(engine.queuedCount, 3)
+        XCTAssertEqual(engine.queuedAudioSeconds, 3, accuracy: 1e-9)
+
+        engine.releaseThroughLastPause(supply: try slowSupply())
+        XCTAssertEqual(graph.scheduled, [.audio(frames: 24_000), .audio(frames: 18_000)])
+        XCTAssertTrue(engine.scheduledAudioEndsInPause)
+        XCTAssertEqual(engine.scheduledCount, 2)
+        XCTAssertEqual(engine.heldSeconds, 1.25, accuracy: 1e-9)
+        XCTAssertEqual(engine.queuedAudioSeconds, 3, accuracy: 1e-9)
+
+        engine.releaseThroughLastPause(supply: try slowSupply())
+        XCTAssertEqual(graph.scheduled.count, 2, "without a new pause the rest stays")
+
+        engine.releaseAll()
+        XCTAssertEqual(
+            graph.scheduled,
+            [.audio(frames: 24_000), .audio(frames: 18_000), .audio(frames: 6_000), .audio(frames: 24_000)]
+        )
+        XCTAssertEqual(graph.samples, (0..<3).flatMap { _ in (0..<24_000).map { Int16($0) } })
+        XCTAssertFalse(engine.scheduledAudioEndsInPause)
+        XCTAssertEqual(engine.heldSeconds, 0)
+        XCTAssertEqual(engine.queuedAudioSeconds, 3, accuracy: 1e-9)
+    }
+
+    func testAPauseAtTheStartOfAChunkCutsNothing() throws {
+        let (engine, graphs) = makeEngine()
+        engine.configure(with: try streamFormat())
+        let graph = try XCTUnwrap(graphs().first)
+        for _ in 0..<2 { try hold(on: engine) }
+        try hold(on: engine, pauseAt: 0)
+        engine.releaseThroughLastPause(supply: try slowSupply())
+        XCTAssertEqual(graph.scheduled, [.audio(frames: 24_000), .audio(frames: 24_000)])
+        XCTAssertTrue(engine.scheduledAudioEndsInPause)
+        engine.releaseAll()
+        XCTAssertEqual(graph.scheduled.last, .audio(frames: 24_000))
+    }
+
+    func testAudioIsNotKeptBackWhereThatWouldStopThePlayback() throws {
+        // Nothing to play without it.
+        let (idle, idleGraphs) = makeEngine()
+        idle.configure(with: try streamFormat())
+        try hold(on: idle)
+        idle.releaseThroughLastPause(supply: try slowSupply())
+        XCTAssertEqual(try XCTUnwrap(idleGraphs().first).scheduled.count, 1)
+
+        // The node would run dry in the middle of a phrase before the next chunk.
+        try hold(on: idle)
+        idle.releaseThroughLastPause(supply: try slowSupply())
+        XCTAssertEqual(idle.heldSeconds, 0)
+
+        // Enough left to play: the next chunk may still bring a pause.
+        for _ in 0..<2 { try hold(on: idle) }
+        idle.releaseAll()
+        try hold(on: idle)
+        idle.releaseThroughLastPause(supply: try slowSupply())
+        XCTAssertEqual(idle.heldSeconds, 1, accuracy: 1e-9)
+
+        // No pause for a long time.
+        for _ in 0..<4 { try hold(on: idle) }
+        idle.releaseThroughLastPause(supply: try slowSupply())
+        XCTAssertEqual(idle.heldSeconds, 0)
+        XCTAssertFalse(idle.scheduledAudioEndsInPause)
+    }
+
+    func testUnplayedAudioFollowsTheNodesClock() throws {
+        let (engine, graphs) = makeEngine()
+        engine.configure(with: try streamFormat())
+        let graph = try XCTUnwrap(graphs().first)
+        for _ in 0..<2 { try hold(on: engine) }
+        engine.releaseAll()
+        try hold(on: engine)
+        engine.playNode()
+        graph.advance(0.75)
+        XCTAssertEqual(engine.queuedAudioSeconds, 3, accuracy: 1e-9)
+        XCTAssertEqual(engine.unplayedSeconds, 2.25, accuracy: 1e-9)
+        engine.resetBookkeeping()
+        XCTAssertEqual(engine.queuedCount, 0)
+        XCTAssertEqual(engine.unplayedSeconds, 0)
     }
 
     func testAUserPauseKeepsTheQueueAndThePlayhead() throws {

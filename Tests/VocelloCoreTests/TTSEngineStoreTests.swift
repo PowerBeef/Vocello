@@ -4,6 +4,7 @@ import Foundation
 import VocelloDesktopCore
 import VocelloQwen3Core
 import VocelloSharedPolicies
+import Synchronization
 import XCTest
 import os
 
@@ -277,8 +278,15 @@ class StoreFixtureEngine: TTSEngineRuntimeControlling, ActiveGenerationCancellab
 /// skips its snapshot chunk forwarding for it.
 @MainActor
 private final class StreamingStoreFixtureEngine: StoreFixtureEngine, nonisolated TTSEngineEventStreaming {
+    /// The events of every generation, in order.
+    nonisolated let streamed = Mutex<[GenerationEvent]>([])
+
     nonisolated func events(for generationID: UUID) -> AsyncStream<GenerationEvent> {
-        AsyncStream { $0.finish() }
+        let events = streamed.withLock { $0 }
+        return AsyncStream { continuation in
+            for event in events { continuation.yield(event) }
+            continuation.finish()
+        }
     }
 }
 
@@ -834,6 +842,42 @@ final class TTSEngineStoreTests: XCTestCase {
         await waitUntil("the snapshot bridge to report the change") {
             recorder.snapshots.last?.loadState == .loaded(modelID: "pro_design")
         }
+    }
+
+    /// The live preview reads both: the audio, and that no more will come.
+    func testTheStoreForwardsTheAudioAndTheEndOfAStream() async throws {
+        let engine = StreamingStoreFixtureEngine(
+            modelRegistry: try ContractBackedModelRegistry(manifestURL: contractURL)
+        )
+        let store = makeStore(engine: engine, dial: MemoryHeadroomDial(megabytes: MemoryHeadroomDial.healthy))
+        let id = UUID()
+        func chunk(isFinal: Bool, audio: StreamingAudioChunk? = nil) -> GenerationEvent {
+            .chunk(GenerationChunk(
+                generationID: id, requestID: 1, mode: "custom", title: "take", chunkPath: nil, isFinal: isFinal,
+                chunkDurationSeconds: 0.32, cumulativeDurationSeconds: nil, streamSessionDirectory: nil,
+                previewAudio: audio
+            ))
+        }
+        let audio = StreamingAudioChunk(
+            generationID: id, requestID: 1, sampleRate: 24_000, frameOffset: 0, frameCount: 4,
+            pcm16LE: Data(count: 8), isFinal: false
+        )
+        engine.streamed.withLock {
+            $0 = [chunk(isFinal: false, audio: audio), chunk(isFinal: false), chunk(isFinal: true)]
+        }
+        let received = Mutex<[GenerationChunk]>([])
+        let observer = NotificationCenter.default.addObserver(
+            forName: .generationChunkReceived, object: store, queue: nil
+        ) { notification in
+            guard let chunk = notification.userInfo?["chunk"] as? GenerationChunk else { return }
+            received.withLock { $0.append(chunk) }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        _ = try await store.generate(request().withGenerationID(id))
+        let chunks = received.withLock { $0 }
+        XCTAssertEqual(chunks.map(\.isFinal), [false, true], "progress without audio is not for the player")
+        XCTAssertEqual(chunks.map { $0.previewAudio == nil }, [false, true])
     }
 
     // MARK: - macOS warmup coordinator over the store's snapshot bridge (PA-31)

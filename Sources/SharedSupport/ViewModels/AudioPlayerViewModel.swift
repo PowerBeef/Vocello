@@ -224,41 +224,6 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         }
     }
 
-    /// Whether the live preview has enough buffered audio to begin (or
-    /// resume) on its own; the decision lives in `LivePreviewStartPolicy`.
-    private static func shouldStartLivePlayback(
-        autoplayEnabled: Bool,
-        queuedChunks: Int,
-        queuedDuration: TimeInterval,
-        prebufferThreshold: Int,
-        minimumBufferedDuration: TimeInterval,
-        finalFileAvailable: Bool,
-        underrunCount: Int = 0,
-        estimate: LivePreviewEstimate? = nil,
-        pace: Double? = nil
-    ) -> Bool {
-        switch LivePreviewStartPolicy.decide(
-            autoplayEnabled: autoplayEnabled,
-            queuedChunks: queuedChunks,
-            queuedDuration: queuedDuration,
-            prebufferThreshold: prebufferThreshold,
-            minimumBufferedDuration: minimumBufferedDuration,
-            finalFileAvailable: finalFileAvailable,
-            underrunCount: underrunCount,
-            estimate: estimate,
-            pace: pace
-        ) {
-        case .start:
-            return true
-        case .rejectAutoplay:
-            AppPerformanceSignposts.emit("Should Start Reject Autoplay")
-            return false
-        case .rejectBuffer:
-            AppPerformanceSignposts.emit("Should Start Reject Buffer")
-            return false
-        }
-    }
-
     /// U07: what the player keeps for a take of the same operation that waits
     /// for the take before it (`LivePreviewTakeQueue` keeps them in order).
     private enum QueuedChunk {
@@ -309,9 +274,24 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
     @ObservationIgnored private var livePlaybackStarted = false
     @ObservationIgnored private var livePreviewDuration: TimeInterval = 0
     @ObservationIgnored private var liveUnderrunCount = 0
-    /// How fast the current take's audio is arriving (RF-48); reset with the
-    /// underrun count, wherever a take's live state starts over.
+    /// How fast the current take's audio is arriving (RF-48), and where its
+    /// speech pauses; reset with the underrun count (`resetLiveSupply`),
+    /// wherever a take's live state starts over.
     @ObservationIgnored private var livePreviewPace = LivePreviewPace()
+    @ObservationIgnored private var livePreviewPauses = LivePreviewPauseFinder()
+    /// The engine has sent all audio of the current take. Its result follows
+    /// once the file is marked and checked.
+    @ObservationIgnored private var liveStreamEnded = false
+    /// Play was pressed after the last sound of the preview and before the
+    /// file was there: the file plays from its start.
+    @ObservationIgnored private var replaysFinalFile = false
+    /// The last measured pace of each mode, for the first chunks of its next
+    /// take. Kept in memory only.
+    @ObservationIgnored private var recentPaces: [String: Double] = [:]
+    /// Monotonic seconds; a test passes its own clock.
+    private let uptime: @MainActor () -> TimeInterval
+    /// Where the take's playback evidence goes; a test passes its own.
+    private let timeline: AppGenerationTimeline
     @ObservationIgnored private var completedLiveSessionIDs: Set<String> = []
     @ObservationIgnored private var completedLiveSessionOrder: [String] = []
     private let livePreviewConfiguration: LivePreviewConfiguration
@@ -371,9 +351,16 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
     }
 
     /// `livePlayback` is the live preview's audio engine; a test passes one built on its own
-    /// audio graph (RF-61, audit finding T9).
-    init(livePlayback: LiveStreamingPlaybackEngine = LiveStreamingPlaybackEngine()) {
+    /// audio graph (RF-61, audit finding T9), `uptime` the clock its chunks are timed with and
+    /// `timeline` the recorder of its playback.
+    init(
+        livePlayback: LiveStreamingPlaybackEngine = LiveStreamingPlaybackEngine(),
+        uptime: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        timeline: AppGenerationTimeline = .shared
+    ) {
         self.livePlayback = livePlayback
+        self.uptime = uptime
+        self.timeline = timeline
         livePreviewConfiguration = .current()
         super.init()
         bindGenerationEventSource()
@@ -386,7 +373,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         #if os(iOS)
         #if VOCELLO_INTERNAL_DIAGNOSTICS
         livePlayback.onConfigurationChange = { [weak self] in
-            AppGenerationTimeline.shared.invalidatePreviewTiming(id: self?.liveSessionID)
+            self?.timeline.invalidatePreviewTiming(id: self?.liveSessionID)
         }
         #endif
         registerAudioSessionObservers()
@@ -398,28 +385,28 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         #endif
     }
 
-    deinit {
-        MainActor.assumeIsolated {
-            #if os(iOS)
-            if let interruptionObserver {
-                NotificationCenter.default.removeObserver(interruptionObserver)
-            }
-            if let routeChangeObserver {
-                NotificationCenter.default.removeObserver(routeChangeObserver)
-            }
-            #endif
-            timer?.invalidate()
-            if let chunkObserver {
-                NotificationCenter.default.removeObserver(chunkObserver)
-            }
-            #if os(macOS)
-            if let recordingObserver {
-                NotificationCenter.default.removeObserver(recordingObserver)
-            }
-            #endif
-            teardownLivePlayback(clearSession: true)
-            stopFilePlayback(clearPlayer: true)
+    /// The last reference can go away on a background thread, for example with
+    /// a waveform that was still being read.
+    isolated deinit {
+        #if os(iOS)
+        if let interruptionObserver {
+            NotificationCenter.default.removeObserver(interruptionObserver)
         }
+        if let routeChangeObserver {
+            NotificationCenter.default.removeObserver(routeChangeObserver)
+        }
+        #endif
+        timer?.invalidate()
+        if let chunkObserver {
+            NotificationCenter.default.removeObserver(chunkObserver)
+        }
+        #if os(macOS)
+        if let recordingObserver {
+            NotificationCenter.default.removeObserver(recordingObserver)
+        }
+        #endif
+        teardownLivePlayback(clearSession: true)
+        stopFilePlayback(clearPlayer: true)
     }
 
     #if os(macOS)
@@ -545,7 +532,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
                 && before.count == 1 && after.count == 1 && !before[0].uid.isEmpty
                 && before[0].uid == after[0].uid && before[0].portType == after[0].portType
             MainActor.assumeIsolated {
-                AppGenerationTimeline.shared.recordPreviewRouteChange(
+                self?.timeline.recordPreviewRouteChange(
                     id: self?.liveSessionID, activatingSameOutput: activatingSameOutput
                 )
             }
@@ -556,7 +543,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
 
     private func handleAudioSessionInterruption(typeRaw: UInt?, optionsRaw: UInt?) {
         #if VOCELLO_INTERNAL_DIAGNOSTICS
-        AppGenerationTimeline.shared.invalidatePreviewTiming(id: liveSessionID)
+        timeline.invalidatePreviewTiming(id: liveSessionID)
         #endif
         guard let typeRaw, let type = AVAudioSession.InterruptionType(rawValue: typeRaw) else { return }
         switch type {
@@ -665,7 +652,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
     func play() {
         #if os(iOS)
         #if VOCELLO_INTERNAL_DIAGNOSTICS
-        AppGenerationTimeline.shared.invalidatePreviewTiming(id: liveSessionID)
+        timeline.invalidatePreviewTiming(id: liveSessionID)
         #endif
         shouldResumeAfterInterruption = false
         #endif
@@ -686,7 +673,11 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
                     preserveCurrentTime: decision.position,
                     autoPlay: decision.shouldPlay
                 )
+            } else if previewHeardToItsEnd {
+                replaysFinalFile = true
             } else {
+                // The listener asked for sound, so nothing waits for a pause.
+                livePlayback.releaseAll()
                 attemptLivePlay()
             }
         case .file:
@@ -696,13 +687,19 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         }
     }
 
+    /// The whole take was heard and its file is still being marked and checked.
+    private var previewHeardToItsEnd: Bool {
+        liveStreamEnded && livePlaybackStarted && livePlayback.queuedCount == 0
+            && livePreviewDisabledSessionID != liveSessionID
+    }
+
     /// A user or system pause holds the take (U04): no streamed chunk, underrun
     /// recovery or final-file handoff restarts it, only `play()`. An underrun
     /// pauses the node directly and keeps automatic resume.
     func pause() {
         #if os(iOS)
         #if VOCELLO_INTERNAL_DIAGNOSTICS
-        AppGenerationTimeline.shared.invalidatePreviewTiming(id: liveSessionID)
+        timeline.invalidatePreviewTiming(id: liveSessionID)
         #endif
         shouldResumeAfterInterruption = false
         #endif
@@ -813,7 +810,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         }
     }
 
-    /// Sets a prompt-derived forecast so `shouldStartLivePlayback` can
+    /// Sets a prompt-derived forecast so `LivePreviewStartPolicy` can
     /// size the live-preview buffer before the first chunk arrives.
     /// Pass nil to fall back to adaptive chunk-count buffering for future
     /// sessions; an active live session keeps the estimate it already
@@ -866,8 +863,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         livePlayback.clearFormat()
         livePlaybackStarted = false
         livePreviewDuration = 0
-        liveUnderrunCount = 0
-        livePreviewPace = LivePreviewPace()
+        resetLiveSupply()
         livePreviewEstimate = sessionEstimate
         pendingLivePreviewEstimate = nil
         liveExpectedFrameOffset = 0
@@ -994,13 +990,16 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         }
         playbackProgress.concludeLiveEstimate(finalDuration: max(duration, result.durationSeconds))
 
+        // The stream has ended, so no later audio can bring a better pause.
+        livePlayback.releaseAll()
+
         // Only transition immediately if live playback never started or all
         // buffers have already drained. Otherwise the existing buffer-drain
         // mechanism (handleLiveBufferPlaybackCompletion -> finishLivePlaybackAfterDrainingBuffers)
         // keeps playback moving from the heard preview position into the final file.
         switch LivePreviewCompletionPolicy.decide(
             previewStarted: livePlaybackStarted,
-            queuedBuffers: livePlayback.scheduledCount,
+            queuedBuffers: livePlayback.queuedCount,
             isPlaying: isPlaying,
             allowsAutomaticPlayback: liveAutoplayEnabled,
             previewDisabled: livePreviewDisabledSessionID == liveSessionID
@@ -1012,6 +1011,10 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
             // as completed so the `handleGenerationChunk` guard
             // drops it.
             recordCompletedLiveSessionID(liveSessionID)
+            if replaysFinalFile, liveAutoplayEnabled {
+                switchToFinalFilePlayback(preserveCurrentTime: 0, autoPlay: true, preserveMorphFloor: false)
+                return
+            }
             // U06 (P10-02): the session's own state decides, so a hold
             // (Pause, another player, a recording) is not undone by the
             // caller's Auto-play preference.
@@ -1081,11 +1084,13 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
     private struct ChunkInfo: Sendable {
         let generationID: UUID?
         let requestID: Int
+        let mode: String?
         let title: String
         let chunkPath: String?
         let previewAudio: StreamingAudioChunk?
         let sessionDirectory: String?
         let cumulativeDuration: Double?
+        let endsStream: Bool
     }
 
     private func bindGenerationEventSource() {
@@ -1101,11 +1106,13 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
                 chunk = ChunkInfo(
                     generationID: generationChunk.generationID,
                     requestID: requestID,
+                    mode: generationChunk.mode,
                     title: generationChunk.title,
                     chunkPath: generationChunk.chunkPath,
                     previewAudio: generationChunk.previewAudio,
                     sessionDirectory: generationChunk.streamSessionDirectory,
-                    cumulativeDuration: generationChunk.cumulativeDurationSeconds
+                    cumulativeDuration: generationChunk.cumulativeDurationSeconds,
+                    endsStream: generationChunk.isFinal
                 )
             } else if let requestID = userInfo["requestID"] as? Int,
                       let title = userInfo["title"] as? String,
@@ -1113,11 +1120,13 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
                 chunk = ChunkInfo(
                     generationID: userInfo["generationID"] as? UUID,
                     requestID: requestID,
+                    mode: userInfo["mode"] as? String,
                     title: title,
                     chunkPath: chunkPath,
                     previewAudio: nil,
                     sessionDirectory: userInfo["streamSessionDirectory"] as? String,
-                    cumulativeDuration: userInfo["cumulativeDurationSeconds"] as? Double
+                    cumulativeDuration: userInfo["cumulativeDurationSeconds"] as? Double,
+                    endsStream: false
                 )
             } else {
                 chunk = nil
@@ -1138,7 +1147,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         // Read before the session starts, the graph is configured or a chunk
         // file is decoded: a delay here on the first chunk would otherwise
         // shorten the span the pace is measured over and inflate it (RF-48).
-        let receivedAt = ProcessInfo.processInfo.systemUptime
+        let receivedAt = uptime()
         #if os(macOS)
         guard generationPlaybackOwnership.acceptsChunk(chunk.generationID) else { return }
         #endif
@@ -1147,8 +1156,12 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         if batchSuppressionActive { return }
         #endif
         let sessionID = chunk.generationID?.uuidString ?? String(chunk.requestID)
+        if chunk.endsStream {
+            handleStreamEnd(sessionID: sessionID)
+            return
+        }
         AppPerformanceSignposts.emit("Chunk Received")
-        AppGenerationTimeline.shared.recordFirstChunk(id: sessionID)
+        timeline.recordFirstChunk(id: sessionID)
         guard !completedLiveSessionIDs.contains(sessionID) else {
             AppPerformanceSignposts.emit("Chunk Dropped Completed")
             return
@@ -1158,7 +1171,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         let cumulativeDuration = chunk.cumulativeDuration
 
         // U07: a take waiting for the take that plays keeps its chunks.
-        if routeToQueuedTake(chunk, sessionID: sessionID) { return }
+        if routeToQueuedTake(chunk, sessionID: sessionID, receivedAt: receivedAt) { return }
 
         if liveSessionID != sessionID {
             let operationID = chunkOperationID
@@ -1168,7 +1181,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
                 title: chunk.title,
                 sessionDirectory: sessionDirectory,
                 autoplayPreference: AudioService.shouldAutoPlay,
-                firstChunk: chunk
+                firstChunk: (chunk, receivedAt)
             ) {
                 return
             }
@@ -1185,6 +1198,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
             return
         }
 
+        livePreviewPace.recalledPace = chunk.mode.flatMap { recentPaces[$0] }
         if let previewAudio = chunk.previewAudio {
             appendLiveChunk(
                 previewAudio,
@@ -1198,9 +1212,41 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
                 receivedAt: receivedAt
             )
         }
+        if let mode = chunk.mode, let pace = livePreviewPace.audioSecondsPerSecond {
+            recentPaces[mode] = pace
+        }
+    }
+
+    /// The preview plays what it has: nothing more comes, and on a slow device
+    /// the result is seconds away.
+    private func handleStreamEnd(sessionID: String) {
+        if takeQueue.endStream(sessionID: sessionID) { return }
+        guard playbackMode == .live, liveSessionID == sessionID, liveFinalFilePath == nil,
+              livePreviewDisabledSessionID != sessionID else { return }
+        liveStreamEnded = true
+        guard livePlayback.queuedCount > 0 else { return }
+        playOrBufferLiveAudio()
     }
 
     // MARK: - Live Playback
+
+    private func resetLiveSupply() {
+        liveUnderrunCount = 0
+        livePreviewPace = LivePreviewPace()
+        livePreviewPauses = LivePreviewPauseFinder()
+        liveStreamEnded = false
+        replaysFinalFile = false
+    }
+
+    /// What the current take will still deliver; nil while its pace or its
+    /// length is unknown, and once its stream has ended (the engine said so,
+    /// its result is here, or a take waits behind it).
+    private var livePreviewSupply: LivePreviewSupply? {
+        guard !liveStreamEnded, liveFinalFilePath == nil, takeQueue.isEmpty, let livePreviewEstimate else {
+            return nil
+        }
+        return livePreviewPace.supply(for: livePreviewEstimate)
+    }
 
     private func recordCompletedLiveSessionID(_ sessionID: String?) {
         guard let sessionID, !sessionID.hasPrefix("pending-") else { return }
@@ -1260,8 +1306,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         livePlayback.clearFormat()
         livePlaybackStarted = false
         livePreviewDuration = 0
-        liveUnderrunCount = 0
-        livePreviewPace = LivePreviewPace()
+        resetLiveSupply()
         // Smooth-first prebuffer estimate handoff: pending values
         // captured pre-generation become the active session's
         // estimate, then are cleared (above, by the teardown) so a future
@@ -1299,9 +1344,15 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
 
     /// What the current take would still play.
     private var previousTakeState: LivePreviewSuccessionPolicy.PreviousTake {
+        // A prepared session is the incoming take itself, not one before it,
+        // even when Play was pressed before its first chunk.
+        if playbackMode == .live, liveSessionID?.hasPrefix("pending-") == true,
+           livePlayback.queuedCount == 0 {
+            return .silent
+        }
         if isPlaying { return .playing }
         if liveAutoplay.isHeld { return hasAudioToResume ? .held : .silent }
-        if playbackMode == .live, liveAutoplayEnabled, livePlayback.scheduledCount > 0,
+        if playbackMode == .live, liveAutoplayEnabled, livePlayback.queuedCount > 0,
            livePreviewDisabledSessionID != liveSessionID {
             return .unplayedTail
         }
@@ -1313,7 +1364,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
     private var hasAudioToResume: Bool {
         switch playbackMode {
         case .live:
-            return (livePreviewDisabledSessionID != liveSessionID && livePlayback.scheduledCount > 0)
+            return (livePreviewDisabledSessionID != liveSessionID && livePlayback.queuedCount > 0)
                 || liveFinalFilePath != nil
         case .file:
             return player != nil && currentTime < duration
@@ -1342,7 +1393,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         title: String,
         sessionDirectory: String?,
         autoplayPreference: Bool,
-        firstChunk: ChunkInfo? = nil
+        firstChunk: (chunk: ChunkInfo, receivedAt: TimeInterval)? = nil
     ) -> Bool {
         switch LivePreviewSuccessionPolicy.decide(
             incomingOperationID: operationID,
@@ -1355,13 +1406,15 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         case .releaseTailThenQueue:
             // A successor means the current stream has ended: play the tail
             // its prebuffer or an underrun was holding back.
+            livePlayback.releaseAll()
             startLiveNode()
             guard isPlaying else {
                 discardQueuedLiveSessions()
                 return false
             }
         case .queue:
-            break
+            // That stream has ended too: nothing is kept back for a pause.
+            livePlayback.releaseAll()
         }
         takeQueue.admit(
             sessionID: sessionID,
@@ -1378,14 +1431,16 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         )
         AppPerformanceSignposts.emit("Live Session Queued")
         if let firstChunk, let sessionID {
-            _ = routeToQueuedTake(firstChunk, sessionID: sessionID)
+            _ = routeToQueuedTake(firstChunk.chunk, sessionID: sessionID, receivedAt: firstChunk.receivedAt)
         }
         return true
     }
 
     /// Routes a chunk to its waiting take (`LivePreviewTakeQueue.route`);
     /// false when no waiting take owns it.
-    private func routeToQueuedTake(_ chunk: ChunkInfo, sessionID: String) -> Bool {
+    private func routeToQueuedTake(
+        _ chunk: ChunkInfo, sessionID: String, receivedAt: TimeInterval
+    ) -> Bool {
         guard !takeQueue.isEmpty else { return false }
         let entry = Self.queuedChunk(from: chunk)
         switch takeQueue.route(
@@ -1395,6 +1450,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
             sessionDirectory: chunk.sessionDirectory,
             chunkSeconds: entry?.seconds ?? 0,
             cumulativeDuration: chunk.cumulativeDuration,
+            receivedAt: receivedAt,
             currentBacklogSeconds: currentTakeBacklogSeconds
         ) {
         case .notQueued:
@@ -1403,7 +1459,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
             if firstAudio {
                 // N5: the take is playable from its first queued audio; its
                 // wait for the take before it is not frontend latency.
-                AppGenerationTimeline.shared.recordPlaybackScheduled(
+                timeline.recordPlaybackScheduled(
                     id: sessionID,
                     source: .liveStream,
                     queuedChunks: 1,
@@ -1470,9 +1526,9 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
             queuedGenerationMode: next.details.generationMode,
             isQueuedTake: true
         )
-        // These chunks waited behind another take: their arrival here says
-        // nothing about how fast the take is generated.
-        livePreviewPace.markUnmeasurable()
+        // These chunks waited behind another take, so the queue timed them
+        // when they arrived from the engine.
+        livePreviewPace = next.pace
         for chunk in next.chunks {
             guard livePreviewDisabledSessionID != liveSessionID else {
                 if case .file(let url, cumulativeDuration: _) = chunk {
@@ -1487,6 +1543,10 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
                 appendLiveChunk(from: url, cumulativeDuration: cumulativeDuration)
             }
         }
+        if next.streamEnded {
+            liveStreamEnded = true
+            livePlayback.releaseAll()
+        }
         if let completion = next.completion {
             applyCompletedResult(
                 completion.result,
@@ -1498,10 +1558,10 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
             return true
         }
         // S2: a long-form segment has no result of its own; a take waiting
-        // behind it means its stream has ended, so a short one plays now.
+        // behind it means its stream has ended too, so a short one plays now.
         switch LivePreviewPromotionPolicy.decide(
-            streamEnded: !takeQueue.isEmpty,
-            queuedBuffers: livePreviewDisabledSessionID == liveSessionID ? 0 : livePlayback.scheduledCount,
+            streamEnded: next.streamEnded || !takeQueue.isEmpty,
+            queuedBuffers: livePreviewDisabledSessionID == liveSessionID ? 0 : livePlayback.queuedCount,
             isPlaying: isPlaying,
             allowsAutomaticPlayback: liveAutoplayEnabled
         ) {
@@ -1582,7 +1642,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
             livePreviewPace.record(chunkAudioSeconds: chunkAudioSeconds, at: receivedAt)
         }
         enqueueLiveBuffer(buffer, chunkAudioSeconds: chunkAudioSeconds)
-        AppGenerationTimeline.shared.recordPlaybackChunk(
+        timeline.recordPlaybackChunk(
             id: liveSessionID,
             queuedAudioSeconds: livePlayback.queuedAudioSeconds
         )
@@ -1597,23 +1657,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
             self.pendingFirstChunkInterval = nil
         }
 
-        if isPlaying, livePlayback.isNodePlaying {
-            setLivePreviewPhase(.playing)
-        } else if Self.shouldStartLivePlayback(
-            autoplayEnabled: liveAutoplayEnabled,
-            queuedChunks: livePlayback.scheduledCount,
-            queuedDuration: livePlayback.queuedAudioSeconds,
-            prebufferThreshold: livePreviewConfiguration.prebufferThreshold,
-            minimumBufferedDuration: livePreviewConfiguration.minimumBufferedDuration,
-            finalFileAvailable: liveFinalFilePath != nil,
-            underrunCount: liveUnderrunCount,
-            estimate: livePreviewEstimate,
-            pace: livePreviewPace.audioSecondsPerSecond
-        ) {
-            attemptLivePlay()
-        } else {
-            setLivePreviewPhase(.buffering)
-        }
+        playOrBufferLiveAudio()
 
         LivePreviewDiagnostics.logChunkEvent(
             "appendLiveChunk.delete",
@@ -1651,14 +1695,13 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
 
     private func stopLivePreviewForChunkContinuityFailure() {
         AppPerformanceSignposts.emit("Live Preview Chunk Gap")
-        AppGenerationTimeline.shared.recordPlaybackContinuityFailure(id: liveSessionID)
+        timeline.recordPlaybackContinuityFailure(id: liveSessionID)
         livePreviewDisabledSessionID = liveSessionID
         stopLivePlayback(resetCurrentTime: true)
         livePlayback.resetBookkeeping()
         livePlaybackStarted = false
         livePreviewDuration = 0
-        liveUnderrunCount = 0
-        livePreviewPace = LivePreviewPace()
+        resetLiveSupply()
         liveExpectedFrameOffset = nil
         setLivePreviewQueueDepth(0)
         setLivePreviewPhase(.buffering)
@@ -1685,8 +1728,12 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         if let receivedAt {
             livePreviewPace.record(chunkAudioSeconds: chunkAudioSeconds, at: receivedAt)
         }
-        enqueueLiveBuffer(buffer, chunkAudioSeconds: chunkAudioSeconds)
-        AppGenerationTimeline.shared.recordPlaybackChunk(
+        let lastPauseFrame = unsafe previewAudio.pcm16LE.withUnsafeBytes { rawBuffer in
+            let samples = unsafe rawBuffer.bindMemory(to: Int16.self)
+            return unsafe livePreviewPauses.lastPause(in: samples, sampleRate: previewAudio.sampleRate)
+        }
+        enqueueLiveBuffer(buffer, chunkAudioSeconds: chunkAudioSeconds, lastPauseFrame: lastPauseFrame)
+        timeline.recordPlaybackChunk(
             id: liveSessionID,
             queuedAudioSeconds: livePlayback.queuedAudioSeconds
         )
@@ -1701,51 +1748,83 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
             self.pendingFirstChunkInterval = nil
         }
 
+        playOrBufferLiveAudio()
+    }
+
+    /// After a chunk joined the queue: play on, start, or keep waiting. The
+    /// decision to start lives in `LivePreviewStartPolicy`.
+    private func playOrBufferLiveAudio() {
         if isPlaying, livePlayback.isNodePlaying {
+            releaseLiveAudio(nodePlays: true)
             setLivePreviewPhase(.playing)
-        } else if Self.shouldStartLivePlayback(
+            return
+        }
+        switch LivePreviewStartPolicy.decide(
             autoplayEnabled: liveAutoplayEnabled,
-            queuedChunks: livePlayback.scheduledCount,
+            queuedChunks: livePlayback.queuedCount,
             queuedDuration: livePlayback.queuedAudioSeconds,
             prebufferThreshold: livePreviewConfiguration.prebufferThreshold,
             minimumBufferedDuration: livePreviewConfiguration.minimumBufferedDuration,
-            finalFileAvailable: liveFinalFilePath != nil,
+            streamEnded: liveStreamEnded || liveFinalFilePath != nil,
             underrunCount: liveUnderrunCount,
             estimate: livePreviewEstimate,
-            pace: livePreviewPace.audioSecondsPerSecond
+            supply: livePreviewSupply
         ) {
+        case .start:
             attemptLivePlay()
-        } else {
-            setLivePreviewPhase(.buffering)
+            return
+        case .rejectAutoplay:
+            AppPerformanceSignposts.emit("Should Start Reject Autoplay")
+        case .rejectBuffer:
+            AppPerformanceSignposts.emit("Should Start Reject Buffer")
         }
+        releaseLiveAudio(nodePlays: false)
+        setLivePreviewPhase(.buffering)
+    }
+
+    /// Gives the player node its audio. All of it, as long as it lasts to the
+    /// end of the take. A take that is arriving too slowly for that will have
+    /// to pause, and only audio up to a pause of the speech is released, so
+    /// that it stops there. While the node waits, such a take keeps its audio
+    /// back until it starts.
+    private func releaseLiveAudio(nodePlays: Bool) {
+        if let supply = livePreviewSupply, !supply.lasts(queuedSeconds: livePlayback.unplayedSeconds) {
+            guard nodePlays else { return }
+            livePlayback.releaseThroughLastPause(supply: supply)
+        } else {
+            livePlayback.releaseAll()
+        }
+        setLivePreviewQueueDepth(livePlayback.queuedCount)
     }
 
     /// Shared enqueue path for both chunk formats: FIFO bookkeeping lives
     /// in the engine; the completion hop applies this view model's session
     /// staleness guards in `handleLiveBufferPlaybackCompletion`.
-    private func enqueueLiveBuffer(_ buffer: AVAudioPCMBuffer, chunkAudioSeconds: TimeInterval) {
+    private func enqueueLiveBuffer(
+        _ buffer: AVAudioPCMBuffer, chunkAudioSeconds: TimeInterval, lastPauseFrame: Int? = nil
+    ) {
         livePlayback.enqueue(
             buffer,
             chunkAudioSeconds: chunkAudioSeconds,
+            lastPauseFrame: lastPauseFrame,
             sessionID: liveSessionID
         ) { [weak self] sessionID in
             self?.handleLiveBufferPlaybackCompletion(sessionID: sessionID)
         }
         #if os(iOS) && VOCELLO_INTERNAL_DIAGNOSTICS
         if livePlayback.isConfigured {
-            AppGenerationTimeline.shared.recordEnqueuedFrames(
+            timeline.recordEnqueuedFrames(
                 id: liveSessionID, frames: Int(buffer.frameLength), rate: buffer.format.sampleRate
             )
         } else {
-            AppGenerationTimeline.shared.invalidatePreviewTiming(id: liveSessionID)
+            timeline.invalidatePreviewTiming(id: liveSessionID)
         }
         #endif
-        setLivePreviewQueueDepth(livePlayback.scheduledCount)
+        setLivePreviewQueueDepth(livePlayback.queuedCount)
     }
 
     #if os(iOS) && VOCELLO_INTERNAL_DIAGNOSTICS
     private func observePreviewProgress() {
-        let timeline = AppGenerationTimeline.shared
         guard timeline.needsNodeTiming(id: liveSessionID) else { return }
         let session = AVAudioSession.sharedInstance()
         let outputs = session.currentRoute.outputs
@@ -1798,15 +1877,18 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         #endif
         do {
             try livePlayback.startEngineIfNeeded()
+            // Counted before the release, which may cut a chunk in two.
+            let queuedChunks = livePlayback.queuedCount
+            releaseLiveAudio(nodePlays: true)
             if !livePlayback.isNodePlaying {
-                // Nothing is scheduled and nothing is added to the playhead here: the node kept
+                // No silence is scheduled and nothing is added to the playhead here: the node kept
                 // its queue and its clock across the pause, and an underrun queued its own
                 // leading silence when the queue ran dry (RF-61, audit findings A2 and A3).
                 livePlayback.playNode()
-                AppGenerationTimeline.shared.recordPlaybackScheduled(
+                timeline.recordPlaybackScheduled(
                     id: liveSessionID,
                     source: .liveStream,
-                    queuedChunks: livePlayback.scheduledCount,
+                    queuedChunks: queuedChunks,
                     queuedAudioSeconds: livePlayback.queuedAudioSeconds
                 )
                 livePlaybackStarted = true
@@ -1830,7 +1912,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         // started. Without this guard, those stale decrements clobber the
         // new session's buffer bookkeeping (liveScheduledCount /
         // liveQueuedAudioSeconds / liveBufferDurations), causing
-        // shouldStartLivePlayback's Policy 2 to never trigger.
+        // the start policy's adaptive fallback to never trigger.
         // sessionID == nil means "legacy caller" (none today) — allow.
         if let scheduledID = sessionID, scheduledID != liveSessionID {
             AppPerformanceSignposts.emit("Stale Completion Dropped")
@@ -1840,11 +1922,16 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
             return
         }
         livePlayback.drainCompletedBuffer()
-        AppGenerationTimeline.shared.recordPlaybackQueueDepth(
+        if livePlayback.scheduledCount == 0, isPlaying, !livePlayback.scheduledAudioEndsInPause {
+            // A chunk came late and the node reached the audio kept back in
+            // the middle of a phrase: play it on.
+            livePlayback.releaseAll()
+        }
+        timeline.recordPlaybackQueueDepth(
             id: liveSessionID,
-            queuedAudioSeconds: livePlayback.queuedAudioSeconds
+            queuedAudioSeconds: livePlayback.scheduledSeconds
         )
-        setLivePreviewQueueDepth(livePlayback.scheduledCount)
+        setLivePreviewQueueDepth(livePlayback.queuedCount)
         if livePlayback.scheduledCount > 0 {
             setLivePreviewPhase(isPlaying ? .playing : .draining)
         }
@@ -1855,12 +1942,22 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
             // U07: a waiting take means this stream has ended, so this is the
             // take's end, not an underrun; the next take starts.
             if promoteQueuedLiveSession() { return }
+            if liveStreamEnded {
+                // Heard to its end before its file was marked and checked. The
+                // result hands over to the file, and nothing was interrupted.
+                livePlayback.pauseNode()
+                isPlaying = false
+                stopTimer()
+                currentTime = max(currentTime, livePreviewDuration)
+                setLivePreviewPhase(.finalizing)
+                return
+            }
             liveUnderrunCount += 1
             #if os(iOS) && VOCELLO_INTERNAL_DIAGNOSTICS
-            AppGenerationTimeline.shared.invalidatePreviewTiming(id: liveSessionID)
+            timeline.invalidatePreviewTiming(id: liveSessionID)
             #endif
             AppPerformanceSignposts.emit("Live Preview Underrun")
-            AppGenerationTimeline.shared.recordPlaybackUnderrun(id: liveSessionID)
+            timeline.recordPlaybackUnderrun(id: liveSessionID)
             livePlayback.holdForUnderrun()
             isPlaying = false
             stopTimer()
@@ -1940,8 +2037,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         livePlayback.resetBookkeeping()
         livePlaybackStarted = false
         livePreviewDuration = 0
-        liveUnderrunCount = 0
-        livePreviewPace = LivePreviewPace()
+        resetLiveSupply()
         livePlayback.clearFormat()
         livePreviewEstimate = nil
         liveExpectedFrameOffset = nil
@@ -2078,8 +2174,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
             livePlayback.resetBookkeeping()
             livePlaybackStarted = false
             livePreviewDuration = 0
-            liveUnderrunCount = 0
-            livePreviewPace = LivePreviewPace()
+            resetLiveSupply()
             livePlayback.clearFormat()
             livePreviewEstimate = nil
             liveExpectedFrameOffset = nil
@@ -2200,7 +2295,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         // The finalized WAV is the active playback buffer on this path, not
         // the live AVAudioPlayerNode queue that was just discarded. Model it
         // as one fully available file with its remaining audio.
-        AppGenerationTimeline.shared.recordPlaybackScheduled(
+        timeline.recordPlaybackScheduled(
             id: sessionID,
             source: .finalFile,
             queuedChunks: 1,
@@ -2318,6 +2413,9 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
             #if os(iOS) && VOCELLO_INTERNAL_DIAGNOSTICS
             observePreviewProgress()
             #endif
+            if livePlayback.isNodePlaying {
+                livePlayback.releaseBeforePhraseRunsDry()
+            }
             if let heardTime = livePlayback.heardSeconds {
                 let nextTime = duration > 0 ? min(heardTime, duration) : heardTime
                 if nextTime != currentTime {
@@ -2348,7 +2446,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
     /// land only while that file is still the loaded one, so a slow read of a
     /// take the user already left never replaces the current take's waveform.
     private func extractWaveform(from url: URL, loadedPath: String) {
-        Task.detached { @concurrent in
+        Task.detached { @concurrent [weak self] in
             let extracted = WaveformService.extractSamples(from: url, targetCount: 120)
             await MainActor.run { [weak self] in
                 guard let self, self.currentFilePath == loadedPath else { return }

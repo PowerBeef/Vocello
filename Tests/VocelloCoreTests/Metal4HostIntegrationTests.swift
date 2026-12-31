@@ -3157,6 +3157,32 @@ for index, row in enumerate(rows):
 
         let expectedMaxTokens = NativeRuntimeError.maximumTokenLimit()
 
+        // A single take, as every product runs it: its audio, the end of the stream, its file.
+        // A take without a preview gets its progress only, and one without streaming only its file.
+        for (index, streaming, suppress) in [(60, true, false), (61, true, true), (62, false, false)] {
+            let item = makePreparedItem(
+                index: index, text: "Test line.", streaming: streaming, diagnostic: true, suppress: suppress
+            )
+            let events = Mutex<[GenerationEvent]>([])
+            await engine.recordMemoryPressureObserved(level: .softTrim)
+            let result = try await Metal4GenerationBridge.runSingle(
+                item: item, actor: Metal4SpeechEngineActor(), cancellationIngress: GenerationCancellationIngress(),
+                emitEvent: { @concurrent _, event in
+                    events.withLock { $0.append(event) }
+                    return true
+                },
+                synthesizeOverride: { onAudioChunk in
+                    try onAudioChunk(tone)
+                    return makeSynthResult(tone, .endOfSequence)
+                }
+            )
+            let seen = events.withLock { $0 }
+            let expected: [Bool?] = streaming ? (suppress ? [false, nil] : [false, true, nil]) : [nil]
+            XCTAssertEqual(seen.map(\.isFinal), expected, "slot \(index)")
+            XCTAssertEqual(seen.first?.previewAudio != nil, streaming && !suppress, "slot \(index)")
+            XCTAssertEqual(result.audioPath, item.request.outputPath)
+        }
+
         // Drive the real final WAV judge and terminal sink. A silent follower
         // fails Fast QC without tripping the earlier three-second runaway guard.
         do {
@@ -3164,12 +3190,16 @@ for index, row in enumerate(rows):
                 makePreparedItem(index: 70 + $0, text: "Test line.", streaming: $0 == 0, diagnostic: true)
             }
             let silence = [Float](repeating: 0, count: sampleRate)
+            let leadEvents = Mutex<[GenerationEvent]>([])
             await engine.recordMemoryPressureObserved(level: .softTrim)
             do {
                 _ = try await Metal4GenerationBridge.runBatch(
                     items: items, batchSize: 3, actor: Metal4SpeechEngineActor(),
                     cancellationIngress: GenerationCancellationIngress(),
-                    emitEvent: { @concurrent _, _ in true },
+                    emitEvent: { @concurrent id, event in
+                        if id == items[0].generationID { leadEvents.withLock { $0.append(event) } }
+                        return true
+                    },
                     onSegmentPublished: nil,
                     synthesizeBatchOverride: { _, _, lead, _ in
                         for item in items {
@@ -3187,6 +3217,13 @@ for index, row in enumerate(rows):
             } catch let failure as GenerationBatchFailure {
                 XCTAssertEqual(failure.failures.keys.sorted(), [1])
             }
+            // The preview hears that the stream has ended before the file is marked and checked.
+            let events = leadEvents.withLock { $0 }
+            XCTAssertEqual(events.map(\.kind), [.streamChunk, .streamChunk, .completed])
+            XCTAssertEqual(events.map(\.isFinal), [false, true, nil])
+            XCTAssertNil(try XCTUnwrap(events.dropFirst().first).previewAudio)
+            XCTAssertEqual(events[1].requestID, items[0].requestID)
+            XCTAssertEqual(events[1].cumulativeDurationSeconds, events[0].cumulativeDurationSeconds)
             XCTAssertEqual(items[1].telemetry.observations?.rejection?.verdict, .fail)
             XCTAssertFalse(FileManager.default.fileExists(atPath: items[1].request.outputPath))
             let sink = root.appendingPathComponent("diagnostics/engine/generations.jsonl")

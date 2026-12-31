@@ -109,7 +109,7 @@ public enum GenerateCommand {
                     var count = 0
                     for await event in events {
                         switch event {
-                        case .chunk:
+                        case .chunk(let chunk) where !chunk.isFinal:
                             if firstChunkMS == nil {
                                 // ttfcMS reads its clock first, so the added
                                 // uptime read never lengthens it.

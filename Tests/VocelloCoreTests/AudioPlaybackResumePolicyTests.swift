@@ -150,7 +150,7 @@ final class LivePreviewAutoplayStateTests: XCTestCase {
             queuedDuration: queued,
             prebufferThreshold: 3,
             minimumBufferedDuration: 3.25,
-            finalFileAvailable: false,
+            streamEnded: false,
             estimate: estimate
         )
     }
@@ -167,7 +167,7 @@ final class LivePreviewAutoplayStateTests: XCTestCase {
         }
         XCTAssertEqual(LivePreviewStartPolicy.decide(
             autoplayEnabled: state.allowsAutomaticPlayback, queuedChunks: 40, queuedDuration: 12,
-            prebufferThreshold: 3, minimumBufferedDuration: 3.25, finalFileAvailable: true, estimate: estimate
+            prebufferThreshold: 3, minimumBufferedDuration: 3.25, streamEnded: true, estimate: estimate
         ), .rejectAutoplay, "a late chunk after completion must not hand off to the file either")
         XCTAssertEqual(LivePreviewCompletionPolicy.decide(
             previewStarted: true, queuedBuffers: 30, isPlaying: false,
@@ -302,7 +302,7 @@ final class LivePreviewCompletionPolicyTests: XCTestCase {
         let estimate = LivePreviewEstimate(text: "one two three four five six seven eight nine ten")
         XCTAssertEqual(LivePreviewStartPolicy.decide(
             autoplayEnabled: true, queuedChunks: 9, queuedDuration: 2.9,
-            prebufferThreshold: 3, minimumBufferedDuration: 3.25, finalFileAvailable: false,
+            prebufferThreshold: 3, minimumBufferedDuration: 3.25, streamEnded: false,
             underrunCount: 1, estimate: estimate
         ), .rejectBuffer, "the stall: no further chunk will arrive to fill the prebuffer")
         XCTAssertEqual(LivePreviewCompletionPolicy.decide(
@@ -343,15 +343,15 @@ final class LivePreviewStartPolicyTests: XCTestCase {
         let estimate = LivePreviewEstimate(text: String(repeating: "word ", count: 60))
         XCTAssertEqual(LivePreviewStartPolicy.decide(
             autoplayEnabled: true, queuedChunks: 1, queuedDuration: 3,
-            prebufferThreshold: 3, minimumBufferedDuration: 3.25, finalFileAvailable: false, estimate: estimate
+            prebufferThreshold: 3, minimumBufferedDuration: 3.25, streamEnded: false, estimate: estimate
         ), .rejectBuffer)
         XCTAssertEqual(LivePreviewStartPolicy.decide(
             autoplayEnabled: true, queuedChunks: 1, queuedDuration: 9,
-            prebufferThreshold: 3, minimumBufferedDuration: 3.25, finalFileAvailable: false, estimate: estimate
+            prebufferThreshold: 3, minimumBufferedDuration: 3.25, streamEnded: false, estimate: estimate
         ), .start)
         XCTAssertEqual(LivePreviewStartPolicy.decide(
             autoplayEnabled: true, queuedChunks: 0, queuedDuration: 0,
-            prebufferThreshold: 3, minimumBufferedDuration: 3.25, finalFileAvailable: true, estimate: estimate
+            prebufferThreshold: 3, minimumBufferedDuration: 3.25, streamEnded: true, estimate: estimate
         ), .start)
     }
 
@@ -381,72 +381,143 @@ final class LivePreviewStartPolicyTests: XCTestCase {
             pace(chunks: [(0.32, 10.0), (0.32, 10.4), (0.32, 10.2)]).audioSecondsPerSecond,
             "a clock that runs backwards makes the take unmeasurable"
         )
-        var queued = pace(chunks: [(0.32, 10.0), (0.32, 10.3), (0.32, 10.6)])
-        XCTAssertNotNil(queued.audioSecondsPerSecond)
-        queued.markUnmeasurable()
-        queued.record(chunkAudioSeconds: 0.32, at: 10.9)
-        XCTAssertNil(queued.audioSecondsPerSecond, "a take replayed from the queue has no pace")
     }
 
-    func testAFastTakeNeedsOnlyTheJitterBufferAndASlowOneKeepsTheSmoothBuffer() throws {
-        let estimate = try XCTUnwrap(LivePreviewEstimate(text: String(repeating: "word ", count: 80)))
-        let smooth = estimate.requiredBufferDuration(minimumBufferedDuration: 3.25)
-        XCTAssertGreaterThanOrEqual(smooth, 3.25)
+    // MARK: - One rule for every speed
 
-        func required(_ pace: Double?) -> TimeInterval {
-            estimate.requiredBufferDuration(minimumBufferedDuration: 3.25, pace: pace)
-        }
-        XCTAssertEqual(required(nil), smooth)
-        // At or below real time, and inside the safety margin above it.
-        for slow in [0.5, 1.0, 1.25] {
-            XCTAssertEqual(required(slow), smooth, "pace \(slow)")
-        }
-        // Three to four times real time (a Mac), and twice (a recent iPhone).
-        for fast in [3.6, 2.0, 1.875] {
-            XCTAssertEqual(required(fast), LivePreviewPace.jitterBufferDuration, accuracy: 1e-9, "pace \(fast)")
-        }
-        // Between the two the buffer shrinks steadily.
-        let middle = required(1.5625)
-        XCTAssertEqual(middle, (smooth + LivePreviewPace.jitterBufferDuration) / 2, accuracy: 1e-9)
-        XCTAssertEqual(required(.infinity), smooth, "a pace that is not a number is ignored")
+    private func supply(
+        work: Double, trust: Double = 0.8, chunk: TimeInterval = 0.64,
+        received: TimeInterval = 1.6, estimated: TimeInterval = 20
+    ) throws -> LivePreviewSupply {
+        try XCTUnwrap(LivePreviewSupply(
+            pace: 1 / work, trust: trust, chunkSeconds: chunk,
+            receivedSeconds: received, estimatedSeconds: estimated
+        ))
+    }
 
-        // A clip shorter than the jitter buffer still waits for no more than itself.
-        let short = try XCTUnwrap(LivePreviewEstimate(text: "Hi"))
-        XCTAssertLessThanOrEqual(
-            short.requiredBufferDuration(minimumBufferedDuration: 3.25, pace: 4),
-            short.estimatedAudioDuration
+    func testTheStartBufferFollowsTheSpeedOfTheDevice() throws {
+        // From a Mac at five times real time to a phone that needs 2.5 s for each second.
+        let works = [0.2, 0.33, 0.41, 0.6, 0.8, 0.95, 1.1, 1.3, 1.45, 1.8, 2.5]
+        let buffers = try works.map { try supply(work: $0).startBuffer() }
+        XCTAssertEqual(buffers, buffers.sorted(), "a slower device never starts with less")
+        XCTAssertEqual(buffers[0], LivePreviewSupply.shortestStartBuffer)
+        XCTAssertLessThan(buffers[2], 0.7, "a recent iPhone starts from its second chunk")
+        XCTAssertLessThan(buffers[4], 1.4)
+        XCTAssertEqual(try XCTUnwrap(buffers.last), LivePreviewSupply.longestStartBuffer)
+
+        // A short take on a slow device waits for what playback gains, not for the limit.
+        XCTAssertLessThan(try supply(work: 1.45, estimated: 6).startBuffer(), 6)
+        // Each pause adds to the cushion, up to three times.
+        let steady = try supply(work: 0.8)
+        XCTAssertEqual(steady.startBuffer(underruns: 1), steady.startBuffer() * 1.5, accuracy: 1e-9)
+        XCTAssertEqual(steady.startBuffer(underruns: 9), steady.startBuffer() * 3, accuracy: 1e-9)
+    }
+
+    /// A take as long as its forecast that needs no more than the limit plays through on any device.
+    func testATakeWithinItsForecastPlaysThrough() throws {
+        for work in [0.2, 0.41, 0.8, 0.95, 1.1, 1.3, 1.45, 1.8, 2.5] {
+            for (chunk, words) in [(0.32, 14), (0.64, 14), (0.64, 30)] {
+                let estimate = try XCTUnwrap(LivePreviewEstimate(text: String(repeating: "word ", count: words)))
+                var pace = LivePreviewPace()
+                var received = 0.0
+                var playedUntil: TimeInterval?
+                var start = 0.0
+                var arrival = 0.0
+                while received < estimate.estimatedAudioDuration {
+                    if received > 0 { arrival += chunk * work }
+                    if let playedUntil {
+                        XCTAssertLessThanOrEqual(
+                            arrival, playedUntil, "work \(work), chunk \(chunk), at \(received) s"
+                        )
+                    }
+                    pace.record(chunkAudioSeconds: chunk, at: arrival)
+                    received += chunk
+                    let decision = LivePreviewStartPolicy.decide(
+                        autoplayEnabled: true, queuedChunks: 1, queuedDuration: received,
+                        prebufferThreshold: 3, minimumBufferedDuration: 3.25, streamEnded: false,
+                        estimate: estimate, supply: pace.supply(for: estimate)
+                    )
+                    if playedUntil == nil, decision == .start { start = arrival }
+                    if playedUntil != nil || decision == .start { playedUntil = start + received }
+                }
+            }
+        }
+    }
+
+    func testAnEarlierTakesPaceStandsInUntilTheOwnPaceIsKnown() throws {
+        let estimate = try XCTUnwrap(LivePreviewEstimate(text: String(repeating: "word ", count: 40)))
+        var pace = pace(chunks: [(0.32, 10.0), (0.32, 10.13)])
+        XCTAssertNil(pace.supply(for: estimate), "a first take has no pace after two chunks")
+        pace.recalledPace = 2.4
+        XCTAssertEqual(try XCTUnwrap(pace.supply(for: estimate)).pace, 2.4)
+        XCTAssertLessThanOrEqual(try XCTUnwrap(pace.supply(for: estimate)).startBuffer(), pace.receivedSeconds)
+
+        pace.record(chunkAudioSeconds: 0.32, at: 10.6)
+        pace.record(chunkAudioSeconds: 0.32, at: 11.0)
+        XCTAssertEqual(try XCTUnwrap(pace.supply(for: estimate)).pace, 0.96, accuracy: 1e-9)
+        XCTAssertEqual(pace.receivedSeconds, 1.28, accuracy: 1e-9)
+
+        pace = LivePreviewPace()
+        pace.recalledPace = 0
+        XCTAssertNil(pace.supply(for: estimate), "no audio in no time is no pace")
+    }
+
+    func testOnlyAudioThatLastsToTheEndIsAllReleased() throws {
+        // 20 s are still to come. At 1.45 playback gains 9 s on them.
+        let slow = try supply(work: 1.45, received: 10, estimated: 30)
+        XCTAssertFalse(slow.lasts(queuedSeconds: 9))
+        XCTAssertTrue(slow.lasts(queuedSeconds: 10))
+        XCTAssertTrue(try supply(work: 0.41).lasts(queuedSeconds: 0.32))
+        // Past its forecast, a slow take is still taken to go on.
+        XCTAssertFalse(try supply(work: 1.45, received: 40, estimated: 30).lasts(queuedSeconds: 2))
+        XCTAssertGreaterThan(slow.leadSeconds, 0.64 * 1.45, "longer than the wait for a chunk")
+    }
+
+    // MARK: - Pauses of the speech
+
+    private func speech(_ parts: (loud: Bool, seconds: Double)...) -> [Int16] {
+        parts.flatMap { part in
+            (0..<Int((part.seconds * 24_000).rounded())).map { part.loud ? ($0 % 40 < 20 ? 6_000 : -6_000) : Int16($0 % 7) }
+        }
+    }
+
+    func testAPauseOfTheSpeechIsFoundInItsMiddle() {
+        var finder = LivePreviewPauseFinder()
+        let samples = speech((true, 0.2), (false, 0.14), (true, 0.3))
+        XCTAssertEqual(finder.lastPause(in: samples, sampleRate: 24_000), Int((0.34 - 0.06) * 24_000))
+
+        finder = LivePreviewPauseFinder()
+        XCTAssertNil(finder.lastPause(in: speech((true, 0.2), (false, 0.1), (true, 0.34)), sampleRate: 24_000),
+                     "a short closure inside a word is no pause")
+        finder = LivePreviewPauseFinder()
+        let two = speech((false, 0.2), (true, 0.2), (false, 0.12), (true, 0.12))
+        XCTAssertEqual(finder.lastPause(in: two, sampleRate: 24_000), Int(0.46 * 24_000), "the latest one counts")
+        XCTAssertNil(finder.lastPause(in: [Int16](), sampleRate: 24_000))
+        XCTAssertNil(finder.lastPause(in: samples, sampleRate: 0))
+    }
+
+    func testAPauseMayBeginInTheChunkBefore() {
+        var finder = LivePreviewPauseFinder()
+        XCTAssertNil(finder.lastPause(in: speech((true, 0.24), (false, 0.08)), sampleRate: 24_000))
+        XCTAssertEqual(
+            finder.lastPause(in: speech((false, 0.04), (true, 0.28)), sampleRate: 24_000), 0,
+            "its middle lies in the chunk before, so nothing of this chunk goes with it"
         )
-    }
-
-    func testThePaceLowersTheStartThresholdUntilAnUnderrunDisprovesIt() throws {
-        let estimate = try XCTUnwrap(LivePreviewEstimate(text: String(repeating: "word ", count: 80)))
-        func decide(queued: TimeInterval, pace: Double?, underruns: Int = 0) -> LivePreviewStartPolicy.Decision {
-            LivePreviewStartPolicy.decide(
-                autoplayEnabled: true, queuedChunks: 3, queuedDuration: queued,
-                prebufferThreshold: 3, minimumBufferedDuration: 3.25, finalFileAvailable: false,
-                underrunCount: underruns, estimate: estimate, pace: pace
-            )
-        }
-        XCTAssertEqual(decide(queued: 1.0, pace: nil), .rejectBuffer)
-        XCTAssertEqual(decide(queued: 1.0, pace: 3.6), .start)
-        XCTAssertEqual(decide(queued: 0.5, pace: 3.6), .rejectBuffer, "less than the jitter buffer")
-        XCTAssertEqual(decide(queued: 1.0, pace: 0.5), .rejectBuffer, "a slow device keeps the smooth buffer")
-        XCTAssertEqual(decide(queued: 1.0, pace: 3.6, underruns: 1), .rejectBuffer, "an underrun disproved the pace")
-        XCTAssertEqual(decide(queued: 8.0, pace: 3.6, underruns: 1), .start)
+        XCTAssertNil(finder.lastPause(in: speech((true, 0.32)), sampleRate: 24_000))
     }
 
     func testAdaptiveFallbackGrowsWithUnderruns() {
         XCTAssertEqual(LivePreviewStartPolicy.decide(
             autoplayEnabled: true, queuedChunks: 3, queuedDuration: 3.25,
-            prebufferThreshold: 3, minimumBufferedDuration: 3.25, finalFileAvailable: false
+            prebufferThreshold: 3, minimumBufferedDuration: 3.25, streamEnded: false
         ), .start)
         XCTAssertEqual(LivePreviewStartPolicy.decide(
             autoplayEnabled: true, queuedChunks: 5, queuedDuration: 6,
-            prebufferThreshold: 3, minimumBufferedDuration: 3.25, finalFileAvailable: false, underrunCount: 1
+            prebufferThreshold: 3, minimumBufferedDuration: 3.25, streamEnded: false, underrunCount: 1
         ), .rejectBuffer)
         XCTAssertEqual(LivePreviewStartPolicy.decide(
             autoplayEnabled: true, queuedChunks: 6, queuedDuration: 5.6875,
-            prebufferThreshold: 3, minimumBufferedDuration: 3.25, finalFileAvailable: false, underrunCount: 1
+            prebufferThreshold: 3, minimumBufferedDuration: 3.25, streamEnded: false, underrunCount: 1
         ), .start)
     }
 }
@@ -591,6 +662,7 @@ final class LivePreviewTakeQueueTests: XCTestCase {
         isCurrent: Bool = false,
         cumulative: TimeInterval? = nil,
         seconds: TimeInterval = 1,
+        receivedAt: TimeInterval = 0,
         currentBacklog: TimeInterval = 0
     ) -> Queue.Routing {
         queue.route(
@@ -600,8 +672,31 @@ final class LivePreviewTakeQueueTests: XCTestCase {
             sessionDirectory: nil,
             chunkSeconds: seconds,
             cumulativeDuration: cumulative,
+            receivedAt: receivedAt,
             currentBacklogSeconds: currentBacklog
         )
+    }
+
+    func testAWaitingTakeIsTimedWhenItsChunksArrive() {
+        var queue = Queue()
+        var pending: LivePreviewEstimate?
+        admit(&queue, sessionID: "line-2", pending: &pending)
+        for (index, at) in [20.0, 20.5, 21.0, 21.5].enumerated() {
+            route(&queue, index, to: "line-2", cumulative: Double(index + 1) * 0.64, receivedAt: at)
+        }
+        let pace = queue.popFirst()?.pace
+        XCTAssertEqual(try XCTUnwrap(pace?.audioSecondsPerSecond), 1.28, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(pace?.receivedSeconds), 2.56, accuracy: 1e-9)
+    }
+
+    func testAWaitingTakeRemembersThatItsStreamHasEnded() {
+        var queue = Queue()
+        var pending: LivePreviewEstimate?
+        XCTAssertFalse(queue.endStream(sessionID: "a"), "no waiting take owns it")
+        admit(&queue, sessionID: "a", pending: &pending)
+        admit(&queue, sessionID: "b", pending: &pending)
+        XCTAssertTrue(queue.endStream(sessionID: "a"))
+        XCTAssertEqual(queue.takes.map(\.streamEnded), [true, false])
     }
 
     func testAdmissionConsumesThePendingEstimate() {

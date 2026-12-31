@@ -17,6 +17,14 @@ final class AudioPlayerLivePreviewTests: XCTestCase {
 
     private var graphs: [FakeLivePreviewGraph] = []
     private var player: AudioPlayerViewModel!
+    private var clock = SimulatedClock()
+    /// The playback evidence of the takes that a test submits to it.
+    private let records = EvidenceRecords()
+    private lazy var timeline = AppGenerationTimeline(
+        telemetryEnabledProvider: { true },
+        telemetryModeProvider: { .off },
+        recordWriter: { [records] record, _, _ in records.rows.withLock { $0.append(record) } }
+    )
     private let operationID = UUID()
     private let generationID = UUID()
     private var nextFrameOffset: Int64 = 0
@@ -24,11 +32,7 @@ final class AudioPlayerLivePreviewTests: XCTestCase {
     override func setUp() async throws {
         graphs = []
         nextFrameOffset = 0
-        player = AudioPlayerViewModel(livePlayback: LiveStreamingPlaybackEngine { [weak self] _ in
-            let graph = FakeLivePreviewGraph()
-            self?.graphs.append(graph)
-            return graph
-        })
+        _ = makeTimedPlayer(outputLatencyFrames: 0)
         player.beginGenerationPlayback(operationID: operationID, mode: .custom)
         player.prepareStreamingPreview(
             title: "take", shouldAutoPlay: true, generationID: generationID, playbackOperationID: operationID
@@ -283,11 +287,7 @@ final class AudioPlayerLivePreviewTests: XCTestCase {
         let finalWAV = try writeSilentWAV(durationSeconds: 25.0)
         defer { try? FileManager.default.removeItem(at: finalWAV) }
 
-        player = AudioPlayerViewModel(livePlayback: LiveStreamingPlaybackEngine { [weak self] _ in
-            let graph = FakeLivePreviewGraph()
-            self?.graphs.append(graph)
-            return graph
-        })
+        _ = makeTimedPlayer(outputLatencyFrames: 0)
         player.beginGenerationPlayback(operationID: operationID, mode: .custom)
         // ~16.7-second prompt estimate; chunks arrive much faster than real time.
         let longPrompt = String(repeating: "The morning train left the station on schedule. ", count: 5)
@@ -440,4 +440,465 @@ final class AudioPlayerLivePreviewTests: XCTestCase {
         XCTAssertEqual(player.currentTime, 1.5, accuracy: 1e-9)
         player.stop()
     }
+
+    // MARK: - One preview for every speed
+
+    private struct SimulatedTake {
+        /// The first chunk's arrival to the first sound; nil when it never started by itself.
+        var startedAfter: TimeInterval?
+        /// Where in the take the preview stopped, and the audio the player still had then.
+        var stops: [(heard: TimeInterval, queuedChunks: Int)] = []
+        /// Where the node ran out of audio while it played, and how much had arrived by then.
+        var gaps: [(heard: TimeInterval, received: TimeInterval)] = []
+        let id: UUID
+        let operationID: UUID
+        var graph: FakeLivePreviewGraph?
+        var samples: [Int16] = []
+        var sent = 0
+        var chunksAtStart = 0
+        var received: [Int16] { Array(samples.prefix(sent)) }
+    }
+
+    /// Speech with a pause of a quarter second about every two seconds.
+    private static func speech(seconds: TimeInterval, pauses: Bool) -> [Int16] {
+        (0..<Int(seconds * Double(sampleRate))).map { frame in
+            let phrase = frame % 48_000
+            return pauses && phrase >= 42_000 ? Int16(frame % 5) : (frame % 60 < 30 ? 5_000 : -5_000)
+        }
+    }
+
+    /// Whether the audio around a stop is quiet.
+    private static func isPause(at heard: TimeInterval) -> Bool {
+        let phrase = Int((heard * Double(sampleRate)).rounded()) % 48_000
+        return phrase >= 42_000 || phrase == 0
+    }
+
+    /// Streams a take whose generation needs `work` seconds for each second of speech, and lets
+    /// the node play in steps of 20 ms, until the last chunk has arrived or, with `untilStopped`,
+    /// until the preview stops. `forecast` is the length its text suggests, when that is not its
+    /// real one.
+    private func stream(
+        seconds: TimeInterval, forecast: TimeInterval? = nil, work: Double, chunk: TimeInterval, pauses: Bool = true,
+        stall: (after: TimeInterval, seconds: TimeInterval)? = nil, untilStopped: Bool = false,
+        playsBeforeFirstChunk: Bool = false, measured: Bool = false, clock: SimulatedClock
+    ) async throws -> SimulatedTake {
+        let id = UUID()
+        let operation = UUID()
+        player.beginGenerationPlayback(operationID: operation, mode: .custom)
+        player.setLivePreviewEstimate(
+            LivePreviewEstimate(text: String(repeating: "word ", count: Int(((forecast ?? seconds) * 2.45).rounded())))
+        )
+        player.prepareStreamingPreview(
+            title: "take", shouldAutoPlay: true, generationID: id, playbackOperationID: operation
+        )
+        if playsBeforeFirstChunk { player.play() }
+        if measured { await timeline.recordSubmitted(id: id, mode: "custom") }
+        var take = SimulatedTake(id: id, operationID: operation)
+        take.samples = Self.speech(seconds: seconds, pauses: pauses)
+        let first = clock.seconds
+        var arrival = first
+        var sent = 0
+        var heardFrames = 0
+        var steps = 0
+        var chunks = 0
+        var wasPlaying = false
+        while sent < take.samples.count {
+            if clock.seconds >= arrival {
+                let size = min(Int((sent == 0 ? 0.32 : chunk) * Double(Self.sampleRate)), take.samples.count - sent)
+                let durationBefore = player.duration
+                post(Array(take.samples[sent..<(sent + size)]), at: sent, of: id)
+                await settle { player.duration > durationBefore }
+                sent += size
+                chunks += 1
+                arrival += chunk * work
+                if let stall, Double(sent) / Double(Self.sampleRate) > stall.after,
+                   Double(sent - size) / Double(Self.sampleRate) <= stall.after {
+                    arrival += stall.seconds
+                }
+                if player.isPlaying, take.startedAfter == nil {
+                    take.startedAfter = clock.seconds - first
+                    take.chunksAtStart = chunks
+                }
+            }
+            wasPlaying = player.isPlaying
+            clock.seconds += 0.02
+            steps += 1
+            // The playhead ticks three times a second.
+            if wasPlaying, steps.isMultiple(of: 17) { player.updatePlaybackProgress() }
+            let emptyBefore = graphs.last?.emptyFrames ?? 0
+            heardFrames += graphs.last?.render(frames: 480, sampleRate: Double(Self.sampleRate)) ?? 0
+            let heard = Double(heardFrames) / Double(Self.sampleRate)
+            if wasPlaying, take.startedAfter != nil, graphs.last?.emptyFrames != emptyBefore,
+               take.gaps.last?.heard != heard {
+                take.gaps.append((heard, Double(sent) / Double(Self.sampleRate)))
+            }
+            for _ in 0..<6 { await Task.yield() }
+            if wasPlaying, !player.isPlaying {
+                take.stops.append((heard, player.livePreviewQueueDepth))
+                if untilStopped { break }
+            }
+        }
+        take.graph = graphs.last
+        take.sent = sent
+        return take
+    }
+
+    private func post(_ samples: [Int16], at offset: Int, of id: UUID) {
+        let audio = StreamingAudioChunk(
+            generationID: id,
+            requestID: 1,
+            sampleRate: Self.sampleRate,
+            frameOffset: Int64(offset),
+            frameCount: samples.count,
+            pcm16LE: samples.reduce(into: Data(capacity: samples.count * 2)) { data, sample in
+                let bits = UInt16(bitPattern: sample)
+                data.append(UInt8(bits & 0xFF))
+                data.append(UInt8(bits >> 8))
+            },
+            isFinal: false
+        )
+        let chunk = GenerationChunk(
+            generationID: id,
+            requestID: 1,
+            mode: "custom",
+            title: "take",
+            chunkPath: nil,
+            isFinal: false,
+            chunkDurationSeconds: Double(samples.count) / Double(Self.sampleRate),
+            cumulativeDurationSeconds: nil,
+            streamSessionDirectory: nil,
+            previewAudio: audio
+        )
+        NotificationCenter.default.post(name: .generationChunkReceived, object: nil, userInfo: ["chunk": chunk])
+    }
+
+    /// The engine's word that a stream has ended, seconds before the result on a slow device.
+    private func postStreamEnd(of id: UUID) {
+        let end = GenerationChunk(
+            generationID: id, requestID: 1, mode: "custom", title: "take", chunkPath: nil, isFinal: true,
+            chunkDurationSeconds: 0, cumulativeDurationSeconds: nil, streamSessionDirectory: nil
+        )
+        NotificationCenter.default.post(name: .generationChunkReceived, object: nil, userInfo: ["chunk": end])
+    }
+
+    private func complete(_ take: SimulatedTake, with file: URL) {
+        player.completeStreamingPreview(
+            result: GenerationResult(
+                audioPath: file.path, durationSeconds: Double(take.samples.count) / Double(Self.sampleRate),
+                streamSessionDirectory: nil, usedStreaming: true
+            ),
+            title: "take",
+            shouldAutoPlay: true,
+            playbackOperationID: take.operationID
+        )
+    }
+
+    /// What a benchmark reads about the playback of a measured take.
+    private func evidence(of take: SimulatedTake) async throws -> GenerationTelemetryRecord {
+        await timeline.recordCompleted(
+            id: take.id, mode: "custom", usedStreaming: true, finishReason: "completed", summary: nil
+        )
+        return try XCTUnwrap(records.rows.withLock { $0.last })
+    }
+
+    /// Plays what the node has, until `condition` holds.
+    private func playOn(_ graph: FakeLivePreviewGraph?, until condition: () -> Bool) async {
+        for _ in 0..<3_000 where !condition() {
+            _ = graph?.render(frames: 480, sampleRate: Double(Self.sampleRate))
+            for _ in 0..<6 { await Task.yield() }
+        }
+    }
+
+    /// A player whose chunks are timed by the test. Its output reports 0.2 s late, as over Bluetooth.
+    private func makeTimedPlayer(outputLatencyFrames: Int = 4_800) -> SimulatedClock {
+        let clock = SimulatedClock()
+        self.clock = clock
+        player = AudioPlayerViewModel(
+            livePlayback: LiveStreamingPlaybackEngine { [weak self] _ in
+                let graph = FakeLivePreviewGraph()
+                graph.outputLatencyFrames = outputLatencyFrames
+                self?.graphs.append(graph)
+                return graph
+            },
+            uptime: { clock.seconds },
+            timeline: timeline
+        )
+        return clock
+    }
+
+    func testAFastDeviceStartsAlmostAtOnceAndNeverStops() async throws {
+        for work in [0.2, 0.41] {
+            let clock = makeTimedPlayer()
+            let first = try await stream(seconds: 12, work: work, chunk: 0.32, clock: clock)
+            XCTAssertLessThan(try XCTUnwrap(first.startedAfter), 0.6, "work \(work)")
+            XCTAssertTrue(first.stops.isEmpty)
+            let whole = FakeLivePreviewGraph.Scheduled.audio(frames: 7_680)
+            XCTAssertEqual(first.graph?.scheduled.dropLast().allSatisfy { $0 == whole }, true, "no chunk is cut")
+            XCTAssertEqual(first.graph?.samples, first.samples)
+
+            // The next take knows the device: it starts from its second chunk.
+            let second = try await stream(seconds: 12, work: work, chunk: 0.32, clock: clock)
+            XCTAssertEqual(try XCTUnwrap(second.startedAfter), 0.32 * work, accuracy: 0.03, "work \(work)")
+            XCTAssertTrue(second.stops.isEmpty)
+        }
+    }
+
+    func testADeviceNearRealTimeStartsEarlyAndNeverStops() async throws {
+        for (work, latest) in [(0.6, 1.0), (0.8, 1.6), (0.95, 4.0)] {
+            let take = try await stream(seconds: 16, work: work, chunk: 0.64, clock: makeTimedPlayer())
+            XCTAssertLessThan(try XCTUnwrap(take.startedAfter), latest, "work \(work)")
+            XCTAssertTrue(take.stops.isEmpty, "work \(work)")
+        }
+    }
+
+    func testASlowDevicePlaysAShortTakeWithoutAStop() async throws {
+        for work in [1.1, 1.45, 1.8] {
+            let take = try await stream(seconds: 9, work: work, chunk: 0.64, clock: makeTimedPlayer())
+            XCTAssertTrue(take.stops.isEmpty, "work \(work)")
+            XCTAssertLessThan(try XCTUnwrap(take.startedAfter), 9 * work, "work \(work): before generation ends")
+        }
+    }
+
+    func testASlowDeviceStopsALongTakeOnlyInPausesOfTheSpeech() async throws {
+        for (work, chunk) in [(1.45, 0.32), (1.45, 0.64), (1.8, 0.64)] {
+            let take = try await stream(seconds: 60, work: work, chunk: chunk, clock: makeTimedPlayer())
+            XCTAssertNotNil(take.startedAfter)
+            XCTAssertFalse(take.stops.isEmpty, "work \(work): 12 s of audio cannot cover this take")
+            XCTAssertLessThanOrEqual(take.stops.count, 3)
+            for stop in take.stops {
+                XCTAssertTrue(Self.isPause(at: stop.heard), "work \(work), chunk \(chunk): stopped at \(stop.heard) s")
+            }
+            let played = try XCTUnwrap(take.graph?.samples)
+            XCTAssertEqual(played, Array(take.samples.prefix(played.count)), "cutting loses and repeats nothing")
+        }
+    }
+
+    /// Speech without a pause, or a chunk that comes seconds late, must not leave audio unplayed.
+    func testThePreviewNeverStopsInAPhraseWithAudioLeft() async throws {
+        let steady = try await stream(
+            seconds: 60, work: 1.45, chunk: 0.64, pauses: false, clock: makeTimedPlayer()
+        )
+        XCTAssertFalse(steady.stops.isEmpty)
+        XCTAssertTrue(steady.stops.allSatisfy { $0.queuedChunks == 0 })
+
+        for (after, pauses) in [(16.0, true), (22, true), (28, true), (16, false), (19, false), (22, false), (25, false)] {
+            let take = try await stream(
+                seconds: 45, work: 1.45, chunk: 0.64, pauses: pauses, stall: (after, 6), clock: makeTimedPlayer()
+            )
+            XCTAssertFalse(take.gaps.isEmpty, "6 s without a chunk cannot go unheard")
+            for gap in take.gaps where !(pauses && Self.isPause(at: gap.heard)) {
+                XCTAssertEqual(gap.heard, gap.received, accuracy: 0.03, "stall after \(after) s: a gap at \(gap.heard) s")
+            }
+        }
+    }
+
+    /// A long take on a slow device, playing, with its last phrase kept back.
+    private func streamKeepingAudioBack() async throws -> SimulatedTake {
+        let take = try await stream(seconds: 25, forecast: 60, work: 1.8, chunk: 0.64, clock: makeTimedPlayer())
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertLessThan(try XCTUnwrap(take.graph).samples.count, take.samples.count)
+        return take
+    }
+
+    /// The same take, stopped in a pause of the speech with its next phrase kept back.
+    private func streamUntilStopped() async throws -> SimulatedTake {
+        let take = try await stream(
+            seconds: 60, work: 1.8, chunk: 0.64, untilStopped: true, clock: makeTimedPlayer()
+        )
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertGreaterThan(player.livePreviewQueueDepth, 0)
+        XCTAssertLessThan(try XCTUnwrap(take.graph).samples.count, take.sent)
+        return take
+    }
+
+    func testTheEndOfTheStreamReleasesTheAudioKeptBack() async throws {
+        let playing = try await streamKeepingAudioBack()
+        postStreamEnd(of: playing.id)
+        await settle { playing.graph?.samples.count == playing.samples.count }
+        XCTAssertEqual(playing.graph?.samples, playing.samples, "the last phrase does not wait for the result")
+        XCTAssertTrue(player.isPlaying)
+
+        let stopped = try await streamUntilStopped()
+        postStreamEnd(of: stopped.id)
+        await settle { player.isPlaying }
+        XCTAssertTrue(player.isPlaying, "nothing more comes, so there is nothing to wait for")
+        XCTAssertEqual(stopped.graph?.samples, stopped.received)
+    }
+
+    func testAShortTakeOfASlowDeviceStartsWhenItsStreamEnds() async throws {
+        let take = try await stream(seconds: 2, work: 1.8, chunk: 0.64, clock: makeTimedPlayer())
+        XCTAssertNil(take.startedAfter)
+        postStreamEnd(of: take.id)
+        await settle { player.isPlaying }
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertEqual(take.graph?.samples, take.samples)
+    }
+
+    func testTheEndOfTheStreamRespectsAPause() async throws {
+        let take = try await streamKeepingAudioBack()
+        player.pause()
+        postStreamEnd(of: take.id)
+        await settle { take.graph?.samples.count == take.samples.count }
+        XCTAssertFalse(player.isPlaying, "only Play ends a pause")
+        XCTAssertEqual(take.graph?.samples, take.samples)
+    }
+
+    /// Marking and checking the file can take longer than the last audio lasts.
+    func testATakeHeardToItsEndBeforeItsResultWasNotInterrupted() async throws {
+        let take = try await stream(seconds: 12, work: 0.8, chunk: 0.64, measured: true, clock: makeTimedPlayer())
+        postStreamEnd(of: take.id)
+        await playOn(take.graph) { !player.isPlaying }
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertEqual(player.livePreviewPhase, .finalizing)
+        XCTAssertEqual(player.currentTime, 12, accuracy: 0.001)
+        XCTAssertEqual(player.livePreviewQueueDepth, 0)
+        XCTAssertEqual(take.graph?.samples, take.samples)
+        let evidence = try await evidence(of: take)
+        XCTAssertEqual(evidence.counters["playbackUnderruns"], 0)
+        XCTAssertEqual(evidence.counters["playbackStartBufferedChunks"], take.chunksAtStart)
+    }
+
+    func testAStopOfTheSpeechIsAnUnderrunOfTheNode() async throws {
+        let take = try await stream(seconds: 60, work: 1.8, chunk: 0.64, measured: true, clock: makeTimedPlayer())
+        XCTAssertFalse(take.stops.isEmpty)
+        XCTAssertTrue(take.stops.allSatisfy { $0.queuedChunks > 0 }, "the next phrase waits at each stop")
+        let evidence = try await evidence(of: take)
+        XCTAssertEqual(evidence.counters["playbackUnderruns"], take.stops.count)
+        XCTAssertEqual(evidence.counters["playbackStartBufferedChunks"], take.chunksAtStart)
+    }
+
+    func testThePlayerMayBeReleasedOnABackgroundThread() async {
+        weak var released: AudioPlayerViewModel?
+        let lastUse: Task<Void, Never>
+        do {
+            let extra = AudioPlayerViewModel()
+            released = extra
+            lastUse = Task.detached {
+                try? await Task.sleep(for: .milliseconds(50))
+                withExtendedLifetime(extra) {}
+            }
+        }
+        await lastUse.value
+        await settle { released == nil }
+        XCTAssertNil(released)
+    }
+
+    /// Play in the seconds between the last sound and the file plays the take again.
+    func testPlayAfterTheLastSoundReplaysTheTakeFromItsFile() async throws {
+        let file = try writeSilentWAV(durationSeconds: 4)
+        defer { try? FileManager.default.removeItem(at: file) }
+        enum Request: CaseIterable { case none, play, playThenPause }
+        for request in Request.allCases {
+            let take = try await stream(seconds: 4, work: 0.4, chunk: 0.32, clock: makeTimedPlayer())
+            postStreamEnd(of: take.id)
+            await playOn(take.graph) { !player.isPlaying }
+            if request != .none { player.play() }
+            XCTAssertFalse(player.isPlaying, "there is no sound before the file is here")
+            if request == .playThenPause { player.pause() }
+            complete(take, with: file)
+            // A Mac without a sound output refuses to play, and says so.
+            XCTAssertEqual(
+                player.isPlaying || player.playbackError == .couldNotStart, request == .play, "\(request)"
+            )
+            XCTAssertLessThan(player.currentTime, 1, "\(request)")
+            player.stop()
+        }
+    }
+
+    func testTheResultReleasesTheAudioKeptBack() async throws {
+        let file = try writeSilentWAV(durationSeconds: 25)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let playing = try await streamKeepingAudioBack()
+        complete(playing, with: file)
+        XCTAssertEqual(playing.graph?.samples, playing.samples)
+
+        let stopped = try await streamUntilStopped()
+        complete(stopped, with: file)
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertEqual(stopped.graph?.samples, stopped.received)
+    }
+
+    func testPlayReleasesEverythingThatIsThere() async throws {
+        // Before the first sound.
+        let early = try await stream(seconds: 6.4, forecast: 60, work: 1.8, chunk: 0.64, clock: makeTimedPlayer())
+        XCTAssertNil(early.startedAfter, "6 s of audio are not enough for a minute at this speed")
+        player.play()
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertEqual(early.graph?.samples, early.samples)
+
+        // After a pause by the listener.
+        let paused = try await streamKeepingAudioBack()
+        player.pause()
+        player.play()
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertEqual(paused.graph?.samples, paused.samples)
+
+        // After a stop.
+        let stopped = try await streamUntilStopped()
+        player.play()
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertEqual(stopped.graph?.samples, stopped.received)
+    }
+
+    func testPlayBeforeTheFirstChunkDoesNotSilenceTheTake() async throws {
+        let take = try await stream(
+            seconds: 12, work: 0.4, chunk: 0.32, playsBeforeFirstChunk: true, clock: makeTimedPlayer()
+        )
+        XCTAssertLessThan(try XCTUnwrap(take.startedAfter), 1)
+        XCTAssertTrue(take.stops.isEmpty)
+        XCTAssertEqual(take.graph?.samples, take.samples)
+    }
+
+    /// The next take of a batch or a long text means that the stream before it has ended.
+    func testTheNextTakeOfAnOperationLosesNothingThatWasKeptBack() async throws {
+        enum State: CaseIterable { case playing, paused, stopped }
+        for state in State.allCases {
+            let first = state == .stopped ? try await streamUntilStopped() : try await streamKeepingAudioBack()
+            if state == .paused { player.pause() }
+            let nextID = UUID()
+            player.setLivePreviewEstimate(LivePreviewEstimate(text: String(repeating: "word ", count: 150)))
+            player.prepareStreamingPreview(
+                title: "next", shouldAutoPlay: true, generationID: nextID, playbackOperationID: first.operationID
+            )
+            XCTAssertEqual(first.graph?.samples, first.received, "\(state)")
+            XCTAssertEqual(player.isPlaying, state != .paused, "\(state)")
+            if state == .paused { player.play() }
+
+            // The next take waits, complete and too short for a start buffer, and plays once the
+            // first one has ended. The engine was as slow with it.
+            let next = Self.speech(seconds: 6.4, pauses: true)
+            for start in stride(from: 0, to: next.count, by: 15_360) {
+                post(Array(next[start..<(start + 15_360)]), at: start, of: nextID)
+                clock.seconds += 0.64 * 1.8
+            }
+            postStreamEnd(of: nextID)
+            for _ in 0..<50 { await Task.yield() }
+            XCTAssertTrue(graphs.last === first.graph, "\(state): the first take is not cut off")
+            await playOn(first.graph) { graphs.last !== first.graph }
+            XCTAssertEqual(graphs.last?.samples, next, "\(state)")
+            XCTAssertTrue(player.isPlaying, "\(state): its stream has ended, so 6.4 s are enough")
+        }
+    }
+
+    /// Real takes run from two thirds to a third more than their forecast.
+    func testATakeThatOutlastsItsForecastStillStopsOnlyInPauses() async throws {
+        for (seconds, forecast, work) in [(60.0, 45.0, 1.45), (60, 45, 1.3), (40, 60, 1.45)] {
+            let take = try await stream(
+                seconds: seconds, forecast: forecast, work: work, chunk: 0.64, clock: makeTimedPlayer()
+            )
+            XCTAssertFalse(take.stops.isEmpty, "forecast \(forecast), work \(work)")
+            for stop in take.stops {
+                XCTAssertTrue(Self.isPause(at: stop.heard), "forecast \(forecast): stopped at \(stop.heard) s")
+            }
+        }
+    }
+}
+
+private final class EvidenceRecords: Sendable {
+    let rows = Mutex<[GenerationTelemetryRecord]>([])
+}
+
+@MainActor
+private final class SimulatedClock {
+    var seconds: TimeInterval = 100
 }

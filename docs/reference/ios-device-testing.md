@@ -1517,8 +1517,9 @@ untracked; summaries on RF-38, RF-40 and BKL-53):
 | Shipped-policy blocks and a repeated soak, farm build `595b4673` | 15 Pro, iOS 27.0 | PASS; engine RTF 1.49 on a first take after rest, then a steady 2.2 (2.18-2.30) over 40 takes at nominal or fair heat; peak 2.5 GB |
 
 The paired iPhone 17 Pro measures RTF 0.47-0.48 in RF-17's engine records. On the iPhone 15 Pro
-generation is slower than real time, so the live preview pauses once to rebuffer; the maintainer
-accepted that tradeoff on 2026-11-02 (BKL-53 declined).
+the engine of that time was slower than real time, so the live preview paused once to rebuffer. The
+maintainer accepted that tradeoff on 2026-11-02 (BKL-53 declined) and asked on 2026-12-31 for a preview that
+[adapts to every device](../ARCHITECTURE.md#9-cross-platform-sharing). It has not run on an iPhone yet.
 
 ## Generated-output ownership
 

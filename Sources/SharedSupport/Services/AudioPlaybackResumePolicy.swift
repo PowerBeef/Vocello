@@ -109,21 +109,20 @@ enum PlaybackTransportPlacement: Equatable {
 /// Whether the live preview has enough buffered audio to begin, or to resume
 /// after an underrun, on its own.
 ///
-/// Two policies, picked per call:
+/// Three policies, picked per call by what is known about the take:
 ///
-/// 1. **Smooth-first estimate**: production generation passes an estimated
-///    audio duration before streaming begins. The preview waits for a
-///    conservative queue depth, `max(3.25 s, min(8 s, estimate * 0.35))`,
-///    capped by the estimate for short clips. A take measured as arriving
-///    faster than it plays (`LivePreviewPace`) needs less, down to a jitter
-///    buffer; after an underrun the measurement is ignored and the
-///    conservative depth applies again.
-/// 2. **Adaptive fallback**: with no estimate, each underrun raises the
+/// 1. **Supply**: its length is estimated and its pace known, from its own
+///    chunks or from the last take of its mode. The preview waits for what
+///    playback will gain on generation until the end (`LivePreviewSupply`).
+/// 2. **Estimate alone**: the first chunks of a first take. The preview waits
+///    for a conservative depth, `max(3.25 s, min(8 s, estimate * 0.35))`,
+///    capped by the estimate for short clips.
+/// 3. **Adaptive fallback**: with no estimate, each underrun raises the
 ///    prebuffer requirement by 75 % up to a 4x cap, trading fast first audio
 ///    for pauses that grow further apart.
 ///
-/// Automatic playback must be allowed first (`LivePreviewAutoplayState`); a
-/// final file always starts it, because nothing more will be queued.
+/// Automatic playback must be allowed first (`LivePreviewAutoplayState`); the
+/// end of the stream always starts it, because nothing more will be queued.
 enum LivePreviewStartPolicy {
     enum Decision: Equatable, Sendable {
         case start
@@ -137,20 +136,17 @@ enum LivePreviewStartPolicy {
         queuedDuration: TimeInterval,
         prebufferThreshold: Int,
         minimumBufferedDuration: TimeInterval,
-        finalFileAvailable: Bool,
+        streamEnded: Bool,
         underrunCount: Int = 0,
         estimate: LivePreviewEstimate? = nil,
-        pace: Double? = nil
+        supply: LivePreviewSupply? = nil
     ) -> Decision {
         guard autoplayEnabled else { return .rejectAutoplay }
-        guard !finalFileAvailable else { return .start }
+        guard !streamEnded else { return .start }
 
         if let estimate {
-            let requiredBuffer = estimate.requiredBufferDuration(
-                minimumBufferedDuration: minimumBufferedDuration,
-                // An underrun proved the pace wrong for this take.
-                pace: underrunCount == 0 ? pace : nil
-            )
+            let requiredBuffer = supply?.startBuffer(underruns: underrunCount)
+                ?? estimate.requiredBufferDuration(minimumBufferedDuration: minimumBufferedDuration)
             return queuedDuration >= requiredBuffer ? .start : .rejectBuffer
         }
 
@@ -198,8 +194,8 @@ struct LivePreviewFinalHandoff: Equatable, Sendable {
 
 /// What a take promoted from the queue does once its buffered chunks are
 /// scheduled again (S2). Long-form segments get no result of their own, so a
-/// take whose stream has ended (a successor already waits behind it) cannot
-/// rely on more chunks to fill its prebuffer.
+/// take whose stream has ended (the engine said so, or a successor already
+/// waits behind it) cannot rely on more chunks to fill its prebuffer.
 enum LivePreviewPromotionPolicy {
     enum Action: Equatable, Sendable {
         /// Its stream has ended: play what it has now.
@@ -250,9 +246,14 @@ struct LivePreviewTakeQueue<Chunk, Completion, Details> {
         fileprivate(set) var chunks: [Chunk] = []
         fileprivate(set) var completion: Completion?
         fileprivate(set) var queuedSeconds: TimeInterval = 0
+        /// Measured while the take waits, because its chunks reach the player
+        /// from the engine then, not when they are replayed.
+        fileprivate(set) var pace = LivePreviewPace()
         /// Past the bound: later chunks are dropped, the result is kept.
         fileprivate(set) var isPreviewTruncated = false
         fileprivate(set) var hasStoredAudio = false
+        /// All its audio is here, though its result may not be.
+        fileprivate(set) var streamEnded = false
 
         var acceptsUnnamedChunks: Bool { sessionID == nil && completion == nil }
     }
@@ -308,6 +309,7 @@ struct LivePreviewTakeQueue<Chunk, Completion, Details> {
         sessionDirectory: String?,
         chunkSeconds: TimeInterval,
         cumulativeDuration: TimeInterval?,
+        receivedAt: TimeInterval,
         currentBacklogSeconds: TimeInterval
     ) -> Routing {
         let index: Int
@@ -330,11 +332,19 @@ struct LivePreviewTakeQueue<Chunk, Completion, Details> {
             takes[index].isPreviewTruncated = true
             return .dropped
         }
+        takes[index].pace.record(chunkAudioSeconds: increment, at: receivedAt)
         takes[index].chunks.append(chunk)
         takes[index].queuedSeconds = max(queued, takes[index].queuedSeconds)
         let firstAudio = !takes[index].hasStoredAudio
         takes[index].hasStoredAudio = true
         return .stored(firstAudio: firstAudio)
+    }
+
+    /// Notes that the stream of a waiting take has ended; false when none owns it.
+    mutating func endStream(sessionID: String) -> Bool {
+        guard let index = takes.lastIndex(where: { $0.sessionID == sessionID }) else { return false }
+        takes[index].streamEnded = true
+        return true
     }
 
     /// Keeps a result for the newest waiting take; false when none waits.

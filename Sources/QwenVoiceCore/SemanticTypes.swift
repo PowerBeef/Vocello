@@ -1879,6 +1879,7 @@ public struct GenerationChunk: Hashable, Codable, Sendable {
     public let mode: String
     public let title: String
     public let chunkPath: String?
+    /// The end of the stream: every chunk with audio came before it. It has no audio itself.
     public let isFinal: Bool
     public let chunkDurationSeconds: Double?
     public let cumulativeDurationSeconds: Double?

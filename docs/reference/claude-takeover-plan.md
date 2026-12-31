@@ -126,7 +126,7 @@ unplugged, and cool before every take. Built-in / Design / Clone:
   [how it was read](ios-device-testing.md#battery-use-over-wi-fi). iOS gives no figure for the app alone, and the other modes
   were not measured.
 - Its first audio needs 4 frames and that of the first path 7, which explains part of the gain. The playback row applies the start
-  rule of the app (`LivePreviewStartPolicy`) to the recorded arrival times. Nobody listened for it.
+  rule the app had then (`LivePreviewStartPolicy`) to the recorded arrival times. Nobody listened for it.
 - Loading a model takes 2.0 seconds instead of 0.3. The first path needed that time during its first take, so the first audio
   comes no later.
 - During a take the phone locks 1.6 to 1.7 GiB more memory than before it, and 1.5 to 1.6 with the first path.

@@ -756,7 +756,8 @@ sequenceDiagram
 
 There is no wire protocol, no reverse event channel and no service retirement.
 Chunks reach the player through the store's `generationChunkReceived` notification
-on both platforms; the root shell subscribes to the store's `snapshotChanges`
+on both platforms. The last one has `isFinal` set and no audio: the stream has ended, and marking,
+Fast QC and publication of the file follow. The root shell subscribes to the store's `snapshotChanges`
 bridge with `onReceive` instead of observing the whole object (W1-D/W2-A).
 
 Saved-voice mutation is serialized by `PreparedVoiceRepository`. Interactive enrollment first
@@ -1003,6 +1004,19 @@ machine-readable (a path, or JSON with `--json`); progress goes to stderr. Full 
   (async GRDB writes), `LanguageSelectionPresentation`, `VoiceDesignBriefCatalog`,
   `AppGenerationTimeline` + `MainThreadStallWatchdog` (telemetry), and
   `Sources/SharedSupport/Database/GenerationMigrations.swift`.
+- **The live preview adapts to the speed of the device.** Both apps share one rule. The player measures how
+  fast a take's audio arrives (`LivePreviewPace`) and compares what the text's forecast says is still to
+  come with the audio it holds (`LivePreviewSupply`).
+  - It starts when that audio lasts to the end of the take, with a margin. A device faster than real time
+    therefore starts from its second or third chunk, and a slow one waits until playback and generation end
+    together. No start waits for more than 12 seconds of audio.
+  - The pace of the last take of the same mode stands in for the first chunks. It stays in memory only. A take that waits
+    behind another one is timed when its chunks arrive.
+  - A long take on a slow device still has to pause. While the audio cannot last, the player node gets it only up
+    to the latest pause of the speech (`LivePreviewPauseFinder`, 120 ms below -42 dBFS), so playback stops
+    there and not inside a word. At most 4 seconds stay back, and none once the stream has ended, a chunk is
+    so late that the speech would break off, or the listener presses Play.
+  - Only the timing of the preview changes. Every streamed frame plays once and in order, and the file is untouched.
 - **`Sources/iOSSupport/`** is the iOS counterpart to macOS `Services/`: runtime helpers + model wrappers
   coordinating through the **App Group** container
   (`group.com.patricedery.vocello.shared`) and a `UserDefaults` suite, plus the pure ordering

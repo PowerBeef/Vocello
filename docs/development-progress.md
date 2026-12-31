@@ -35,13 +35,16 @@ fix, which that phone has confirmed.
   cache was the same as on the M6, and so were 12 of 12 maths functions for every FP32 input, 29 of 29 cases of the strict kernels and 251 of 251 recorded
   dispatches. The segments of the long texts were sent one by one, so the app's own planning was not part of it, and neither were saved voices.
   The A16 is still not a supported chip.
-- **What it needed.** The three runs of December 30 gave 0 of 16. The GPU's own `exp`, `sin`, `cos`, `log`, `tanh` and `pow` have other last bits there, and
+- **iPhone 18 Pro.** A rented one (`applegpu_g19p`, iOS 27.0) gave **25 of 25 takes** of signed 3.2.1 on the same day, the same 10,549,920 samples in all
+  three modes, with every trace clean. It needed 0.33 to 0.38 seconds of work for each second of speech, held 120 to 195 MB after a take and stayed at
+  nominal heat. The test did not record whether its accelerators were in use.
+- **What the A16 needed.** The three runs of December 30 gave 0 of 16. The GPU's own `exp`, `sin`, `cos`, `log`, `tanh` and `pow` have other last bits there, and
   MLX ships its vector attention, norms and rotary step with fast math, where each compiler picks the order of a sum and the way to divide.
   The engine now has portable maths functions, which its start check chose on the A16 by itself, and these kernels in strict math with the order of the
   M6 written out. A GPU that already gives these bits keeps its own functions and accelerators. On this Mac the CLI gave the
   samples of signed 3.2.1 in 196 of 196 recordings, 72,504,557 samples, forced to use the portable functions and also with nothing set, and `compare-release` passed
   on `16eca5a9` with 22 of 22 delivered pairs. See the [plan](reference/claude-takeover-plan.md#maths-functions-of-older-gpus). Evidence:
-  `r400-10-farm-dec30-01` (the first four runs), `r400-10-modes-dec31-01` (the other modes), `r400-10-strict-dec30-01` and `r400-10-maths-dec30-01`.
+  `r400-10-farm-dec30-01` (the first four runs), `r400-10-modes-dec31-01` (the other modes and the iPhone 18 Pro), `r400-10-strict-dec30-01` and `r400-10-maths-dec30-01`.
 - **Speed on the A16.** About 1.45 seconds of work for each second of speech, and 1.8 for Voice Cloning, whose prompt holds the voice sample.
   After a take the app held 129 to 193 MB with about 2.9 GB left. In 11 minutes of speaking the phone went from nominal to fair heat. AWS signs the app
   again without its raised memory limit, so speed and memory are exploratory.
@@ -81,7 +84,7 @@ fix, which that phone has confirmed.
 - **M1 and M2.** Their compiler refused one of the new kernels, and this Mac could not show it. Apple's offline translator did.
   The kernel is changed, every kernel asks for the threads it needs in a group, and a package test now compiles all ordinary
   kernels for M1 to M4, and since December 30 for iPhones before the A19.
-- **Limits.** Three GPUs have confirmed it, an M6, the A19 Pro of one iPhone and the A16 of another one. No M1 to M5, A17 Pro or A18 has
+- **Limits.** Four GPUs have confirmed it, an M6 and those of an iPhone 14 Pro, 17 Pro and 18 Pro. No M1 to M5, A17 Pro or A18 has
   run it. Apple's compiler counts M1 and M2 to the same design as the A16. Six takes of the Mac app were
   compared. Each language has few readings. Speed, memory and energy are measured on this Mac and
   that iPhone only.

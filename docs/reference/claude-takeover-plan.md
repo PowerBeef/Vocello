@@ -25,7 +25,7 @@ improve on its readings is out of scope. `config/roadmap.json` assigns the work,
 | 0. Claude Code harness | Done. See the [setup](development-workflow.md#claude-code-setup-and-tool-routing) |
 | 1. Record every operation | Done for one Clone request. The other modes needed no recording |
 | 2. Port kernels by family | Done for every mode. GPUs without neural accelerators have kernels that give the bits of those accelerators |
-| 3. Run freely | On this Mac every reading matches with its neural accelerators and without them, through the finished CLI. `compare-release` passed on `33c82646` with 22 of 22 delivered pairs. A private build of the iPhone app gave the same samples on an iPhone 17 Pro, also both ways. `compare-release` also passed on `16eca5a9`. An iPhone 14 Pro (A16) needed [portable maths functions and strict kernels](#maths-functions-of-older-gpus). With them its 41 takes match, in all three modes. **Next** is a real M1 or M2 |
+| 3. Run freely | On this Mac every reading matches with its neural accelerators and without them, through the finished CLI. `compare-release` passed on `33c82646` with 22 of 22 delivered pairs. A private build of the iPhone app gave the same samples on an iPhone 17 Pro, also both ways. `compare-release` also passed on `16eca5a9`. An iPhone 14 Pro (A16) needed [portable maths functions and strict kernels](#maths-functions-of-older-gpus). With them its 41 takes match, in all three modes. 25 takes match on an iPhone 18 Pro. **Next** is a real M1 or M2 |
 | 4. Measure and decide | [Measured on this Mac](#cost-of-the-exact-path-on-the-mac): 22 percent less time and a quarter less GPU energy than 3.2.1, with about a fourteenth of its memory. With its accelerators off, this Mac needs 3 to 4 percent more time for a take. The maintainer chose the exact path for 4.0. The Mac app and the CLI run it since December 28 and the iPhone app since December 30. [On an iPhone 17 Pro](#cost-of-the-exact-path-on-an-iphone) it takes 6 to 9 percent less time and 15 to 49 percent less memory than the first Metal 4 path. 3.2.1 has not been measured there with the same requests |
 
 | Part of the exact path | State |
@@ -312,6 +312,9 @@ languages. The phone needed about 1.45 seconds of work for each second of speech
 text with a Built-in Voice. All traces were clean, so the voice analysis, which computes logarithms and a Fourier transform, also gives the reference there.
 The Voice Cloning takes are new recordings of signed 3.2.1. Their voices are Vocello's own speech, because the older recordings use clips from public
 speech datasets, which should not go to a rented phone. The segments of the long texts were sent one by one. Evidence: `r400-10-modes-dec31-01`.
+
+The same app then ran on a rented iPhone 18 Pro (`applegpu_g19p`, iOS 27.0), a supported phone with a newer GPU than any compared before. It gave the same
+**25 of 25 takes** without a change.
 
 What remains is to **test the other devices**: a real M1 or M2 first, then an M3 or M4, an M5 and an iPhone 15 Pro or 16. On a Mac the CLI
 and the signed recordings are enough.

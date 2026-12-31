@@ -494,7 +494,7 @@ is a typed request refusal.
 Both apps and the CLI speak through a path that reproduces 3.2.1's arithmetic for
 [R400-10](ROADMAP.md): the same request, model and seed give the samples of 3.2.1 on a Mac with neural accelerators, the
 [one reference for every chip](reference/claude-takeover-plan.md#one-reference-for-every-chip). A GPU without them runs
-ordinary kernels. One Mac and one iPhone have given the same bits both ways, and an iPhone 14 Pro without accelerators gave them too, in all three modes. Where the GPU's own `exp`, `sin` and similar functions give
+ordinary kernels. One Mac and one iPhone have given the same bits both ways, and an iPhone 14 Pro without accelerators gave them too, in all three modes. So did an iPhone 18 Pro. Where the GPU's own `exp`, `sin` and similar functions give
 other bits, as on an A16, the kernels compute them with
 [portable maths functions](reference/claude-takeover-plan.md#maths-functions-of-older-gpus). The kernels leave no order
 of additions to the compiler.

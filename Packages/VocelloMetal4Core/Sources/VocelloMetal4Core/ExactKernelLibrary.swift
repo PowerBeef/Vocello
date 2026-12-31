@@ -38,7 +38,7 @@ final class ExactKernelLibrary {
         let groups: Int
         let results: UInt32
 
-        static let maths = Check(name: "vocello_exact_check_maths", groups: 128, results: 10_485_760)
+        static let maths = Check(name: "vocello_exact_check_maths", groups: 128, results: 11_534_336)
         static let accelerators = Check(name: "vocello_exact_check_accelerated", groups: 320, results: 294_912)
     }
 
@@ -93,8 +93,8 @@ final class ExactKernelLibrary {
 
     /// Whether the GPU gives every result that the ordinary kernels expect. These follow the maths functions
     /// and the accelerators of an M6, and Apple promises the same bits for no other GPU or system. The checks
-    /// have every shape of product and every function that the engine leaves to the GPU. They cannot see the parts of
-    /// `log` and `tanh` that ExactMaths.h always leaves to it. A GPU that cannot build or finish a check does without
+    /// have every shape of product, every function of ExactMaths.h and the quick quotient. They cannot see the part of
+    /// `tanh` that ExactMaths.h always leaves to the GPU, or its roots, which an A16 computed as an M6 does. A GPU that cannot build or finish a check does without
     /// them, so it has a queue of its own: a failure stops only that one.
     private static func passes(
         _ kernel: Check, _ libraries: [any MTLLibrary], _ runtime: Metal4Runtime, timeoutMS: UInt64

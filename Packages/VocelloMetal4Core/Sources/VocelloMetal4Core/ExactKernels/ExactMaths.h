@@ -2,7 +2,8 @@
 // reference its samples. Metal leaves the last bits of these functions to each GPU. An A16 gives other
 // bits than an M6 or an A19 Pro, and one of them changes a whole reading. These follow the M6 with sums,
 // products and whole numbers, which every GPU computes in the same way. They gave its bits for every FP32
-// number, except that results below 2^-126 are zero and angles have to stay below 2^21.
+// number, except that results below 2^-126 are zero and angles have to stay below 2^21. The quick quotient of
+// two numbers belongs to them. It gave its bits for every divisor from 2^-100 to 2^100, each with one dividend.
 //
 // A GPU whose own functions give these bits keeps them, as `ExactCheckMaths.metal` finds out. Include this
 // after MLX's `utils.h` and before its other files. The last lines give the functions their usual names there.
@@ -104,6 +105,13 @@ METAL_FUNC float exact_portable_inverse(float x) {
         * as_type<float>((254 - (bits >> 23)) << 23);
 }
 
+/// The quick a / b of the reference, for normal positive `b`.
+METAL_FUNC float exact_portable_quotient(float a, float b) {
+#pragma METAL fp math_mode(safe)
+#pragma METAL fp contract(off)
+    return a * exact_portable_inverse(b);
+}
+
 /// Up to 1.25 the GPU's own function is a polynomial, and from 8.32 it is 1. An A16 agreed with the M6 there.
 METAL_FUNC float exact_portable_tanh(float x) {
 #pragma METAL fp math_mode(safe)
@@ -129,11 +137,16 @@ METAL_FUNC float exact_portable_log2(float x) {
     return fixed < 0 ? -y : y;
 }
 
-/// Close to 1 the GPU's own function is a polynomial. No older GPU has been compared there yet.
+/// Close to 1 the reference is a polynomial.
 METAL_FUNC float exact_portable_log(float x) {
 #pragma METAL fp math_mode(safe)
 #pragma METAL fp contract(off)
-    if (!(x >= 0x1p-126f && x < INFINITY) || (x > 0.953125f && x < 1.0625f)) { return metal::precise::log(x); }
+    if (!(x >= 0x1p-126f && x < INFINITY)) { return metal::precise::log(x); }
+    if (x > 0.953125f && x < 1.0625f) {
+        const float t = x - 1.0f;
+        const float slope = metal::fma(t, metal::fma(t, 0x1.8e09f0p-3f, -0x1.00893cp-2f), 0x1.55589cp-2f);
+        return t * metal::fma(t, metal::fma(t, slope, -0x1.ffffe8p-2f), 1.0f);
+    }
     return exact_portable_log2(x) * 0x1.62e43p-1f;
 }
 
@@ -188,6 +201,9 @@ METAL_FUNC float exact_exp2(float x) { return fast::exact_exp2(x); }
 METAL_FUNC float exact_sin(float x) { return fast::exact_sin(x); }
 METAL_FUNC float exact_cos(float x) { return fast::exact_cos(x); }
 METAL_FUNC bfloat exact_exp(bfloat x) { return bfloat(fast::exact_exp(float(x))); }
+METAL_FUNC float exact_quotient(float a, float b) {
+    return exact_portable_maths ? exact_portable_quotient(a, b) : fast::divide(a, b);
+}
 METAL_FUNC float exact_pow(float base, float exponent) {
     return exact_portable_maths ? exact_portable_pow(base, exponent) : pow(base, exponent);
 }

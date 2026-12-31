@@ -152,6 +152,7 @@ extension ExactLayerBuilder {
 
     /// FP32 layer normalisation, bound as input, weight, bias and output.
     func layerNorm(rows: Int, width: Int, epsilon: Float) throws -> ExactDispatch {
+        try requireExactQuotient(width)
         let threads = (width / 8 + 31) / 32 * 32
         let one = try parameters.add(UInt32(1))
         return try ExactDispatch(

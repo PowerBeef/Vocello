@@ -46,7 +46,9 @@ gave the recorded bits for 188 of the 189 kernels in one full request. The other
 inputs. What decides the result is the build:
 
 - Safe math with fast FP32 functions, Metal 4.0. The files MLX ships precompiled (norms, vector
-  attention, random, convolution) also start with `#pragma METAL fp math_mode(fast)`.
+  attention, random, convolution) also start with `#pragma METAL fp math_mode(fast)`. That pragma lets each GPU's compiler
+  pick the order of a sum, so the engine has those kernels in strict math with the order of the M6 (`ExactVectorAttention.h`,
+  `ExactLayerNorm.h`, `ExactRotary.h`). For a new one find that order with FP32 inputs and compare with MLX's file.
 - 26.0 for the base kernels and 26.2 for the accelerator kernels, in two libraries.
 - On accelerator GPUs an FP32 matrix product runs in TF32: each factor loses its low 13 bits. This
   sets the rotary phase of every prompt row. One-row steps use full FP32.
@@ -80,7 +82,7 @@ become one rounding.
   file. What 3.2.1 chose on other chips (`MLX_METAL_GPU_ARCH`) is no reference any more.
 - **As an older GPU.** `QWENVOICE_DEBUG=1 QWENVOICE_GPU_MATHS=off` also replaces the GPU's own `exp`, `sin` and similar
   functions by those of `ExactMaths.h`, which an A16 and probably an M1 or M2 need. Compare this way after every change to
-  a kernel that calls one. Parts of the comparison: `cli/parts.sh` in `r400-10-maths-dec30-01`.
+  a kernel that calls one or divides. Parts of the comparison: `cli/parts.sh` in `r400-10-maths-dec30-01`.
 - **Compilers of older GPUs.** `xcrun metal-tt` compiles a library for a GPU by its name. The package test uses it for M1 to M4
   and for iPhones before the A19.
 - **Inputs.** Give the engine what 3.2.1 gave it. The app first replaced curly apostrophes and quotes

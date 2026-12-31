@@ -27,8 +27,9 @@ LICENSE = "LICENSE"
 REVISION = "19601207"
 GENERATED = Path("Source/Cmlx/mlx-generated/metal")
 MLX_LICENSE = Path("Source/Cmlx/mlx/LICENSE")
-# Entry points used by ExactKernels/Base and ExactKernels/Accelerator. Their
-# relative includes are followed, so this list names only what we include.
+# Entry points used by ExactKernels/Base and ExactKernels/Accelerator, and by the
+# package tests (layer_norm, rope and sdpa_vector). Their relative includes are
+# followed, so this list names only what we include.
 ENTRY_POINTS = (
     "arg_reduce.metal",
     "fft.h",

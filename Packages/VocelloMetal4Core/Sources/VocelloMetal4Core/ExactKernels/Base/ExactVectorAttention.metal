@@ -1,10 +1,10 @@
-// Attention for one to eight query rows. MLX ships this file precompiled with
-// fast math, unlike the kernels it compiles while running.
-#pragma METAL fp math_mode(fast)
+// Attention for one to eight query rows.
+#pragma METAL fp math_mode(safe)
+#pragma METAL fp contract(off)
 #include <metal_stdlib>
 #include "../Upstream/utils.h"
 #include "../ExactMaths.h"
-#include "../Upstream/sdpa_vector.h"
+#include "../ExactVectorAttention.h"
 
 using namespace metal;
 

@@ -52,7 +52,7 @@ explicit paths. Never stash or broadly stage.
   try to improve on its readings. 3.2.1 differed between chips, so 3.2.1 with neural accelerators is the
   [one reference for every device](docs/reference/claude-takeover-plan.md#one-reference-for-every-chip). A
   GPU without them runs ordinary kernels. Some GPUs, such as an A16, also need
-  [portable maths functions](docs/reference/claude-takeover-plan.md#maths-functions-of-older-gpus), so far confirmed only on this Mac. [Comparing fresh takes](docs/reference/telemetry-and-benchmarking.md#compare-shipped-321-with-current-metal)
+  [portable maths functions](docs/reference/claude-takeover-plan.md#maths-functions-of-older-gpus), which alone did not make its takes match. The later strict kernels ran only on this Mac. [Comparing fresh takes](docs/reference/telemetry-and-benchmarking.md#compare-shipped-321-with-current-metal)
   with signed 3.2.1 is the test. The CLI matches on one Mac, and so did a private build of the iPhone app on an
   iPhone 17 Pro, both with their accelerators on and off. Both apps run the same engine. No other Mac has
   been compared. Results apply only to their commits and devices.

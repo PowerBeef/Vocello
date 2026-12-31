@@ -817,6 +817,14 @@ final class ExactKernelTests: XCTestCase {
                 case 7: a = metal::precise::tanh(x); b = exact_portable_tanh(x); break;
                 case 8: a = metal::precise::log(x); b = exact_portable_log(x); break;
                 case 9: a = metal::fast::pow(1e4f, x); b = exact_portable_pow(1e4f, x); break;
+                case 11: {
+                    // Every divisor from 2^-100 to 2^100, each with another dividend from 1 to 2.
+                    if (!(x >= 0x1p-100f && x < 0x1p100f)) { continue; }
+                    const float dividend = as_type<float>(0x3F800000u | (bits * 0x9E3779B1u) >> 9);
+                    a = metal::fast::divide(dividend, x);
+                    b = exact_portable_quotient(dividend, x);
+                    break;
+                }
                 default: a = metal::fast::pow(1e6f, x); b = exact_portable_pow(1e6f, x); break;
             }
             given += mixed(a, bits);
@@ -838,7 +846,7 @@ final class ExactKernelTests: XCTestCase {
             ("precise sin", 11_612_856_055_259_266_430), ("fast cos", 6_253_140_803_112_032_670),
             ("precise cos", 6_253_140_803_112_032_670), ("precise tanh", 7_411_225_762_557_855_950),
             ("precise log", 12_108_691_555_815_483_363), ("pow of 10,000", 8_729_160_304_094_592_372),
-            ("pow of 1,000,000", 336_011_188_778_520_550),
+            ("pow of 1,000,000", 336_011_188_778_520_550), ("quotient", 17_280_930_678_960_080_704),
         ]
         let runtime = try shared().runtime, usesOwn = try !library(accelerator: false).usesPortableMaths
         var seen: Set<URL> = []
@@ -873,7 +881,8 @@ final class ExactKernelTests: XCTestCase {
         // One result in about a million, one function, a check that compares nothing and one that cannot be built.
         for (rule, other) in [
             ("exact_portable_tanh(curve),", "exact_portable_tanh(curve) + (i == 77777 ? 0x1p-20f : 0.0f),"),
-            ("exact_portable_pow(base, exponent)};", "metal::precise::pow(base, exponent)};"),
+            ("exact_portable_pow(base, exponent),", "metal::precise::pow(base, exponent),"),
+            ("exact_portable_quotient(exponent, size)};", "exponent * (1.0f / size)};"),
             ("as_type<uint>(portable[f]), 1)", "as_type<uint>(portable[f]), 0)"),
             ("max_total_threads_per_threadgroup(32)", "max_total_threads_per_threadgroup(16)"),
         ] {
@@ -910,9 +919,8 @@ final class ExactKernelTests: XCTestCase {
                 library.makeFunction(name: name)?.functionConstantsDictionary.values.contains { $0.index == 1_000 } ?? false
             }
         }
-        let types = ["bfloat16", "float16", "float32"]
-        let ropes = ["rope", "rope_single", "rope_large", "rope_freqs", "rope_single_freqs", "rope_freqs_large"]
-        let expected = ropes.flatMap { kernel in types.map { "\(kernel)_\($0)" } } + [
+        let expected = [
+            "rope_bfloat16", "rope_float32",
             "block_softmax_float32", "looped_softmax_float32", "fft_mem_1024_float_float2", "generate_bluestein_twiddles",
             "sdpa_vector_bfloat16_t_128_128", "sdpa_vector_float_64_64", "sdpa_vector_2pass_1_bfloat16_t_128_128",
             "sdpa_vector_2pass_2_bfloat16_t_128",
@@ -952,6 +960,211 @@ final class ExactKernelTests: XCTestCase {
         XCTAssertEqual(try frequencies(gpuMaths: false, [changed] + shared.base), reference.map { $0 / 2 })
         if try !library(accelerator: false).usesPortableMaths {
             XCTAssertEqual(try frequencies(gpuMaths: true, [changed] + shared.base), reference)
+        }
+    }
+
+    // MARK: - Fast math
+
+    /// The kernels that MLX ships with fast math, as MLX has them or in the strict math of the engine, so that they write
+    /// FP32. They read FP32 too, or with `reading16` the BF16 that the engine gives them. BF16 results would hide nearly
+    /// every other order. The names stay those of the engine.
+    @MainActor
+    private func fastKernels(of321 original: Bool, reading16: Bool = false, changing: (String) -> String = { $0 }) throws -> ExactKernelLibrary {
+        let shared = try shared(), root = Self.kernels("Base")
+        let files = original
+            ? ["rms_norm.metal", "layer_norm.metal", "rope.metal", "sdpa_vector.h"]
+            : ["ExactNorm.metal", "ExactLayerNorm.metal", "ExactRotary.metal", "ExactVectorAttention.metal"]
+        let extra = try files.enumerated().map { number, file in
+            var seen: Set<URL> = []
+            var text = "#include \"\(original ? "../Upstream/" : "")\(file)\"\n"
+            if original { text = "#pragma METAL fp math_mode(fast)\n#include <metal_stdlib>\n#include \"../Upstream/utils.h\"\n" + text }
+            if number == 3 {
+                let type = reading16 ? "bfloat16_t" : "float"
+                if original || !reading16 {
+                    text += """
+                    instantiate_kernel("sdpa_vector_\(type)_128_128", sdpa_vector, \(type), 128, 128)
+                    instantiate_kernel("sdpa_vector_2pass_1_\(type)_128_128", sdpa_vector_2pass_1, \(type), 128, 128)
+                    instantiate_kernel("sdpa_vector_2pass_2_\(type)_128", sdpa_vector_2pass_2, \(type), 128)
+
+                    """
+                }
+                if original { text += "instantiate_kernel(\"sdpa_vector_float_64_64\", sdpa_vector, float, 64, 64)\n" }
+            }
+            var changes = [
+                // The engine only turns forward, so it has no switch for that.
+                ("constant bool forward [[function_constant(1)]];", "constant bool forward = true;"),
+            ]
+            if reading16 {
+                changes += [
+                    ("device T* out", "device float* out"), ("const device T* partials", "const device float* partials"),
+                    ("static_cast<T>(o[i])", "o[i]"), ("static_cast<T>(rx", "(rx"),
+                    ("w[w_stride * i] * static_cast<T>(thread_x[i] * local_inv_mean[0])", "thread_x[i] * local_inv_mean[0]"),
+                ]
+            } else {
+                changes += [("instantiate_rms(float32, float)", ""), ("instantiate_rms(bfloat16, bfloat16_t)", "instantiate_rms(bfloat16, float)")]
+            }
+            let source = try changes.reduce(Self.expand(text, in: root, &seen)) { $0.replacingOccurrences(of: $1.0, with: $1.1) }
+            return try shared.runtime.device.makeLibrary(source: changing(source), options: Self.options)
+        }
+        return try ExactKernelLibrary(runtime: shared.runtime, base: extra + shared.base, accelerator: [])
+    }
+
+    /// Fast math leaves the order of a sum to each compiler, so the engine has these kernels in strict math. They must
+    /// give the recorded digits on every GPU. The digits come from an M6, where MLX's own kernels are compared too.
+    @MainActor
+    func testStrictKernelsGiveTheDigitsOfFastMath() throws {
+        let shared = try shared(), runtime = shared.runtime
+        let isReference = runtime.device.architecture.name == "applegpu_g18g"
+
+        /// The engine's kernels, the same with the portable functions, and MLX's on the GPU of the reference.
+        func paths(reading16: Bool) throws -> [ExactKernelLibrary] {
+            let strict = try fastKernels(of321: false, reading16: reading16)
+            runtime.allowsGPUMaths = false
+            defer { runtime.allowsGPUMaths = true }
+            let portable = try fastKernels(of321: false, reading16: reading16)
+            runtime.allowsGPUMaths = true
+            XCTAssertTrue(portable.usesPortableMaths)
+            return try [strict, portable] + (isReference ? [fastKernels(of321: true, reading16: reading16)] : [])
+        }
+        let libraries = [try paths(reading16: false), try paths(reading16: true)]
+        var noise = Noise(57), digests: [UInt64] = []
+
+        /// The results of each library for one dispatch, or two that follow each other.
+        func results(
+            _ libraries: [ExactKernelLibrary], _ given: [any MTLBuffer], mask: (any MTLBuffer)? = nil, outputs: [Int], reading16: Bool,
+            _ make: (ExactLayerBuilder) throws -> [ExactDispatch]
+        ) throws -> [[[UInt32]]] {
+            try libraries.map { library in
+                let parameters = try ExactParameters(runtime)
+                let layers = ExactLayerBuilder(
+                    library: library, parameters: parameters, epsilon: 1e-6, scalar: reading16 ? .bfloat16 : .float32
+                )
+                let made = try outputs.map { try runtime.makeSharedBuffer(byteCount: $0 * 4) }
+                let steps = try make(layers)
+                let buffers = given + made + [parameters.buffer] + (mask.map { [$0] } ?? [])
+                try runtime.submitAndWait(temporaryBuffers: buffers) { encoder, table in
+                    let pass = ExactPass(encoder: encoder, table: table)
+                    pass.run(steps[0], (given + made.prefix(steps.count == 2 ? 3 : 1)).map(\.gpuAddress))
+                    if steps.count == 2 {
+                        pass.barrier()
+                        pass.run(steps[1], made.map(\.gpuAddress))
+                    }
+                }
+                return zip(made, outputs).map { $0.read($1) as [UInt32] }
+            }
+        }
+        func buffers(_ inputs: [[Float]], reading16: Bool) throws -> [any MTLBuffer] {
+            try inputs.map {
+                reading16 ? try runtime.makeSharedBuffer(copying: $0.map(ExactLayerBuilder.bfloat16)) : try runtime.makeSharedBuffer(copying: $0)
+            }
+        }
+        func check(
+            _ name: String, _ inputs: [[Float]], outputs: [Int], reading: [Bool] = [false, true], maskedRows: Int? = nil,
+            _ make: (ExactLayerBuilder, (any MTLBuffer)?) throws -> [ExactDispatch]
+        ) throws {
+            for reading16 in reading {
+                // As the engine has it: allowed places hold negative zero.
+                let mask = try maskedRows.map { rows in
+                    try buffers([(0 ..< rows * rows).map { $0 % rows > $0 / rows ? -1e9 : -0.0 }], reading16: reading16)[0]
+                }
+                let found = try results(
+                    libraries[reading16 ? 1 : 0], buffers(inputs, reading16: reading16), mask: mask, outputs: outputs, reading16: reading16
+                ) { try make($0, mask) }
+                for (path, result) in zip(["portable", "MLX"], found.dropFirst()) {
+                    XCTAssertTrue(result == found[0], "\(name), \(reading16 ? "BF16" : "FP32"), \(path)")
+                }
+                // Results with all digits of FP32. Of eight masked rows the first one sees only itself.
+                let last = found[0].last ?? []
+                XCTAssertGreaterThan(last.count { $0 & 0xFFFF != 0 }, last.count * 3 / 4, name)
+                digests.append(found[0].reduce(0xCBF2_9CE4_8422_2325) { Self.digest($0, $1) })
+            }
+        }
+
+        for width in [128, 1_024, 2_048] {
+            try check("RMS \(width)", [noise.spread(65_536), noise.spread(width)], outputs: [65_536]) { layers, _ in
+                [try layers.norm(rows: 65_536 / width, width: width)]
+            }
+        }
+        for width in [512, 1_024] {
+            try check(
+                "layer norm \(width)", [noise.spread(262_144), noise.spread(width), noise.floats(width, 0.3)], outputs: [262_144],
+                reading: [false]
+            ) { layers, _ in [try layers.layerNorm(rows: 262_144 / width, width: width, epsilon: 1e-6)] }
+        }
+        for (dim, base, pairs) in [(64, Float(10_000), false), (64, 10_000, true), (128, 1_000_000, false)] {
+            try check("rotary step \(dim), pairs \(pairs)", [noise.spread(4 * 512 * dim)], outputs: [4 * 512 * dim]) { layers, _ in
+                [try layers.rotary(heads: 4, dim: dim, rows: 512, first: 3, stride: 512, base: base, pairs: pairs)]
+            }
+        }
+        for (dim, keyHeads, rows, keys, isMasked) in [
+            (64, 16, 8, 72, false), (64, 16, 1, 250, false), (64, 16, 8, 8, true),
+            (128, 8, 1, 700, false), (128, 8, 8, 31, false), (128, 8, 2, 17, false), (128, 8, 8, 8, true),
+        ] {
+            for size in [Float(1), 3] {
+                let inputs = [
+                    noise.floats(16 * rows * dim, size), noise.floats(keyHeads * keys * dim, size), noise.spread(keyHeads * keys * dim),
+                ]
+                // Only the decoder has 64 values for each head, in FP32.
+                try check(
+                    "attention \(dim), \(rows) rows, \(keys) keys, mask \(isMasked)", inputs, outputs: [16 * rows * dim],
+                    reading: dim == 64 ? [false] : [false, true], maskedRows: isMasked ? rows : nil
+                ) { layers, mask in
+                    [try layers.vectorAttention(
+                        heads: 16, keyHeads: keyHeads, dim: dim, rows: rows, keys: keys, capacity: keys, mask: mask, causal: mask == nil
+                    ).product]
+                }
+            }
+        }
+        for (keys, blocks) in [(1_100, 32), (2_500, 64)] {
+            let inputs = [noise.floats(16 * 128, 2), noise.floats(8 * keys * 128, 2), noise.spread(8 * keys * 128)]
+            try check("two passes, \(keys) keys", inputs, outputs: [16 * blocks * 128, 16 * blocks, 16 * blocks, 16 * 128]) { layers, _ in
+                let passes = try layers.twoPassAttention(heads: 16, keyHeads: 8, dim: 128, keys: keys, capacity: keys, blocks: blocks)
+                return [passes.first, passes.second]
+            }
+        }
+        checkDigests(digests, [
+            10_047_742_769_859_464_335, 12_500_814_590_620_268_682, 16_820_815_203_178_642_348, 16_786_419_417_421_681_586,
+            8_285_138_977_974_939_648, 449_053_138_759_259_973, 13_539_856_936_861_679_853, 18_367_865_893_869_521_228,
+            12_770_850_735_902_920_016, 17_257_289_061_374_226_119, 5_478_585_488_086_073_403, 16_780_943_622_505_115_319,
+            14_306_027_393_803_253_726, 6_181_120_318_232_149_939, 16_996_507_999_921_531_833, 6_322_490_563_673_744_173,
+            1_859_823_929_818_181_388, 4_174_727_801_219_033_715, 18_352_362_443_947_663_249, 236_576_162_090_804_531,
+            13_822_337_519_646_112_948, 15_027_296_798_541_781_212, 6_358_147_847_468_309_363, 98_444_332_099_713_808,
+            11_751_578_441_780_701_157, 7_461_927_771_426_103_905, 9_896_378_103_849_496_723, 3_341_452_949_307_932_195,
+            18_426_293_657_649_413_565, 5_748_112_954_287_104_786, 11_653_833_294_420_282_021, 1_181_148_366_765_518_229,
+            13_408_726_431_087_945_385, 2_494_544_947_309_146_437, 16_544_115_838_819_201_589, 12_714_109_571_891_797_855,
+            5_033_470_385_195_073_276, 6_819_882_483_723_280_914, 8_808_174_364_413_187_319, 6_595_372_409_803_665_894,
+        ], libraries[0][0])
+
+        // The attention divides with the portable quotient where the engine asks for that, and only there.
+        let rule = "return a * exact_portable_inverse(b);", keys = 40
+        let given = try buffers(
+            [noise.floats(16 * 128, 1), noise.floats(8 * keys * 128, 1), noise.floats(8 * keys * 128, 1)], reading16: false
+        )
+        func attention(portable: Bool, _ changing: @escaping (String) -> String) throws -> [Float] {
+            runtime.allowsGPUMaths = !portable
+            defer { runtime.allowsGPUMaths = true }
+            return try results([fastKernels(of321: false, changing: changing)], given, outputs: [16 * 128], reading16: false) {
+                [try $0.vectorAttention(heads: 16, keyHeads: 8, dim: 128, rows: 1, keys: keys, capacity: keys, mask: nil).product]
+            }[0][0].map(Float.init(bitPattern:))
+        }
+        func doubled(_ source: String) -> String { source.replacingOccurrences(of: rule, with: "return 2.0f * a * exact_portable_inverse(b);") }
+        let reference = try attention(portable: true) { $0 }
+        XCTAssertEqual(try attention(portable: true, doubled), reference.map { $0 * 2 })
+        if !libraries[0][0].usesPortableMaths { XCTAssertEqual(try attention(portable: false, doubled), reference) }
+
+        // Another width would divide differently on another GPU.
+        let layers = ExactLayerBuilder(library: libraries[0][0], parameters: try ExactParameters(runtime), epsilon: 1e-6)
+        XCTAssertThrowsError(try layers.norm(rows: 1, width: 96))
+        XCTAssertThrowsError(try layers.layerNorm(rows: 1, width: 768, epsilon: 1e-6))
+        XCTAssertThrowsError(try layers.rotary(heads: 4, dim: 96, rows: 1, first: 0, stride: 1, base: 10_000))
+
+        // No kernel that calculates may go back to fast math.
+        for file in try FileManager.default.contentsOfDirectory(at: Self.kernels("Base"), includingPropertiesForKeys: nil)
+        where file.pathExtension == "metal" && file.lastPathComponent != "ExactSearch.metal" {
+            let text = try String(contentsOf: file, encoding: .utf8)
+            for other in ["math_mode(fast)", "Upstream/sdpa_vector.h", "Upstream/layer_norm.metal", "Upstream/rope.metal"] {
+                XCTAssertFalse(text.contains(other), "\(file.lastPathComponent): \(other)")
+            }
         }
     }
 
@@ -3077,8 +3290,17 @@ final class ExactKernelTests: XCTestCase {
     /// single-row kernel cannot write into the cache. Both must give the same bits.
     @MainActor
     func testBothRotaryKernelsAgreeForOneRow() throws {
-        let library = try library(accelerator: false)
-        let runtime = library.runtime
+        let library = try library(accelerator: false), runtime = library.runtime
+        guard runtime.device.architecture.name == "applegpu_g18g" else {
+            throw XCTSkip("MLX's kernel has fast math, so it gives the digits of the reference only on its GPU")
+        }
+        var seen: Set<URL> = []
+        let source = try Self.expand(
+            "#pragma METAL fp math_mode(fast)\n#include <metal_stdlib>\n#include \"../Upstream/rope.metal\"\n", in: Self.kernels("Base"), &seen
+        )
+        let mlx = try ExactKernelLibrary(
+            runtime: runtime, base: [runtime.device.makeLibrary(source: source, options: Self.options)] + shared().base, accelerator: []
+        )
         let (heads, dim, stride, base) = (8, 128, 17, Float(1_000_000))
         var state: UInt64 = 3
         let x: [UInt16] = (0 ..< heads * dim).map { _ in
@@ -3090,7 +3312,7 @@ final class ExactKernelTests: XCTestCase {
         let layers = ExactLayerBuilder(library: library, parameters: parameters, epsilon: 1e-6)
         for position in 0 ..< stride {
             let single = try ExactDispatch(
-                library.pipeline("rope_single_bfloat16", [.flag(1, true), .flag(2, false), .flag(3, false)], threads: 1_024),
+                mlx.pipeline("rope_single_bfloat16", [.flag(1, true), .flag(2, false), .flag(3, false)], threads: 1_024),
                 [
                     (2, try parameters.add(Int32(position))), (3, try parameters.add(Float(1))),
                     (4, try parameters.add(Int64(dim))), (10, try parameters.add(log2(base))),

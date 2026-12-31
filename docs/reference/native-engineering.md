@@ -44,9 +44,11 @@ the slot. Keep MLX out of the product and use signed 3.2.1 for independent compa
 - Keep the build settings: safe math with fast FP32 functions, Metal 4.0, 26.0 for `Base` and 26.2 for
   `Accelerator`. They decide the bits.
 - A joined kernel keeps every rounding of the separate MLX operations, in BF16 and in FP32, and the order
-  of their additions. Never join MLX's norms, rotary step or vector attention: they are compiled with fast math,
-  where the compiler picks that order. Pass a row count through `ExactKernelRules` instead of choosing a
-  kernel in the caller.
+  of their additions. Never join MLX's norms, rotary step or vector attention. Pass a row count through
+  `ExactKernelRules` instead of choosing a kernel in the caller.
+- MLX compiled those kernels with fast math, where each GPU's compiler picks the order of a sum. The engine has them in strict
+  math with the order of the M6 written out. Use no fast math for a kernel in `Base` that calculates, divide with `exact_quotient`, and compare a change
+  with MLX's own file in FP32 (`testStrictKernelsGiveTheDigitsOfFastMath`).
 - The samples must not depend on the device. `ExactKernelRules` holds the choices of the reference for all of them. Take no
   kernel, group size or decoding step from the GPU, the system or the memory, because the size of a group can decide the
   order of a sum.

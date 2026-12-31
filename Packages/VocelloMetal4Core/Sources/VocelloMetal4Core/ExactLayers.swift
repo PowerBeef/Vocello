@@ -297,7 +297,16 @@ struct ExactLayerBuilder {
     let epsilon: Float
     var scalar = ExactScalar.bfloat16
 
+    /// The norms and the rotary step divide by this size in strict math. MLX's fast math gives the same result only
+    /// where the quotient is exact.
+    func requireExactQuotient(_ size: Int) throws {
+        guard size > 0, size & (size - 1) == 0 else {
+            throw Metal4Error.invalidInput("Exact kernels need a power of two instead of \(size).")
+        }
+    }
+
     func norm(rows: Int, width: Int) throws -> ExactDispatch {
+        try requireExactQuotient(width)
         let threads = (width / 4 + 31) / 32 * 32
         return try ExactDispatch(
             try library.pipeline("rmsbfloat16", threads: 1_024),
@@ -327,9 +336,10 @@ struct ExactLayerBuilder {
     func rotary(
         heads: Int, dim: Int, rows: Int, first: Int, stride: Int, base: Float, pairs: Bool = false
     ) throws -> ExactDispatch {
+        try requireExactQuotient(dim / 2)
         let per = (dim / 2, min(rows, 16), heads / 4)
         return try ExactDispatch(
-            library.pipeline("rope_\(scalar.blockName)", [.flag(1, true), .flag(2, pairs), .flag(3, false)], threads: 1_024),
+            library.pipeline("rope_\(scalar.blockName)", [.flag(2, pairs), .flag(3, false)], threads: 1_024),
             [
                 (2, try parameters.add(Int32(first))), (3, try parameters.add(Float(1))),
                 (4, try parameters.add([Int64(dim), Int64(heads * dim), 1])),

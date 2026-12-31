@@ -614,8 +614,8 @@ targets:
         MTL_TREAT_WARNINGS_AS_ERRORS: YES
 
   # The kernels shipped 3.2.1 ran, compiled ahead of time with MLX's settings:
-  # safe math and fast FP32 functions. The files MLX itself shipped precompiled
-  # switch to fast math in their own source. Both apps and the CLI speak with these.
+  # safe math and fast FP32 functions. The files MLX itself shipped precompiled had
+  # fast math. The engine writes their order out. Both apps and the CLI speak with these.
   VocelloExactShaders:
     type: bundle
     supportedDestinations: [iOS, macOS]

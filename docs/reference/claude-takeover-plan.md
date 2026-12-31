@@ -25,7 +25,7 @@ improve on its readings is out of scope. `config/roadmap.json` assigns the work,
 | 0. Claude Code harness | Done. See the [setup](development-workflow.md#claude-code-setup-and-tool-routing) |
 | 1. Record every operation | Done for one Clone request. The other modes needed no recording |
 | 2. Port kernels by family | Done for every mode. GPUs without neural accelerators have kernels that give the bits of those accelerators |
-| 3. Run freely | On this Mac every reading matches with its neural accelerators and without them, through the finished CLI. `compare-release` passed on `33c82646` with 22 of 22 delivered pairs. A private build of the iPhone app gave the same samples on an iPhone 17 Pro, also both ways. On an iPhone 14 Pro (A16) none matched, because of its [maths functions](#maths-functions-of-older-gpus). The engine now brings its own, which give every sample on this Mac. The A16 has to confirm it **next** |
+| 3. Run freely | On this Mac every reading matches with its neural accelerators and without them, through the finished CLI. `compare-release` passed on `33c82646` with 22 of 22 delivered pairs. A private build of the iPhone app gave the same samples on an iPhone 17 Pro, also both ways. On an iPhone 14 Pro (A16) none matched, also with [portable maths functions](#maths-functions-of-older-gpus). Since then the kernels leave no order of sums to the compiler, and they give every sample on this Mac. The A16 has to confirm it **next** |
 | 4. Measure and decide | [Measured on this Mac](#cost-of-the-exact-path-on-the-mac): 22 percent less time and a quarter less GPU energy than 3.2.1, with about a fourteenth of its memory. With its accelerators off, this Mac needs 3 to 4 percent more time for a take. The maintainer chose the exact path for 4.0. The Mac app and the CLI run it since December 28 and the iPhone app since December 30. [On an iPhone 17 Pro](#cost-of-the-exact-path-on-an-iphone) it takes 6 to 9 percent less time and 15 to 49 percent less memory than the first Metal 4 path. 3.2.1 has not been measured there with the same requests |
 
 | Part of the exact path | State |
@@ -263,6 +263,7 @@ same way, and gives the bits of the M6. The rules come from the results of the M
   one adds what that product lost.
 - `sin` and `cos` count quarter turns with three constants, then multiply the rest by a second curve.
 - `log2` is a third curve, cut instead of rounded, `log` is `log2` times ln 2, and `pow` is `exp2` of a product with `log2`.
+  Between 0.953125 and 1.0625 `log` is a polynomial of the distance to 1.
 - `tanh` from 1.25 to 8.32 is made of the precise `exp` and the GPU's quick reciprocal, the fourth curve. Outside, it is a polynomial or 1.
 - A curve is a cubic for each of 32 or 128 segments in 32-bit whole numbers, with a list of the values that it misses. The four have
   116,563 of these and add 2.6 MB to the shader library.
@@ -270,7 +271,7 @@ same way, and gives the bits of the M6. The rules come from the results of the M
 They agree with the M6's own functions for all 2^32 inputs, except that results below 2^-126 are zero and angles from 2^21 on go to the GPU's own function.
 `testPortableMathsFunctionsGiveEveryBitOfTheReference` compares them and has the sums that every other GPU must give.
 
-**Which GPU uses them.** When the engine starts, a check compares ten of the GPU's own functions with the portable ones, 1,048,576 inputs each. It takes
+**Which GPU uses them.** When the engine starts, a check compares ten of the GPU's own functions and its fast division with the portable ones, 1,048,576 inputs each. It takes
 about 3 ms on this Mac. If all agree, the GPU keeps its own functions and its accelerators, so it loses no speed. If one differs, every kernel takes the portable
 functions, and the engine leaves accelerators alone, because their kernels have only the GPU's own. `QWENVOICE_GPU_MATHS=off` does the same in
 a debug run, and the note `metal4PortableMaths` records it.
@@ -279,12 +280,36 @@ a debug run, and the note `metal4PortableMaths` records it.
 72,504,557 samples, in every mode and ten languages. With nothing set they had them too. Study `r400-10-maths-dec30-01`, with the
 tools that made the tables.
 
-**Not proven yet.** No older GPU has run this version. From 0.953125 to 1.0625 `log` still uses the GPU's own polynomial, which no comparison on an A16
-has covered. Only the analysis of a new Clone voice calls it. For `tanh` the A16 agreed below 1.25 in every sample that its report shows. The speed on an older GPU is not known.
+**What the A16 then showed.** A third run on December 30 (iPhone 14 Pro, iOS 27.0) had these functions, which its start check chose by itself.
+**Still 0 of 16 takes had the samples of 3.2.1.** The functions gave the bits of the M6 for all 2^32 inputs, except `log` close to 1, which was
+still the GPU's own. For `tanh` up to 1.25 the GPU's own function agrees too. Of the 251 recorded dispatches 243 matched. Seven of the others were the FP32
+vector attention and one was the logarithm. So the maths functions were a cause, but not the only one.
+
+**Fast math.** MLX ships four files with fast math: vector attention, layer norm, rotary step and RMS norm. There each compiler may choose the order of a sum,
+which product and sum share one rounding, and how to divide. Rounding to BF16 hides most of these differences in a recorded dispatch, but a
+take meets one within a few frames. The engine now has these kernels in strict math, with the order that the M6 uses written out
+(`ExactVectorAttention.h`, `ExactLayerNorm.h`, `ExactRotary.h`):
+
+- **Quotients** are the first number times the quick reciprocal of the second, the same curve as in `tanh`.
+- **Vector attention** adds the products of query and key in order, each with one rounding, and multiplies by the scale once for each thread.
+- **Layer norm** adds each group of eight values from the last to the first.
+- **The rotary step** rounds one product by itself and joins the other one with the sum.
+- **RMS norm** needed only strict math, because its order is the one of the source.
+
+`testStrictKernelsGiveTheDigitsOfFastMath` compares all of them with MLX's own files on this Mac, also with the BF16 inputs of the engine. Both
+sides write FP32, where nothing hides a digit. It keeps a digest of every result, which any other GPU has to give too. The norms and the
+rotary step accept only widths that are powers of two, because there the division by the width is exact.
+
+With the strict kernels the finished CLI gave all 196 signed recordings again on December 30, 72,504,557 samples, forced to use the portable
+functions and also with nothing set (`r400-10-strict-dec30-01`).
+
+**Not proven yet.** Only this Mac has run the strict kernels and the new `log`. An A16 has to confirm them. The speed on an older GPU is known only from
+the rented phone, about 1.4 seconds of work for each second of speech.
 
 What remains:
 
-1. **Repeat the test on an A16:** the sums of every function, the 251 dispatches and the 16 takes.
+1. **Repeat the test on an A16**, with every strict kernel in FP32, the quotients, the 251 dispatches, the 16 takes and a trace that names the
+   first step that differs.
 2. **Test the other devices.** A real M1 or M2 first, then an M3 or M4, an M5 and an iPhone 15 Pro or 16. On a Mac the CLI and the signed
    recordings are enough.
 
@@ -306,6 +331,9 @@ What remains:
   compare the FP32 values before them with a recording too.
 - **Check the inputs first.** Several apparent mismatches came from a curly apostrophe that the 3.2.1
   app had already replaced.
+- **Recorded steps in BF16 prove little about another GPU.** An A16 matched 243 of 251 dispatches and no take. Compare a kernel in FP32, and
+  let a take run.
+- **Fast math belongs to one compiler.** Write the order out before another GPU runs the kernel.
 - **Fresh takes are cheap.** The signed CLI makes a short reading in about 3 seconds, so test a new part
   with seeds fixed in advance instead of only the takes used to build it.
 - **No research corpus is needed.** The signed 3.2.1 CLI, its saved takes and the recorder are enough.

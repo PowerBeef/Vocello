@@ -32,12 +32,12 @@ METAL_FUNC float exact_between(float low, float high, uint i) {
         const float given[] = {
             metal::fast::exp2(power), metal::fast::exp(power), metal::precise::exp(power), metal::precise::sin(angle),
             metal::precise::cos(angle), metal::fast::sin(angle), metal::fast::cos(angle), metal::precise::tanh(curve),
-            metal::precise::log(size), metal::fast::pow(base, exponent)};
+            metal::precise::log(size), metal::fast::pow(base, exponent), metal::fast::divide(exponent, size)};
         const float portable[] = {
             exact_portable_exp2(power), exact_portable_exp(power), exact_portable_precise_exp(power), exact_portable_precise_sin(angle),
             exact_portable_cos(angle), exact_portable_sin(angle), exact_portable_cos(angle), exact_portable_tanh(curve),
-            exact_portable_log(size), exact_portable_pow(base, exponent)};
-        for (short f = 0; f < 10; f++) { count += uint2(as_type<uint>(given[f]) != as_type<uint>(portable[f]), 1); }
+            exact_portable_log(size), exact_portable_pow(base, exponent), exact_portable_quotient(exponent, size)};
+        for (short f = 0; f < 11; f++) { count += uint2(as_type<uint>(given[f]) != as_type<uint>(portable[f]), 1); }
     }
     metal::atomic_fetch_add_explicit(&counts[0], count.x, metal::memory_order_relaxed);
     metal::atomic_fetch_add_explicit(&counts[1], count.y, metal::memory_order_relaxed);

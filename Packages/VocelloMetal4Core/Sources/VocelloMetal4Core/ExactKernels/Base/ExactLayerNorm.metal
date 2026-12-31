@@ -1,3 +1,7 @@
-// Layer normalisation. MLX ships this file precompiled with fast math.
-#pragma METAL fp math_mode(fast)
-#include "../Upstream/layer_norm.metal"
+// Layer normalisation.
+#pragma METAL fp math_mode(safe)
+#pragma METAL fp contract(off)
+#include "../ExactLayerNorm.h"
+
+// clang-format off
+instantiate_kernel("layer_normfloat32", layer_norm_single_row, float)

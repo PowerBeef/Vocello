@@ -105,7 +105,7 @@ without them, and with the maths functions of `ExactMaths.h`. No other GPU has r
 compare with 3.2.1.
 
 The full local synthetic lane requires every test to pass. The independent
-`config/metal4-synthetic-tests.json` roster currently lists 30 CPU and 132
+`config/metal4-synthetic-tests.json` roster currently lists 30 CPU and 133
 hardware-dependent cases. Review it whenever tests move, change names or gain a
 hardware requirement. Full results and replacement receipts must match the entire
 roster. No CPU skip qualifies for hardware fallback. Focused methods must appear

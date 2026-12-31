@@ -65,6 +65,9 @@ load it and contain both shader bundles.
   them with the bits of the M6 in arithmetic that all GPUs share. It renames the calls in MLX's files, so include it after `utils.h` and
   before the others. `ExactMathsTables.h` is generated. A first check (`ExactCheckMaths.metal`) compares the GPU's own functions with these when `ExactKernelLibrary`
   opens. If one result differs, all kernels take the portable functions, and the accelerators stay out. `Metal4Runtime.allowsGPUMaths` does the same for a comparison.
+- **Fast math.** MLX compiled its norms, rotary step and vector attention with fast math, where each compiler picks the order of a sum and the way to
+  divide. `ExactVectorAttention.h`, `ExactLayerNorm.h` and `ExactRotary.h` are MLX's kernels in strict math with the order of the M6 written out, and only
+  the variants that the engine runs. `exact_quotient` is the division. Of `Base` only `ExactSearch.metal` keeps the fast pragma, because it compares and calculates nothing.
 - **Compilers of older GPUs.** An M6 accepts code that the compilers for M1 and M2 refuse, such as a structure with BF16
   vectors in threadgroup memory. `testCompilersOfOlderGPUsAcceptEveryKernel` compiles `Base` for M1 to M4 and for
   iPhones before the A19 with Apple's `metal-tt` and asks for as many threads in a group as the test's GPU allows. It runs nothing there.
@@ -75,8 +78,8 @@ load it and contain both shader bundles.
 - **Long prompts.** `ExactTalker` sends a prompt of more than 128 rows in several submissions, each with a part of the layers.
   The system stops GPU work that runs too long, and an older GPU is slower than the M6. Between two of them a cancelled take ends.
 - Both bundles need safe math with fast FP32 functions. A joined kernel must keep every rounding of
-  MLX's separate operations, in BF16 and in FP32, and the order of their additions. MLX compiled its norms, rotary
-  step and vector attention with fast math, where the compiler picks that order, so they are never joined.
+  MLX's separate operations, in BF16 and in FP32, and the order of their additions. The norms, the rotary
+  step and the vector attention stay separate.
 - `ExactJoined.swift` runs the decoder's convolutions and upsamplings and the watermark's upsamplings in such kernels
   (`ExactDecoder.metal`, `ExactUpsampling.metal`, `ExactDecoderAccelerator.metal`). They also add the bias and the signal and compute the
   activation that the next layer reads. They take the filters in the order of the model file, so the decoder copies

@@ -81,6 +81,7 @@
     "ExactKernelTests/testSpeakerEncoderRefusesWeightsOfAnotherType",
     "ExactKernelTests/testSpeechDecodesBesideItsFrames",
     "ExactKernelTests/testSpeechEncoderFollowsTheProductEngine",
+    "ExactKernelTests/testStrictKernelsGiveTheDigitsOfFastMath",
     "ExactKernelTests/testSynthesizerAnalysesAVoiceAs321Did",
     "ExactKernelTests/testSynthesizerRefusesWhatItCannotReproduce",
     "ExactKernelTests/testSynthesizerSpeaksAsItsPartsDo",

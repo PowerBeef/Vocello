@@ -29,18 +29,21 @@ connect the iPhone app as well and to measure it there. Later that day they had 
 samples differ, and want to lower the minimum iPhone in the next iOS release. The minimum has not changed. They then asked for the
 fix, which that phone has confirmed.
 
-- **iPhone 14 Pro.** On December 31 a rented one (A16, iOS 27.0) gave the samples of signed 3.2.1 in **16 of 16 takes**, 5,239,680 samples, with the
-  kernels of `16eca5a9`. Every code and every row of the Talker's cache was the same as on the M6, and so were 12 of 12 maths functions for every FP32 input,
-  29 of 29 cases of the strict kernels and 251 of 251 recorded dispatches. The takes are Built-in Voices in ten languages, one with a delivery
-  and one without streaming. Voice Design, Voice Cloning and long texts have not been compared there. The A16 is still not a supported chip.
+- **iPhone 14 Pro.** On December 31 a rented one (A16, iOS 27.0) gave the samples of signed 3.2.1 in **41 of 41 takes**, 15,789,600 samples, with the
+  kernels of `16eca5a9`: 18 with Built-in Voices, 13 with Voice Design and 10 with Voice Cloning. They cover ten languages in the first two modes and
+  eight in the third, a long text in each mode, takes without streaming, and voices with and without a transcript. Every code and every row of the Talker's
+  cache was the same as on the M6, and so were 12 of 12 maths functions for every FP32 input, 29 of 29 cases of the strict kernels and 251 of 251 recorded
+  dispatches. The segments of the long texts were sent one by one, so the app's own planning was not part of it, and neither were saved voices.
+  The A16 is still not a supported chip.
 - **What it needed.** The three runs of December 30 gave 0 of 16. The GPU's own `exp`, `sin`, `cos`, `log`, `tanh` and `pow` have other last bits there, and
   MLX ships its vector attention, norms and rotary step with fast math, where each compiler picks the order of a sum and the way to divide.
   The engine now has portable maths functions, which its start check chose on the A16 by itself, and these kernels in strict math with the order of the
   M6 written out. A GPU that already gives these bits keeps its own functions and accelerators. On this Mac the CLI gave the
   samples of signed 3.2.1 in 196 of 196 recordings, 72,504,557 samples, forced to use the portable functions and also with nothing set, and `compare-release` passed
   on `16eca5a9` with 22 of 22 delivered pairs. See the [plan](reference/claude-takeover-plan.md#maths-functions-of-older-gpus). Evidence:
-  `r400-10-farm-dec30-01` (all four runs), `r400-10-strict-dec30-01` and `r400-10-maths-dec30-01`.
-- **Speed on the A16.** About 1.45 seconds of work for each second of speech and 129 to 169 MB. AWS signs the app
+  `r400-10-farm-dec30-01` (the first four runs), `r400-10-modes-dec31-01` (the other modes), `r400-10-strict-dec30-01` and `r400-10-maths-dec30-01`.
+- **Speed on the A16.** About 1.45 seconds of work for each second of speech, and 1.8 for Voice Cloning, whose prompt holds the voice sample.
+  After a take the app held 129 to 193 MB with about 2.9 GB left. In 11 minutes of speaking the phone went from nominal to fair heat. AWS signs the app
   again without its raised memory limit, so speed and memory are exploratory.
 - **Still open from the iPhone app.** Correct the comments
   in `IOSMemorySnapshot.swift` and `IOSAppBootstrap.swift` that still give the memory peak of the first Metal 4 path.
@@ -82,8 +85,7 @@ fix, which that phone has confirmed.
   run it. Apple's compiler counts M1 and M2 to the same design as the A16. Six takes of the Mac app were
   compared. Each language has few readings. Speed, memory and energy are measured on this Mac and
   that iPhone only.
-- **Next.** Compare Voice Design and Voice Cloning on an A16, which needs a new yes for the rented phone, and a
-  real M1 or M2. For a lower minimum iPhone see the [eligibility rules](reference/ios-device-testing.md#hardware-eligibility-for-the-lower-floor-experiment). The [plan](reference/claude-takeover-plan.md#maths-functions-of-older-gpus) has the steps.
+- **Next.** Compare a real M1 or M2. For a lower minimum iPhone see the [eligibility rules](reference/ios-device-testing.md#hardware-eligibility-for-the-lower-floor-experiment). The [plan](reference/claude-takeover-plan.md#maths-functions-of-older-gpus) has the steps.
 - **Decision the maintainer still holds.** When 4.0 is released.
 - **Cost.** Through the finished CLI on this Mac, against signed 3.2.1: 22 to 23 percent less time (RTF 0.218 to 0.220), a
   quarter less GPU energy, the first audio 24 to 45 percent sooner, and at the peak of a warm take 174 to 188 MiB instead of

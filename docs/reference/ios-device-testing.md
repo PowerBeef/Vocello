@@ -161,8 +161,8 @@ Distribution still requires `arm64` and `iphone-performance-gaming-tier`.
 offers no exact A16 and memory filter. App updates can only keep or relax these
 requirements. Replacing the gaming tier with `metal` or the A12 performance
 key would also admit families that cannot execute Metal 4. A successful
-experiment on a single A16 phone cannot justify that change. On December 31, 2026 a rented iPhone 14 Pro gave the samples of 3.2.1 in 16 takes
-([details](claude-takeover-plan.md#maths-functions-of-older-gpus)). That run says nothing about these requirements.
+experiment on a single A16 phone cannot justify that change. On December 31, 2026 a rented iPhone 14 Pro gave the samples of 3.2.1 in 41 takes
+([details](claude-takeover-plan.md#maths-functions-of-older-gpus)). That says nothing about these requirements.
 
 The [iOS 26](https://support.apple.com/guide/iphone/iphe3fa5df43/26/ios/26)
 and [iPadOS 26](https://support.apple.com/guide/ipad/ipad213a25b2/26/ipados/26)

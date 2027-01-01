@@ -46,8 +46,7 @@ final class StudioGenerationCoordinator {
 
     /// Metadata for the live-preview dock card, set when a streaming attempt
     /// starts and cleared on any terminal transition. The dock shows the live
-    /// card only while this is non-nil AND the shared player is actually
-    /// streaming audible audio (see `studioGenState`).
+    /// card only while `liveItem(shownBy:)` returns it.
     private(set) var liveItem: IOSStudioLivePreviewItem?
 
     /// Notice for work the foreground exit stopped (PA-15), shown once the user is back.

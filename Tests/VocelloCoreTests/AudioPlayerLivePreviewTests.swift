@@ -281,8 +281,8 @@ final class AudioPlayerLivePreviewTests: XCTestCase {
 
     /// Regression test: live-preview bar progress scales against the text estimate (floored by
     /// generated duration), never steps backward when chunks extend `duration` or when
-    /// `completeStreamingPreview` hands over to a longer final file, releases its morph floor
-    /// once heard time catches up, and clears immediately on a backward `seek(to:)` during drain.
+    /// `completeStreamingPreview` hands over to a longer final file, glides to its true place
+    /// while the audio plays on, and follows a backward `seek(to:)` during the drain at once.
     func testLiveProgressAdvancesMonotonicallyAcrossChunksAndFinalHandoff() async throws {
         let finalWAV = try writeSilentWAV(durationSeconds: 25.0)
         defer { try? FileManager.default.removeItem(at: finalWAV) }
@@ -317,7 +317,7 @@ final class AudioPlayerLivePreviewTests: XCTestCase {
         }
 
         // Complete streaming against a 25.0 s final WAV while live buffers are still draining:
-        // the morph floor holds the bar until heard time catches up, then releases.
+        // the bar keeps its place, then glides to the one under the real length.
         let result = GenerationResult(
             audioPath: finalWAV.path,
             durationSeconds: 25.0,
@@ -332,13 +332,13 @@ final class AudioPlayerLivePreviewTests: XCTestCase {
         )
         XCTAssertEqual(player.playbackProgress.progress, previousProgress, accuracy: 1e-9)
 
-        // Advance past the held floor (heard 3.6 s / 25.0 s = 0.144 > ~0.1255): floor releases.
+        // The bar moves on, though at less than its normal speed.
         graph.advance(1.5)
         player.updatePlaybackProgress()
         XCTAssertGreaterThan(player.playbackProgress.progress, previousProgress + 0.01)
 
         // Re-verify backward seek during the post-completion live-buffer drain window: reset a
-        // fresh session whose morph floor is active and seek backward to 5%.
+        // fresh session whose bar still glides and seek backward to 5%.
         let secondOperationID = UUID()
         let secondGenerationID = UUID()
         player.beginGenerationPlayback(operationID: secondOperationID, mode: .custom)
@@ -390,7 +390,7 @@ final class AudioPlayerLivePreviewTests: XCTestCase {
         XCTAssertEqual(player.playbackProgress.progress, heldBeforeSeek, accuracy: 1e-9)
 
         // Seeking backward to 5% while live buffers are still queued switches to the final file
-        // without re-arming the pre-seek morph floor. Because autoPlay starts the real
+        // with the bar at that exact place. Because autoPlay starts the real
         // AVAudioPlayer immediately, allow bounded forward advancement (e.g. under TSan).
         player.seek(to: 0.05)
         XCTAssertGreaterThanOrEqual(player.playbackProgress.progress, 0.05 - 1e-3)
@@ -400,6 +400,236 @@ final class AudioPlayerLivePreviewTests: XCTestCase {
         player.stop()
         XCTAssertEqual(player.currentTime, 0, accuracy: 1e-9)
         XCTAssertEqual(player.playbackProgress.progress, 0, accuracy: 1e-9)
+    }
+
+    private func completeTake(at url: URL, durationSeconds: TimeInterval) {
+        player.completeStreamingPreview(
+            result: GenerationResult(
+                audioPath: url.path,
+                durationSeconds: durationSeconds,
+                streamSessionDirectory: nil,
+                usedStreaming: true
+            ),
+            title: "take",
+            shouldAutoPlay: true,
+            playbackOperationID: operationID
+        )
+    }
+
+    private func liveItem(generationID: UUID?) -> IOSStudioLivePreviewItem {
+        IOSStudioLivePreviewItem(
+            voiceName: "Aiden",
+            modeLabel: "Built-in Voice",
+            mode: .custom,
+            transcript: "take",
+            waveformSeed: 7,
+            estimatedAudioDuration: 2,
+            generationID: generationID
+        )
+    }
+
+    /// A take heard to its end stays at its end when its file takes over, like a file that played
+    /// out. The position used to jump back to 0:00. Play starts the take over.
+    func testAPreviewHeardToItsEndRestsThereAndPlayStartsItOver() async throws {
+        let delivered = await deliverChunksUntilPlaying()
+        let length = Double(delivered) * Self.chunkSeconds
+        let finalWAV = try writeSilentWAV(durationSeconds: length)
+        defer { try? FileManager.default.removeItem(at: finalWAV) }
+        let graph = try XCTUnwrap(graphs.last)
+        graph.advance(length / 2)
+        player.updatePlaybackProgress()
+        completeTake(at: finalWAV, durationSeconds: length)
+        XCTAssertTrue(player.isLiveStream, "the preview plays on")
+
+        for _ in 0..<delivered { graph.playOldestChunk(seconds: Self.chunkSeconds) }
+        await settle { !player.isLiveStream }
+        XCTAssertFalse(player.isLiveStream)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertEqual(player.currentTime, length, accuracy: 1e-3)
+        XCTAssertEqual(player.playbackProgress.progress, 1, accuracy: 1e-3)
+
+        player.play()
+        // A Mac without a sound output refuses to play, and says so.
+        XCTAssertTrue(player.isPlaying || player.playbackError == .couldNotStart)
+        if player.isPlaying {
+            XCTAssertLessThan(player.currentTime, 0.5, "Play starts a finished take over")
+            XCTAssertLessThan(player.playbackProgress.progress, 0.5)
+        }
+        player.stop()
+    }
+
+    /// Pause can land between a line's last sample and the word that it was heard. The line then
+    /// rests at its end, and the lines behind it still wait for Play.
+    func testALinePausedAfterItsLastSampleKeepsTheLinesBehindIt() async throws {
+        let delivered = await deliverChunksUntilPlaying()
+        let length = Double(delivered) * Self.chunkSeconds
+        let file = try writeSilentWAV(durationSeconds: length)
+        defer { try? FileManager.default.removeItem(at: file) }
+        completeTake(at: file, durationSeconds: length)
+        await announceLine(UUID())
+        let graph = try XCTUnwrap(graphs.last)
+        for _ in 0..<delivered { graph.playOldestChunk(seconds: Self.chunkSeconds) }
+        player.pause()
+        await settle { !player.isLiveStream }
+        XCTAssertEqual(player.currentFilePath, file.path)
+        XCTAssertEqual(player.currentTime, length, accuracy: 1e-3)
+
+        await announceLine(UUID())
+        XCTAssertEqual(player.currentFilePath, file.path, "a later line must not push out the waiting one")
+        XCTAssertFalse(player.isLiveStream)
+        player.dismiss()
+    }
+
+    /// The next line of the operation: announced, and its first audio delivered.
+    private func announceLine(_ id: UUID) async {
+        player.prepareStreamingPreview(
+            title: "line", shouldAutoPlay: true, generationID: id, playbackOperationID: operationID
+        )
+        post([Int16](repeating: 0, count: Self.chunkFrames), at: 0, of: id)
+        for _ in 0..<20 { await Task.yield() }
+    }
+
+    /// The playhead moves calmly while the engine works, and smoothly once nothing is generated.
+    func testThePlayheadTicksSlowlyOnlyWhileAudioIsGenerated() async throws {
+        let delivered = await deliverChunksUntilPlaying()
+        let length = Double(delivered) * Self.chunkSeconds
+        let file = try writeSilentWAV(durationSeconds: length)
+        defer { try? FileManager.default.removeItem(at: file) }
+        XCTAssertEqual(player.desiredTimerInterval, 1.0 / 3.0)
+        completeTake(at: file, durationSeconds: length)
+        XCTAssertTrue(player.isLiveStream)
+        XCTAssertEqual(player.desiredTimerInterval, 0.1)
+        player.setLivePreviewEstimate(LivePreviewEstimate(text: "The next take has been submitted."))
+        XCTAssertEqual(player.desiredTimerInterval, 1.0 / 3.0)
+        player.setLivePreviewEstimate(nil)
+        XCTAssertEqual(player.desiredTimerInterval, 0.1)
+        await announceLine(UUID())
+        XCTAssertEqual(player.desiredTimerInterval, 1.0 / 3.0, "the next line waits")
+        player.dismiss()
+    }
+
+    /// The real waveform and length arrive together when the take is finished, not at its last sample.
+    func testTheFinalWaveformArrivesWhileThePreviewStillPlays() async throws {
+        let delivered = await deliverChunksUntilPlaying()
+        let length = Double(delivered) * Self.chunkSeconds
+        let finalWAV = try writeSilentWAV(durationSeconds: length)
+        defer { try? FileManager.default.removeItem(at: finalWAV) }
+        XCTAssertTrue(player.waveformSamples.isEmpty)
+        XCTAssertEqual(player.durationDisplay, .live)
+
+        completeTake(at: finalWAV, durationSeconds: length)
+        XCTAssertEqual(player.durationDisplay, .time(AudioPlayerViewModel.formatTime(length)))
+        for _ in 0..<200 where player.waveformSamples.isEmpty {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertFalse(player.waveformSamples.isEmpty)
+        XCTAssertTrue(player.isLiveStream, "the preview still plays")
+        player.dismiss()
+        XCTAssertTrue(player.waveformSamples.isEmpty)
+    }
+
+    /// Studio went back to its generating bar between a preview that had become the final file and
+    /// the saved take: with Auto-play off, and for a take too short to start its preview.
+    func testStudioKeepsThePreviewCardWhileTheTakeIsSaved() async throws {
+        let coordinator = StudioGenerationCoordinator(mode: .custom)
+        let attempt = try XCTUnwrap(coordinator.start(live: liveItem(generationID: generationID)))
+        XCTAssertNil(coordinator.liveItem(shownBy: player), "nothing to show before the first audio")
+        player.pause()
+        await deliverChunk()
+        XCTAssertEqual(coordinator.liveItem(shownBy: player)?.generationID, generationID)
+
+        let finalWAV = try writeSilentWAV(durationSeconds: Self.chunkSeconds)
+        defer { try? FileManager.default.removeItem(at: finalWAV) }
+        completeTake(at: finalWAV, durationSeconds: Self.chunkSeconds)
+        XCTAssertFalse(player.isLiveStream, "the file took over at once")
+        XCTAssertEqual(
+            coordinator.liveItem(shownBy: player)?.generationID, generationID,
+            "the card stays while the take is being saved"
+        )
+        XCTAssertTrue(coordinator.finish(attempt: attempt))
+        XCTAssertNil(coordinator.liveItem(shownBy: player))
+
+        // The finished take is still loaded when the next one starts: its card does not come back.
+        XCTAssertNotNil(coordinator.start(live: liveItem(generationID: UUID())))
+        XCTAssertNil(coordinator.liveItem(shownBy: player))
+        // Nor for a part of a batch or a long project, which has no ID of its own.
+        XCTAssertFalse(player.presentsPreview(of: nil))
+
+        player.dismiss()
+        XCTAssertFalse(player.presentsPreview(of: generationID))
+    }
+
+    /// A finished take can still play on when the next one is submitted. It is not the next one's preview.
+    func testAnEarlierPreviewIsNotShownAsTheNextTake() async throws {
+        let delivered = await deliverChunksUntilPlaying()
+        let length = Double(delivered) * Self.chunkSeconds
+        let file = try writeSilentWAV(durationSeconds: length)
+        defer { try? FileManager.default.removeItem(at: file) }
+        completeTake(at: file, durationSeconds: length)
+        XCTAssertTrue(player.isLiveStream)
+        XCTAssertTrue(player.presentsPreview(of: generationID))
+
+        let coordinator = StudioGenerationCoordinator(mode: .custom)
+        XCTAssertNotNil(coordinator.start(live: liveItem(generationID: UUID())))
+        XCTAssertNil(coordinator.liveItem(shownBy: player))
+        player.dismiss()
+    }
+
+    /// The forecast and the real length differ: the bar neither jumps nor stops at the change.
+    func testTheBarMovesEvenlyAcrossTheChangeToTheRealLength() async throws {
+        let finalWAV = try writeSilentWAV(durationSeconds: 25)
+        defer { try? FileManager.default.removeItem(at: finalWAV) }
+        _ = await deliverChunksUntilPlaying()
+        for _ in 0..<8 { await deliverChunk() }
+        let graph = try XCTUnwrap(graphs.last)
+        graph.advance(3)
+        player.updatePlaybackProgress()
+        var previous = player.playbackProgress.progress
+        XCTAssertGreaterThan(previous, 3.0 / 25, "the short forecast put the bar ahead")
+
+        completeTake(at: finalWAV, durationSeconds: 25)
+        XCTAssertEqual(player.playbackProgress.progress, previous, accuracy: 1e-9)
+        for _ in 0..<30 {
+            graph.advance(0.25)
+            player.updatePlaybackProgress()
+            let now = player.playbackProgress.progress
+            XCTAssertGreaterThan(now, previous, "the bar used to stand still until the audio caught up")
+            XCTAssertLessThanOrEqual(now - previous, 1.5 * 0.25 / 25 + 1e-9)
+            previous = now
+        }
+    }
+
+    /// The engine says that the stream has ended before the file is ready. The length is known from there on.
+    func testTheEndOfTheStreamGivesTheLengthWithoutMovingTheBar() async throws {
+        let take = try await stream(seconds: 12, forecast: 20, work: 0.4, chunk: 0.32, clock: makeTimedPlayer())
+        player.updatePlaybackProgress()
+        let shown = player.playbackProgress.progress
+        XCTAssertGreaterThan(shown, 0)
+        XCTAssertLessThan(shown, player.currentTime / 12, "the long forecast holds the bar back")
+        XCTAssertTrue(player.playbackProgress.isLiveStreaming)
+
+        postStreamEnd(of: take.id)
+        XCTAssertFalse(player.playbackProgress.isLiveStreaming)
+        XCTAssertEqual(player.playbackProgress.progress, shown, accuracy: 1e-9)
+        await playOn(take.graph) { !player.isPlaying }
+        XCTAssertEqual(player.playbackProgress.progress, 1, accuracy: 1e-3)
+        player.dismiss()
+    }
+
+    /// A waiting line whose stream has ended starts with its real length.
+    func testAPromotedLineWhoseStreamEndedKnowsItsLength() async throws {
+        let delivered = await deliverChunksUntilPlaying()
+        let next = UUID()
+        await announceLine(next)
+        postStreamEnd(of: next)
+        let graph = try XCTUnwrap(graphs.last)
+        XCTAssertTrue(player.playbackProgress.isLiveStreaming)
+        for _ in 0..<delivered { graph.playOldestChunk(seconds: Self.chunkSeconds) }
+        await settle { !player.playbackProgress.isLiveStreaming }
+        XCTAssertTrue(player.isLiveStream, "the waiting line took over")
+        XCTAssertFalse(player.playbackProgress.isLiveStreaming)
+        XCTAssertEqual(player.duration, Self.chunkSeconds, accuracy: 1e-3)
+        player.dismiss()
     }
 
     /// R321-03: calling `updatePlaybackProgress()` while the heard playhead has not moved
@@ -800,7 +1030,11 @@ final class AudioPlayerLivePreviewTests: XCTestCase {
             XCTAssertEqual(
                 player.isPlaying || player.playbackError == .couldNotStart, request == .play, "\(request)"
             )
-            XCTAssertLessThan(player.currentTime, 1, "\(request)")
+            if request == .play {
+                XCTAssertLessThan(player.currentTime, 1, "the take starts over")
+            } else {
+                XCTAssertEqual(player.currentTime, 4, accuracy: 0.01, "\(request): a heard take rests at its end")
+            }
             player.stop()
         }
     }

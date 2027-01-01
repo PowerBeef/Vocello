@@ -59,7 +59,8 @@ enum MacStudioSingleTakeRunner {
             mode: plan.request.mode,
             transcript: plan.request.text,
             waveformSeed: plan.waveformSeed,
-            estimatedAudioDuration: estimatedAudioDuration
+            estimatedAudioDuration: estimatedAudioDuration,
+            generationID: plan.generationID
         )) else { return false }
 
         let task = Task { @MainActor in

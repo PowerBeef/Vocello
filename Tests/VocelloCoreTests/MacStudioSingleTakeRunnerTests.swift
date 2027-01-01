@@ -45,7 +45,8 @@ final class MacStudioSingleTakeRunnerTests: XCTestCase {
             mode: .custom,
             transcript: plan.request.text,
             waveformSeed: 41,
-            estimatedAudioDuration: 4
+            estimatedAudioDuration: 4,
+            generationID: plan.generationID
         ), "The live card carries the plan's identity so the final card keeps its shape")
 
         engine.finishGeneration(.success(engine.result))

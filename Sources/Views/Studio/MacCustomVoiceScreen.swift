@@ -85,14 +85,7 @@ struct MacCustomVoiceScreen: View {
 
     private var studioGenState: MacStudioGenState {
         if coordinator.isGenerating {
-            // The live card appears once the shared player is actually
-            // streaming audible audio; the compact bar covers prepare/buffering.
-            if audioPlayer.isLiveStream,
-               audioPlayer.activeGeneratePreviewVisibilityState == .ready,
-               let live = coordinator.liveItem {
-                return .live(live)
-            }
-            return .generating
+            return coordinator.liveItem(shownBy: audioPlayer).map { .live($0) } ?? .generating
         }
         if let output = coordinator.lastCompletedOutput { return .complete(output) }
         return .idle

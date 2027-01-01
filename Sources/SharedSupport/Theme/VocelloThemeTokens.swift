@@ -194,6 +194,7 @@ enum VocelloTheme {
         static let disclosure = Animation.easeOut(duration: 0.12)
         static let floatingPanel = Animation.spring(response: 0.30, dampingFraction: 0.84, blendDuration: 0.12)
         static let modeCrossfade = Animation.easeInOut(duration: 0.18)
+        static let waveformMorph = Animation.easeInOut(duration: 0.35)
     }
 
     enum Branding {

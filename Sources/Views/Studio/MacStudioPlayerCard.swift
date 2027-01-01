@@ -123,8 +123,10 @@ struct MacStudioPlayerCard: View {
 
     /// Reading or dismissing an old result must not affect another playing take.
     private var ownsAudio: Bool {
-        if let item = phase.completedItem { return audioPlayer.currentFilePath == item.audioURL.path }
-        return audioPlayer.isLiveStream
+        switch phase {
+        case .live(let item): audioPlayer.presentsPreview(of: item.generationID)
+        case .complete(let item): audioPlayer.currentFilePath == item.audioURL.path
+        }
     }
 
     /// The player's failure for this card's audio, in the interface language.
@@ -318,6 +320,7 @@ private struct MacStudioWaveformRow: View {
             }
             .macControlHeight(.icon)
             .opacity(audioPlayer.canSeek ? 1.0 : 0.8)
+            .appAnimation(MacTheme.Motion.waveformMorph, value: audioPlayer.canSeek)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(MacInterfaceText.playerPosition)
             .accessibilityValue(percentValue)
@@ -334,8 +337,10 @@ private struct MacStudioWaveformRow: View {
             Text(audioPlayer.durationDisplay.macText)
                 .macType(.counter)
                 .foregroundStyle(MacTheme.Text.secondary)
+                .contentTransition(.opacity)
                 .frame(width: 34, alignment: .trailing)
                 .lineLimit(1)
+                .appAnimation(MacTheme.Motion.waveformMorph, value: audioPlayer.durationDisplay)
         }
     }
 }

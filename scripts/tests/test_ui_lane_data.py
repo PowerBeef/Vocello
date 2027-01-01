@@ -93,6 +93,7 @@ class RunMetadataTests(LaneDataCase):
             ("macos", "design-reuse", "focused-smoke", ["design", "clone"]),
             ("macos", "clone-reference", "focused-smoke", ["clone"]),
             ("macos", "line-batch", "focused-smoke", ["custom"]),
+            ("macos", "preview-switch", "focused-smoke", ["custom"]),
             ("macos", "saved-voices-states", "focused-smoke", []),
             ("macos", "model-update", "focused-smoke", []),
             ("ios", "background-warmup", "focused-smoke", ["clone", "custom"]),

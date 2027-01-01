@@ -101,7 +101,7 @@ actual available width cannot fit them.
 | Readiness | `customVoice_readiness` (value "Ready" or "Waiting"), one caption after the mode label in the meta line, where the phone puts it |
 | Generate CTA | `textInput_generateButton`; error bar `textInput_generationError` retries |
 | Generating | `textInput_generatingBar` with `textInput_cancelButton`; once audio streams, the player card `studio_livePreview_card` carries the same cancel |
-| Live preview | `studio_livePreview_card`, with `studio_livePreview_playPause`, `studio_livePreview_scrubber`, `studio_livePreview_badge` and `textInput_cancelButton` |
+| Live preview | `studio_livePreview_card`, with `studio_livePreview_playPause`, `studio_livePreview_scrubber`, `studio_livePreview_badge` and `textInput_cancelButton`. It stays until the completed take replaces it in place |
 | Completed take | `studio_inlinePlayer_generation_<id>` carries the inline waveform, `studio_inlinePlayer_playPause`, `studio_inlinePlayer_scrubber`, `studio_inlinePlayer_retry`, `studio_inlinePlayer_saveAs`, `studio_inlinePlayer_reveal` and `studio_inlinePlayer_dismiss` (confirmed by `studio_inlinePlayer_dismissConfirm`). All three modes suppress duplicate sidebar transport while their displayed take owns audio. |
 | Batch | `textInput_batchButton` line-by-line toggle (grey off, tinted and selected on; Generate opens the matching workflow) |
 | Pinned seed chip | `textInput_seedPinChip` while a seed is pinned (DP-15); its confirmation's `textInput_seedUnpin` clears it back to fresh-seed-per-take. Shared across all three modes |
@@ -390,7 +390,7 @@ owns each lane's journeys, flags and evidence:
 | Lane | Purpose |
 |------|---------|
 | `scripts/macos_test.sh test` | Core and runtime tests; no UI driving |
-| `scripts/ui_test.sh macos smoke` | Seventeen journeys, `test00`–`test16` in `VocelloMacSmokeUITests` and its `+Acceptance` extension, with named window captures and failure evidence. Use `--scenario design-reuse` to save a Design take, relaunch and use it for Clone. |
+| `scripts/ui_test.sh macos smoke` | Eighteen journeys, `test00`–`test17` in `VocelloMacSmokeUITests` and its `+Acceptance` extension, with named window captures and failure evidence. Use `--scenario design-reuse` to save a Design take, relaunch and use it for Clone. |
 | `scripts/ui_test.sh macos localization` | `test01` with the ten-language walk |
 | `scripts/ui_test.sh macos benchmark` | UI-driven generation matrix plus merged telemetry proof |
 | `scripts/ui_test.sh macos perf` | Twelve frame-health scenarios (`VocelloMacPerfUITests`) against ceilings that warn unless `config/ui-perf-thresholds.json` enforces the scenario |

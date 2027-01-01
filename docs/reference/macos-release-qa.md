@@ -74,7 +74,7 @@ release-readiness and artifact checks.
    If the visible Settings state is incomplete, run `scripts/macos_test.sh models ensure` only as
    an explicit repair/bootstrap action, then start a fresh smoke run.
    XCUITest is the only UI evidence and targets its configured native test host; what it cannot
-   drive is the maintainer's, by hand. What smoke's seventeen
+   drive is the maintainer's, by hand. What smoke's eighteen
    journeys and the 29-take benchmark prove is in
    [`macos-testing.md`](macos-testing.md#explicit-xcuitest-lanes). Both lanes fail on a new crash.
    On PASS, the benchmark publishes one compact `ui-generation` record; raw `.xcresult`,

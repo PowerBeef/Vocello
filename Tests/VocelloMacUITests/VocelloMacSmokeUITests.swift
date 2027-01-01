@@ -950,7 +950,7 @@ final class VocelloMacSmokeUITests: VocelloMacUITestCase {
     }
 
     /// Parses elapsed seconds from `"0:02 / Live"` or `"0:02"`.
-    private static func parsedElapsedSeconds(_ rawValue: Any?) -> Int? {
+    static func parsedElapsedSeconds(_ rawValue: Any?) -> Int? {
         guard let text = rawValue as? String else { return nil }
         let prefix = text.split(separator: "/", maxSplits: 1).first.map(String.init) ?? text
         let parts = prefix.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ":")

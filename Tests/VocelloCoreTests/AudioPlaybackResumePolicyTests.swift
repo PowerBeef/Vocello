@@ -535,7 +535,7 @@ final class LivePreviewFinalHandoffTests: XCTestCase {
             LivePreviewFinalHandoff.resolve(
                 heardLivePreview: true, currentTime: 3, previewDuration: 10, duration: 10, autoPlayEnabled: true
             ),
-            LivePreviewFinalHandoff(preserveCurrentTime: 0, shouldAutoPlay: false)
+            LivePreviewFinalHandoff(preserveCurrentTime: 0, shouldAutoPlay: false, restsAtEnd: true)
         )
     }
 
@@ -551,7 +551,7 @@ final class LivePreviewFinalHandoffTests: XCTestCase {
             LivePreviewFinalHandoff.resolve(
                 heardLivePreview: true, currentTime: 9.95, previewDuration: 9.95, duration: 10, autoPlayEnabled: false
             ),
-            LivePreviewFinalHandoff(preserveCurrentTime: 0, shouldAutoPlay: false),
+            LivePreviewFinalHandoff(preserveCurrentTime: 0, shouldAutoPlay: false, restsAtEnd: true),
             "a take held at its end starts over on Play"
         )
     }
@@ -563,6 +563,47 @@ final class LivePreviewFinalHandoffTests: XCTestCase {
             ),
             LivePreviewFinalHandoff(preserveCurrentTime: 4, shouldAutoPlay: true)
         )
+    }
+}
+
+/// The bar between the forecast length of a preview and the real one.
+final class PlaybackProgressGlideTests: XCTestCase {
+    /// Every 10 ms from the moment the real length is known to the end.
+    private func bar(from shown: Double, at time: TimeInterval, duration: TimeInterval) -> [Double] {
+        let glide = PlaybackProgressGlide(from: shown, at: time, duration: duration)
+        return stride(from: time, through: duration, by: 0.01).map { now in
+            now / duration + (glide?.offset(at: now) ?? 0)
+        }
+    }
+
+    func testTheBarNeverJumpsStopsOrStepsBack() throws {
+        // Forecast too short, too long, far too short near the end, and right.
+        for (shown, time, duration) in [(0.5, 5.0, 14.0), (0.25, 5.0, 14.0), (0.9, 9.0, 12.0), (0.05, 1.0, 20.0)] {
+            let positions = bar(from: shown, at: time, duration: duration)
+            XCTAssertEqual(try XCTUnwrap(positions.first), shown, accuracy: 1e-9, "the bar stays where it was")
+            XCTAssertEqual(try XCTUnwrap(positions.last), 1, accuracy: 2e-3, "and ends with the audio")
+            let normal = 0.01 / duration
+            for (earlier, later) in zip(positions, positions.dropFirst()) {
+                XCTAssertGreaterThan(later, earlier, "\(shown) of \(duration) s")
+                XCTAssertLessThanOrEqual(later - earlier, normal * 1.5 + 1e-9, "\(shown) of \(duration) s")
+            }
+        }
+    }
+
+    func testTheBarReachesItsTruePlaceLongBeforeTheEnd() throws {
+        // 0.5 shown, 5/14 true: 0.143 of 14 s closes at half speed in 4 s.
+        let glide = try XCTUnwrap(PlaybackProgressGlide(from: 0.5, at: 5, duration: 14))
+        XCTAssertTrue(glide.covers(8.9))
+        XCTAssertFalse(glide.covers(9.1))
+        XCTAssertEqual(glide.offset(at: 9.1), 0)
+        XCTAssertFalse(glide.covers(4.9), "a position before the change is exact")
+    }
+
+    func testNothingGlidesWithoutADifferenceOrWithoutAudioLeft() {
+        XCTAssertNil(PlaybackProgressGlide(from: 0, at: 0, duration: 10))
+        XCTAssertNil(PlaybackProgressGlide(from: 0.5, at: 5, duration: 10))
+        XCTAssertNil(PlaybackProgressGlide(from: 0.8, at: 10, duration: 10))
+        XCTAssertNil(PlaybackProgressGlide(from: 0.8, at: 10, duration: 0))
     }
 }
 

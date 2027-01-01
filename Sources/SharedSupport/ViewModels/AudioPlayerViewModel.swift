@@ -53,10 +53,12 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         private(set) var isLiveStreaming = false {
             didSet { reconcileFloor() }
         }
-        /// Monotonic high-water mark while streaming and across the live -> final
-        /// duration handoff so arriving chunks or an actual duration slightly longer
-        /// than the text forecast never step the bar backward.
+        /// Monotonic high-water mark while streaming, so arriving chunks that outgrow
+        /// the text forecast never step the bar backward.
         private var floorProgress: Double = 0
+        /// Carries the bar from its place under the forecast to its place under the
+        /// real length, once that is known.
+        private var glide: PlaybackProgressGlide?
 
         var progress: Double {
             let denominator = isLiveStreaming
@@ -64,58 +66,57 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
                 : duration
             guard denominator > 0 else { return 0 }
             let raw = min(max(currentTime / denominator, 0), 1)
+            if let glide { return min(max(raw + glide.offset(at: currentTime), 0), 1) }
             return max(raw, floorProgress)
         }
 
         func beginLiveStream(estimatedDuration: TimeInterval?) {
             floorProgress = 0
+            glide = nil
             isLiveStreaming = true
             liveEstimatedDuration = estimatedDuration
             duration = 0
             currentTime = 0
         }
 
+        /// The real length replaces the forecast. The bar stays where it is and
+        /// glides to its true place while the audio plays on.
         func concludeLiveEstimate(finalDuration: TimeInterval, currentTime targetCurrentTime: TimeInterval? = nil) {
-            let heldFloor = currentTime > 0 ? progress : 0
-            isLiveStreaming = false
-            liveEstimatedDuration = nil
-            floorProgress = 0
+            let shown = progress
+            resetProgressState()
             duration = finalDuration
             if let targetCurrentTime {
                 currentTime = targetCurrentTime
             }
-            if currentTime > 0 {
-                floorProgress = heldFloor
-                reconcileFloor()
-            }
+            glide = PlaybackProgressGlide(from: shown, at: currentTime, duration: duration)
         }
 
         func resetProgressState() {
             floorProgress = 0
+            glide = nil
             isLiveStreaming = false
             liveEstimatedDuration = nil
         }
 
-        func resetProgressFloor() {
+        /// The listener chose a position: the bar shows exactly that.
+        func showExactPosition() {
             floorProgress = 0
+            glide = nil
         }
 
         private func reconcileFloor() {
             guard currentTime > 0 else {
                 floorProgress = 0
+                glide = nil
                 return
             }
             if isLiveStreaming {
                 let denominator = max(liveEstimatedDuration ?? 0, duration, 0.8)
-                if denominator > 0 {
-                    let raw = min(max(currentTime / denominator, 0), 1)
-                    floorProgress = max(floorProgress, raw)
-                }
-            } else if floorProgress > 0, duration > 0 {
-                let raw = min(max(currentTime / duration, 0), 1)
-                if raw >= floorProgress {
-                    floorProgress = 0
-                }
+                let raw = min(max(currentTime / denominator, 0), 1)
+                floorProgress = max(floorProgress, raw)
+            } else if let glide, !glide.covers(currentTime) {
+                // Spent, so that a replay does not run through it again.
+                self.glide = nil
             }
         }
 
@@ -172,6 +173,8 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
     @ObservationIgnored private(set) var livePreviewPhase: LivePreviewPhase = .idle
     private(set) var playbackPresentationContext: PlaybackPresentationContext = .none
     private(set) var generatePreviewVisibilityState: GeneratePreviewVisibilityState = .hidden
+    /// The take whose live preview became the loaded file, until other audio is loaded.
+    private(set) var settledPreviewID: UUID?
 
     private enum PlaybackMode {
         case none
@@ -329,6 +332,17 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
     var durationDisplay: DurationDisplay { isLiveStream && liveFinalFilePath == nil ? .live : .time(playbackProgress.formattedDuration) }
     var activeGeneratePreviewVisibilityState: GeneratePreviewVisibilityState {
         playbackPresentationContext == .generatePreview ? generatePreviewVisibilityState : .hidden
+    }
+
+    /// Whether the player shows the preview of `generationID`: its live stream,
+    /// or the file that stream turned into, which stays on screen while the take
+    /// is still being saved. An earlier take that plays on is not its preview.
+    /// Parts of a batch or a long project have no ID and take any live stream.
+    func presentsPreview(of generationID: UUID?) -> Bool {
+        guard activeGeneratePreviewVisibilityState == .ready else { return false }
+        guard let generationID else { return isLiveStream }
+        return settledPreviewID == generationID
+            || (isLiveStream && liveSessionID == generationID.uuidString)
     }
 
     /// True when the global now-playing rail should be mounted above the studio dock.
@@ -771,7 +785,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
 
         let clampedFraction = max(0, min(1, fraction))
         let targetTime = clampedFraction * duration
-        playbackProgress.resetProgressFloor()
+        playbackProgress.showExactPosition()
 
         if playbackMode == .live, liveFinalFilePath != nil {
             switchToFinalFilePlayback(
@@ -871,7 +885,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         currentTitle = title
         currentFilePath = nil
         playbackProgress.beginLiveStream(estimatedDuration: sessionEstimate?.estimatedAudioDuration)
-        waveformSamples = []
+        clearWaveform()
         playbackError = nil
         isPlaying = false
         isLiveStream = true
@@ -989,6 +1003,9 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
             liveSessionDirectory = streamSessionDirectory
         }
         playbackProgress.concludeLiveEstimate(finalDuration: max(duration, result.durationSeconds))
+        // The file is there while the preview still plays: its waveform takes
+        // over now, together with its length, instead of at the last sample.
+        loadWaveform(of: result.audioPath)
 
         // The stream has ended, so no later audio can bring a better pause.
         livePlayback.releaseAll()
@@ -1224,6 +1241,8 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         guard playbackMode == .live, liveSessionID == sessionID, liveFinalFilePath == nil,
               livePreviewDisabledSessionID != sessionID else { return }
         liveStreamEnded = true
+        // The whole take is here, so its length is known before its file is ready.
+        playbackProgress.concludeLiveEstimate(finalDuration: duration)
         guard livePlayback.queuedCount > 0 else { return }
         playOrBufferLiveAudio()
     }
@@ -1318,7 +1337,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         currentTitle = title
         currentFilePath = nil
         playbackProgress.beginLiveStream(estimatedDuration: sessionEstimate?.estimatedAudioDuration)
-        waveformSamples = []
+        clearWaveform()
         playbackError = nil
         isPlaying = false
         isLiveStream = true
@@ -1367,7 +1386,8 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
             return (livePreviewDisabledSessionID != liveSessionID && livePlayback.queuedCount > 0)
                 || liveFinalFilePath != nil
         case .file:
-            return player != nil && currentTime < duration
+            // A take paused after its last sample still holds the takes behind it.
+            return player != nil && (currentTime < duration || !takeQueue.isEmpty)
         case .none:
             return false
         }
@@ -1545,6 +1565,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         }
         if next.streamEnded {
             liveStreamEnded = true
+            playbackProgress.concludeLiveEstimate(finalDuration: duration)
             livePlayback.releaseAll()
         }
         if let completion = next.completion {
@@ -1605,7 +1626,8 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         if keepsTake {
             switchToFinalFilePlayback(
                 preserveCurrentTime: handoff.preserveCurrentTime,
-                autoPlay: handoff.shouldAutoPlay
+                autoPlay: handoff.shouldAutoPlay,
+                restsAtEnd: handoff.restsAtEnd
             )
             if isPlaying || takeQueue.isEmpty || liveAutoplay.isHeld { return }
         }
@@ -1993,7 +2015,8 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
     private func switchToFinalFilePlayback(
         preserveCurrentTime: TimeInterval,
         autoPlay: Bool,
-        preserveMorphFloor: Bool = true
+        preserveMorphFloor: Bool = true,
+        restsAtEnd: Bool = false
     ) {
         guard let finalFilePath = liveFinalFilePath else { return }
         // Short generations can finish before the live prebuffer threshold is
@@ -2015,6 +2038,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
                 autoPlay: autoPlay,
                 transitionFromLive: true,
                 preserveMorphFloor: preserveMorphFloor,
+                restsAtEnd: restsAtEnd,
                 presentationContext: playbackPresentationContext,
                 playbackTelemetrySessionID: telemetrySessionID
             )
@@ -2053,6 +2077,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
             pendingLivePreviewEstimate = nil
             livePreviewDisabledSessionID = nil
             isLiveStream = false
+            settledPreviewID = nil
             playbackProgress.resetProgressState()
             setLivePreviewPhase(.idle)
             // Discard the audio graph so the next session rebuilds fresh
@@ -2157,6 +2182,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         autoPlay: Bool,
         transitionFromLive: Bool,
         preserveMorphFloor: Bool = true,
+        restsAtEnd: Bool = false,
         presentationContext: PlaybackPresentationContext,
         playbackTelemetrySessionID: String? = nil
     ) throws {
@@ -2180,6 +2206,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
             liveExpectedFrameOffset = nil
             livePreviewDisabledSessionID = nil
             cleanupLiveSessionDirectory()
+            settledPreviewID = liveSessionID.flatMap(UUID.init(uuidString:))
             liveSessionID = nil
             liveSessionDirectory = nil
             liveFinalFilePath = nil
@@ -2200,15 +2227,18 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         currentTitle = title.isEmpty ? url.lastPathComponent : title
         let clampedTime = min(max(preserveCurrentTime, 0), audioPlayer.duration)
         audioPlayer.currentTime = clampedTime
+        // A take heard to its end rests there, as a file does that played to its
+        // end, and Play starts it over.
+        let shownTime = restsAtEnd ? audioPlayer.duration : clampedTime
         if transitionFromLive && preserveMorphFloor {
             playbackProgress.concludeLiveEstimate(
                 finalDuration: audioPlayer.duration,
-                currentTime: clampedTime
+                currentTime: shownTime
             )
         } else {
             playbackProgress.resetProgressState()
             duration = audioPlayer.duration
-            currentTime = clampedTime
+            currentTime = shownTime
         }
         playbackError = nil
         isLiveStream = false
@@ -2216,7 +2246,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         setLivePreviewPhase(.idle)
         playbackPresentationContext = presentationContext
         generatePreviewVisibilityState = presentationContext == .generatePreview ? .ready : .hidden
-        extractWaveform(from: url, loadedPath: filePath)
+        loadWaveform(of: filePath)
 
         if autoPlay {
             attemptFilePlay(playbackTelemetrySessionID: playbackTelemetrySessionID)
@@ -2321,7 +2351,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         playbackProgress.resetProgressState()
         duration = 0
         currentTime = 0
-        waveformSamples = []
+        clearWaveform()
     }
 
     private func markGeneratePreviewReadyIfNeeded() {
@@ -2358,9 +2388,12 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
     /// for the shared GPU, and a 10 Hz playhead redraw over Liquid Glass
     /// measurably inflates the engine's GPU queueing delay on the 8 GB tier.
     /// 3 Hz keeps visible motion during generation; file playback keeps the
-    /// smooth 10 Hz playhead.
-    private var desiredTimerInterval: TimeInterval {
-        playbackMode == .live ? (1.0 / 3.0) : 0.1
+    /// smooth 10 Hz playhead, and so does the preview of a finished take unless
+    /// the next one is already being generated. Not private, for its test.
+    var desiredTimerInterval: TimeInterval {
+        guard playbackMode == .live else { return 0.1 }
+        let generationIsOver = liveFinalFilePath != nil && takeQueue.isEmpty && pendingLivePreviewEstimate == nil
+        return generationIsOver ? 0.1 : 1.0 / 3.0
     }
 
     @ObservationIgnored private var activeTimerInterval: TimeInterval = 0.1
@@ -2442,17 +2475,28 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
 
     // MARK: - Waveform
 
-    /// Reads the loaded file's waveform off the main actor. MAC-17: the bars
-    /// land only while that file is still the loaded one, so a slow read of a
-    /// take the user already left never replaces the current take's waveform.
-    private func extractWaveform(from url: URL, loadedPath: String) {
+    /// The file whose waveform was read or is being read.
+    @ObservationIgnored private var waveformFilePath: String?
+
+    /// Reads the loaded file's waveform off the main actor, once per loaded
+    /// file. MAC-17: the bars land only while that file is still the loaded one,
+    /// so a slow read of a take the user already left never replaces the current
+    /// take's waveform.
+    private func loadWaveform(of path: String) {
+        guard waveformFilePath != path else { return }
+        waveformFilePath = path
         Task.detached { @concurrent [weak self] in
-            let extracted = WaveformService.extractSamples(from: url, targetCount: 120)
+            let extracted = WaveformService.extractSamples(from: URL(fileURLWithPath: path), targetCount: 120)
             await MainActor.run { [weak self] in
-                guard let self, self.currentFilePath == loadedPath else { return }
+                guard let self, self.currentFilePath == path else { return }
                 self.waveformSamples = extracted
             }
         }
+    }
+
+    private func clearWaveform() {
+        waveformFilePath = nil
+        waveformSamples = []
     }
 
     // MARK: - Formatting
@@ -2485,3 +2529,15 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
 /// The long-form runner and its coordinator drive the shared player through
 /// this narrow protocol (PA-19), so `VocelloCoreTests` can run them without it.
 extension AudioPlayerViewModel: IOSLongFormAudioPlayback {}
+
+/// Here because the CLI compiles the coordinator without this player.
+extension StudioGenerationCoordinator {
+    /// The live card of the running attempt, nil while the compact generating bar
+    /// covers preparation. The card stays from the preview's first audio until the
+    /// completed take replaces it, also when the preview has already become the
+    /// final file and only the saving of the take is left.
+    func liveItem(shownBy player: AudioPlayerViewModel) -> IOSStudioLivePreviewItem? {
+        guard isGenerating, let liveItem, player.presentsPreview(of: liveItem.generationID) else { return nil }
+        return liveItem
+    }
+}

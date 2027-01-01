@@ -73,14 +73,7 @@ struct IOSCustomVoiceView: View {
 
     private var studioGenState: IOSStudioGenState {
         if coordinator.isGenerating {
-            // Show the live-preview card once the shared player is actually streaming
-            // audible audio; keep the compact generating bar during prepare/buffering.
-            if audioPlayer.isLiveStream,
-               audioPlayer.activeGeneratePreviewVisibilityState == .ready,
-               let live = coordinator.liveItem {
-                return .live(live)
-            }
-            return .generating
+            return coordinator.liveItem(shownBy: audioPlayer).map { .live($0) } ?? .generating
         }
         if let output = coordinator.lastCompletedOutput { return .complete(output) }
         return .idle
@@ -467,7 +460,8 @@ struct IOSCustomVoiceView: View {
             mode: .custom,
             transcript: promptText,
             waveformSeed: seed,
-            estimatedAudioDuration: LivePreviewEstimate(text: promptText)?.estimatedAudioDuration ?? 0
+            estimatedAudioDuration: LivePreviewEstimate(text: promptText)?.estimatedAudioDuration ?? 0,
+            generationID: generationID
         )) else { return }
 
         let hooks = IOSStudioSingleTakeGenerationHooks(
@@ -594,14 +588,7 @@ struct IOSVoiceDesignView: View {
 
     private var studioGenState: IOSStudioGenState {
         if coordinator.isGenerating {
-            // Show the live-preview card once the shared player is actually streaming
-            // audible audio; keep the compact generating bar during prepare/buffering.
-            if audioPlayer.isLiveStream,
-               audioPlayer.activeGeneratePreviewVisibilityState == .ready,
-               let live = coordinator.liveItem {
-                return .live(live)
-            }
-            return .generating
+            return coordinator.liveItem(shownBy: audioPlayer).map { .live($0) } ?? .generating
         }
         if let output = coordinator.lastCompletedOutput { return .complete(output) }
         return .idle
@@ -1370,7 +1357,8 @@ struct IOSVoiceDesignView: View {
             mode: .design,
             transcript: promptText,
             waveformSeed: seed,
-            estimatedAudioDuration: LivePreviewEstimate(text: promptText)?.estimatedAudioDuration ?? 0
+            estimatedAudioDuration: LivePreviewEstimate(text: promptText)?.estimatedAudioDuration ?? 0,
+            generationID: generationID
         )) else { return }
         // A new take replaces the previous take's saved-voice banner and its
         // save candidate; the completed take publishes its own (A10-01).
@@ -1490,14 +1478,7 @@ struct IOSVoiceCloningView: View {
 
     private var studioGenState: IOSStudioGenState {
         if coordinator.isGenerating {
-            // Show the live-preview card once the shared player is actually streaming
-            // audible audio; keep the compact generating bar during prepare/buffering.
-            if audioPlayer.isLiveStream,
-               audioPlayer.activeGeneratePreviewVisibilityState == .ready,
-               let live = coordinator.liveItem {
-                return .live(live)
-            }
-            return .generating
+            return coordinator.liveItem(shownBy: audioPlayer).map { .live($0) } ?? .generating
         }
         if let output = coordinator.lastCompletedOutput { return .complete(output) }
         return .idle
@@ -2219,7 +2200,8 @@ struct IOSVoiceCloningView: View {
             mode: .clone,
             transcript: promptText,
             waveformSeed: seed,
-            estimatedAudioDuration: LivePreviewEstimate(text: promptText)?.estimatedAudioDuration ?? 0
+            estimatedAudioDuration: LivePreviewEstimate(text: promptText)?.estimatedAudioDuration ?? 0,
+            generationID: generationID
         )) else { return }
 
         let hooks = IOSStudioSingleTakeGenerationHooks(

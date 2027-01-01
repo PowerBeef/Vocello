@@ -194,12 +194,7 @@ struct MacVoiceCloningScreen: View {
 
     private var studioGenState: MacStudioGenState {
         if coordinator.isGenerating {
-            if audioPlayer.isLiveStream,
-               audioPlayer.activeGeneratePreviewVisibilityState == .ready,
-               let live = coordinator.liveItem {
-                return .live(live)
-            }
-            return .generating
+            return coordinator.liveItem(shownBy: audioPlayer).map { .live($0) } ?? .generating
         }
         if let output = coordinator.lastCompletedOutput { return .complete(output) }
         return .idle

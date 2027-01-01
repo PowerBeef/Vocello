@@ -104,6 +104,34 @@ enum PlaybackTransportPlacement: Equatable {
     }
 }
 
+/// How the playback bar gets from its place under a forecast length to its place
+/// under the real one. The bar keeps the shown position at first. The difference
+/// then closes evenly while the audio plays, at half the normal speed of the bar
+/// when it is ahead and at one and a half times when it is behind, and at the
+/// latest when the audio ends. So the bar never jumps, stops or steps back.
+struct PlaybackProgressGlide: Equatable, Sendable {
+    private let initialOffset: Double
+    private let start: TimeInterval
+    private let length: TimeInterval
+
+    /// Nil when nothing has played, nothing is left to play or nothing differs.
+    init?(from shown: Double, at time: TimeInterval, duration: TimeInterval) {
+        guard time > 0, duration > time else { return nil }
+        initialOffset = shown - time / duration
+        start = time
+        length = min(duration - time, 2 * abs(initialOffset) * duration)
+        guard length > 0 else { return nil }
+    }
+
+    func covers(_ time: TimeInterval) -> Bool {
+        time >= start && time < start + length
+    }
+
+    func offset(at time: TimeInterval) -> Double {
+        covers(time) ? initialOffset * (1 - (time - start) / length) : 0
+    }
+}
+
 // MARK: - Live preview decisions
 
 /// Whether the live preview has enough buffered audio to begin, or to resume
@@ -167,6 +195,8 @@ enum LivePreviewStartPolicy {
 struct LivePreviewFinalHandoff: Equatable, Sendable {
     let preserveCurrentTime: TimeInterval
     let shouldAutoPlay: Bool
+    /// The take was heard to its end: the player shows that position, not 0:00.
+    var restsAtEnd = false
 
     static func resolve(
         heardLivePreview: Bool,
@@ -185,7 +215,7 @@ struct LivePreviewFinalHandoff: Equatable, Sendable {
         let replayThreshold: TimeInterval = 0.12
         guard safeDuration > replayThreshold,
               safeCurrentTime < safeDuration - replayThreshold else {
-            return Self(preserveCurrentTime: 0, shouldAutoPlay: false)
+            return Self(preserveCurrentTime: 0, shouldAutoPlay: false, restsAtEnd: safeDuration > 0)
         }
         // A held take (S3) keeps where it stopped and waits for Play there.
         return Self(preserveCurrentTime: safeCurrentTime, shouldAutoPlay: autoPlayEnabled)

@@ -116,6 +116,134 @@ extension VocelloMacSmokeUITests {
         assertHistoryRows(matching: second, expected: 1)
     }
 
+    /// What the window showed at one moment, read from one accessibility snapshot
+    /// so the parts belong together.
+    private struct PlayerSample: CustomStringConvertible {
+        var time: TimeInterval
+        var showsLiveCard = false
+        var showsCompletedCard = false
+        var showsGeneratingBar = false
+        var showsSidebarPlayer = false
+        var isPlaying = false
+        var percent: Int?
+        /// The readouts of the card from left to right: position, then length.
+        var readouts: [String] = []
+
+        var description: String {
+            let card = showsLiveCard ? "live" : showsCompletedCard ? "completed" : "none"
+            return time.formatted(.number.precision(.fractionLength(2))) + " s"
+                + "  \(card)  \(percent.map(String.init) ?? "-") %  \(readouts.joined(separator: " | "))"
+                + (isPlaying ? "  playing" : "") + (showsGeneratingBar ? "  GENERATING BAR" : "")
+                + (showsSidebarPlayer ? "  SIDEBAR PLAYER" : "")
+        }
+    }
+
+    private func playerSample(since start: Date) -> PlayerSample? {
+        guard let window = try? app.windows.firstMatch.snapshot() else { return nil }
+        var sample = PlayerSample(time: Date().timeIntervalSince(start))
+        func walk(_ node: any XCUIElementSnapshot, inCard: Bool) {
+            var inCard = inCard
+            switch node.identifier {
+            case "studio_livePreview_card":
+                sample.showsLiveCard = true
+                inCard = true
+            case "textInput_generatingBar":
+                sample.showsGeneratingBar = true
+            case "sidebarPlayer_bar":
+                sample.showsSidebarPlayer = true
+            case "studio_livePreview_playPause", "studio_inlinePlayer_playPause":
+                sample.isPlaying = node.label == "Pause"
+            case "studio_livePreview_scrubber", "studio_inlinePlayer_scrubber":
+                sample.percent = (node.value as? String).flatMap { Int($0.prefix(while: \.isNumber)) }
+            case let id where id.hasPrefix("studio_inlinePlayer_generation_"):
+                sample.showsCompletedCard = true
+                inCard = true
+            default:
+                break
+            }
+            if inCard, node.elementType == .staticText {
+                let text = (node.value as? String).flatMap { $0.isEmpty ? nil : $0 } ?? node.label
+                if Self.parsedElapsedSeconds(text) != nil { sample.readouts.append(text) }
+            }
+            node.children.forEach { walk($0, inCard: inCard) }
+        }
+        walk(window, inCard: false)
+        return sample
+    }
+
+    /// Generates one take and watches the player from its first live sound until the
+    /// finished take is at rest. One card stays on screen all the time.
+    private func watchPreviewBecomeTheTake(autoPlay: Bool, script: String) -> [PlayerSample] {
+        let name = autoPlay ? "autoplay" : "no-autoplay"
+        beginSession(additionalArguments: ["-autoPlay", autoPlay ? "YES" : "NO"])
+        defer { endSession() }
+        prepare(mode: .custom)
+        replaceScript(with: script)
+        assertReadyToGenerate(mode: .custom)
+        XCTAssertTrue(VocelloUIPrimaryAction.perform(on: generationAction, timeout: 30))
+
+        let start = Date()
+        var samples: [PlayerSample] = []
+        var framesOfTheSwitch = 0
+        while Date().timeIntervalSince(start) < 120 {
+            guard let sample = playerSample(since: start) else { continue }
+            guard !samples.isEmpty || sample.showsLiveCard || sample.showsCompletedCard else { continue }
+            samples.append(sample)
+            if samples.count == 2 {
+                VocelloUIScreenshot.attach(app, named: "mac-preview-switch-\(name)-live")
+            }
+            if sample.showsCompletedCard, framesOfTheSwitch < 3 {
+                framesOfTheSwitch += 1
+                VocelloUIScreenshot.attach(app, named: "mac-preview-switch-\(name)-finished-\(framesOfTheSwitch)")
+            }
+            let atRest = sample.showsCompletedCard && !sample.isPlaying && framesOfTheSwitch == 3
+            if atRest, !autoPlay || sample.percent == 100 { break }
+        }
+        VocelloUIScreenshot.attach(app, named: "mac-preview-switch-\(name)-at-rest")
+        let attachment = XCTAttachment(string: samples.map(\.description).joined(separator: "\n"))
+        attachment.name = "mac-preview-switch-\(name)-samples"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        print("mac-preview-switch \(name)\n" + samples.map(\.description).joined(separator: "\n"))
+
+        XCTAssertTrue(samples.last?.showsCompletedCard == true, "the take must finish")
+        for sample in samples {
+            XCTAssertTrue(sample.showsLiveCard || sample.showsCompletedCard, "the player card left: \(sample)")
+            XCTAssertFalse(sample.showsGeneratingBar, "the generating bar came back: \(sample)")
+            XCTAssertFalse(sample.showsSidebarPlayer, "a second player appeared: \(sample)")
+            XCTAssertNotNil(sample.percent, "the waveform left the card: \(sample)")
+        }
+        for (earlier, later) in zip(samples, samples.dropFirst()) {
+            XCTAssertFalse(earlier.showsCompletedCard && later.showsLiveCard, "the finished take went live again")
+            XCTAssertGreaterThanOrEqual(
+                later.percent ?? 0, earlier.percent ?? 0, "the bar stepped back: \(earlier) -> \(later)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                Self.parsedElapsedSeconds(later.readouts.first) ?? 0,
+                Self.parsedElapsedSeconds(earlier.readouts.first) ?? 0,
+                "the clock stepped back: \(earlier) -> \(later)"
+            )
+        }
+        return samples
+    }
+
+    /// The live preview turns into the finished take in one card, without a jump.
+    func test17_PreviewBecomesTheFinishedTake() {
+        let played = watchPreviewBecomeTheTake(
+            autoPlay: true, script: VocelloUIBenchMatrix.text(for: .medium) + " \(Self.pronounceableNonce())."
+        )
+        XCTAssertTrue(played.contains(where: \.showsLiveCard), "the preview must be seen live")
+        XCTAssertEqual(played.last?.percent, 100, "a take heard to its end rests there")
+        XCTAssertEqual(played.last?.readouts.count, 2, "position and length")
+        XCTAssertEqual(played.last?.readouts.first, played.last?.readouts.last, "its clock shows the whole length")
+
+        let waiting = watchPreviewBecomeTheTake(
+            autoPlay: false, script: VocelloUIBenchMatrix.text(for: .medium) + " \(Self.pronounceableNonce())."
+        )
+        XCTAssertFalse(waiting.contains(where: \.isPlaying), "nothing plays on its own without Auto-play")
+        XCTAssertEqual(waiting.last?.percent, 0)
+    }
+
     /// A genuine filesystem failure, limited to this run's disposable output
     /// folders. No model, engine response or UI state is substituted.
     func test11_GenerationErrorAndRecovery() throws {

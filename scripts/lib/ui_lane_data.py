@@ -121,7 +121,7 @@ def run_metadata(values: dict[str, str], directory: Path) -> dict[str, Any]:
     if platform == "macos" and lane == "smoke" and scenario:
         payload["scenario"] = scenario
         payload["evidenceClass"] = "focused-smoke"
-        if scenario in ("design-enrollment", "clone-reference", "long-form", "line-batch"):
+        if scenario in ("design-enrollment", "clone-reference", "long-form", "line-batch", "preview-switch"):
             mode = {"design-enrollment": "design", "clone-reference": "clone"}.get(scenario, "custom")
             _focus(payload, scenario, "focused-smoke", [mode])
         if scenario == "design-reuse":

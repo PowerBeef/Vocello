@@ -512,14 +512,8 @@ struct InlineWaveformProgressRow: View {
     /// Width of the time labels, scaled with their Dynamic Type font (IOS-13).
     @ScaledMetric(relativeTo: .footnote) private var timeLabelWidth: CGFloat = 36
 
-    // Monotonic-handoff guard: the live playhead is `currentTime / estimate`; the completed playhead is
-    // `currentTime / actualDuration`. When the real duration is slightly longer than the estimate, the
-    // fraction drops a frame at the morph → the bar twitches backward. We hold the bar at its last live
-    // position until real playback catches up, then release (so scrubbing still works).
-    @State private var lastStreamingFraction: Double = 0
-    @State private var holdFloor: Double = 0
-
-    private var isStreaming: Bool { liveEstimate != nil }
+    /// Until the take's real length is known. The preview may play on after that.
+    private var isStreaming: Bool { liveEstimate != nil && controller.lengthIsForecast }
 
     /// Estimate floored by what's actually been generated so the buffer fill can't overflow
     /// even when the forecast undershoots.
@@ -528,21 +522,7 @@ struct InlineWaveformProgressRow: View {
     }
 
     private var bufferedFraction: Double {
-        guard isStreaming, resolvedEstimate > 0 else { return controller.progress }
-        return min(1, controller.duration / resolvedEstimate)
-    }
-
-    private var playheadFraction: Double {
-        guard isStreaming, resolvedEstimate > 0 else { return controller.progress }
-        return min(bufferedFraction, controller.currentTime / resolvedEstimate)
-    }
-
-    /// Playhead actually drawn: clamped to the last live position across the live→complete morph so the
-    /// denominator change (estimate → actual duration) can't step the bar backward. `holdFloor == 0`
-    /// (the normal case + after catch-up/scrub) passes `playheadFraction` straight through.
-    private var displayedPlayhead: Double {
-        guard !isStreaming, holdFloor > 0 else { return playheadFraction }
-        return max(playheadFraction, holdFloor)
+        min(1, controller.duration / resolvedEstimate)
     }
 
     var body: some View {
@@ -557,7 +537,7 @@ struct InlineWaveformProgressRow: View {
                     seed: waveformSeed,
                     barCount: 38,
                     tint: tint,
-                    progress: displayedPlayhead,
+                    progress: controller.progress,
                     isAnimating: isStreaming && !reduceMotion && !conservesLiveAnimation,
                     unplayedColor: Color.white.opacity(0.18),
                     style: .player,
@@ -578,12 +558,7 @@ struct InlineWaveformProgressRow: View {
                 .accessibilityAction { onExpand?() }
                 .accessibilityAdjustableAction { direction in
                     guard scrubEnabled else { return }
-                    // Step from the position currently shown BEFORE dropping
-                    // the morph hold — displayedPlayhead collapses to the
-                    // (lower) real playhead once holdFloor clears, and an
-                    // up-swipe must never move the bar backward.
-                    let current = displayedPlayhead
-                    holdFloor = 0
+                    let current = controller.progress
                     let step = 0.05
                     switch direction {
                     case .increment: controller.scrub(to: min(1, current + step))
@@ -593,25 +568,6 @@ struct InlineWaveformProgressRow: View {
                 }
             }
             .frame(height: 36)
-            .onChange(of: isStreaming) { _, streaming in
-                if streaming {
-                    // New live preview → drop any stale hold.
-                    lastStreamingFraction = 0
-                    holdFloor = 0
-                } else {
-                    // The morph: hold the bar at the last live position so the denominator switch
-                    // (estimate → actual duration) can't step it backward.
-                    holdFloor = lastStreamingFraction
-                }
-            }
-            .onChange(of: controller.currentTime) { _, _ in
-                if isStreaming {
-                    lastStreamingFraction = playheadFraction
-                } else if holdFloor > 0, playheadFraction >= holdFloor {
-                    // Real playback caught up to the held position → release (scrubbing works again).
-                    holdFloor = 0
-                }
-            }
 
             // Always the real (generated-so-far → final) duration — stable format, never wraps,
             // and doesn't change "by much" across the live→complete morph. The estimate stays
@@ -626,8 +582,6 @@ struct InlineWaveformProgressRow: View {
     private func scrubGesture(width: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 4)
             .onChanged { value in
-                // User took control → drop the morph hold so a scrub (either direction) isn't clamped.
-                holdFloor = 0
                 let ratio = max(0, min(1, value.location.x / max(1, width)))
                 controller.scrub(to: ratio)
             }
@@ -647,6 +601,11 @@ final class IOSInlinePlaybackController: NSObject {
     private(set) var isPlaying: Bool = false
     private(set) var currentTime: TimeInterval = 0
     private(set) var duration: TimeInterval = 0
+    /// Whether the mirrored preview still measures its bar against the text's forecast.
+    private(set) var lengthIsForecast = true
+    /// The shared player's bar while this card mirrors it. Only that player carries the bar evenly
+    /// from the forecast length to the real one.
+    private var mirroredProgress: Double = 0
 
     private var player: AVAudioPlayer?
     private var displayLink: CADisplayLink?
@@ -686,6 +645,7 @@ final class IOSInlinePlaybackController: NSObject {
     }
 
     var progress: Double {
+        if isAdopting { return mirroredProgress }
         guard duration > 0 else { return 0 }
         return min(1.0, max(0.0, currentTime / duration))
     }
@@ -722,6 +682,7 @@ final class IOSInlinePlaybackController: NSObject {
         isPlaying = adoption.isPlaying
         currentTime = adoption.currentTime
         duration = adoption.duration ?? Self.fileDuration(of: url)
+        mirrorProgress(of: sharedPlayer)
         if adoption.mirrorsSharedPlayer {
             startDisplayLink()
         } else {
@@ -746,7 +707,14 @@ final class IOSInlinePlaybackController: NSObject {
         self.isPlaying = sharedPlayer.isPlaying
         self.currentTime = sharedPlayer.currentTime
         self.duration = sharedPlayer.duration
+        mirrorProgress(of: sharedPlayer)
         startDisplayLink()
+    }
+
+    private func mirrorProgress(of shared: AudioPlayerViewModel) {
+        let bar = shared.playbackProgress
+        if mirroredProgress != bar.progress { mirroredProgress = bar.progress }
+        if lengthIsForecast != bar.isLiveStreaming { lengthIsForecast = bar.isLiveStreaming }
     }
 
     /// Lazily create our own player from the adopted URL once the shared player has moved on,
@@ -759,7 +727,8 @@ final class IOSInlinePlaybackController: NSObject {
             let p = try AVAudioPlayer(contentsOf: url)
             p.delegate = self
             p.prepareToPlay()
-            p.currentTime = min(currentTime, max(0, p.duration - 0.05))
+            // A take that rests at its end starts over.
+            p.currentTime = currentTime < p.duration - 0.05 ? currentTime : 0
             self.player = p
             self.duration = p.duration
             return true
@@ -864,6 +833,7 @@ final class IOSInlinePlaybackController: NSObject {
         if isAdopting {
             sharedPlayer?.seek(to: clamped)
             currentTime = sharedPlayer?.currentTime ?? (duration * clamped)
+            if let sharedPlayer { mirrorProgress(of: sharedPlayer) }
             return
         }
         guard let player else { return }
@@ -930,9 +900,15 @@ final class IOSInlinePlaybackController: NSObject {
             if nextDuration > 0, abs(duration - nextDuration) >= 0.05 {
                 duration = nextDuration
             }
+            mirrorProgress(of: shared)
             return
         }
-        guard let player else { return }
+        guard let player else {
+            // The shared player let go of this take, and nothing plays it now.
+            isPlaying = false
+            stopDisplayLink()
+            return
+        }
         let nextTime = player.currentTime
         if abs(currentTime - nextTime) >= 0.05 || (nextTime == 0 && currentTime != 0) {
             currentTime = nextTime

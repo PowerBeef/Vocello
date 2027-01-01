@@ -99,7 +99,8 @@ struct MacInlinePlayerCard: View {
                     .foregroundStyle(MacTheme.Text.primary)
                     .lineLimit(1)
 
-                if audioPlayer.isLiveStream {
+                // Gone with the readout's "Live", once the take has its length.
+                if audioPlayer.durationDisplay == .live {
                     HStack(spacing: MacTheme.Spacing.tight) {
                         Circle()
                             .fill(tint)
@@ -133,7 +134,7 @@ struct MacInlinePlayerCard: View {
             .accessibilityLabel(MacInterfaceText.playerClose)
             .accessibilityIdentifier("sidebarPlayer_dismiss")
         }
-        .appAnimation(MacTheme.Motion.stateChange, value: audioPlayer.isLiveStream)
+        .appAnimation(MacTheme.Motion.stateChange, value: audioPlayer.durationDisplay == .live)
     }
 }
 
@@ -179,6 +180,7 @@ private struct MacInlineWaveformRow: View {
             }
             .frame(height: 24)
             .opacity(audioPlayer.canSeek ? 1.0 : 0.8)
+            .appAnimation(MacTheme.Motion.waveformMorph, value: audioPlayer.canSeek)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(MacInterfaceText.playerPosition)
             .accessibilityValue(percentValue)
@@ -197,8 +199,10 @@ private struct MacInlineWaveformRow: View {
             Text(audioPlayer.durationDisplay.macText)
                 .macType(.counter)
                 .foregroundStyle(MacTheme.Text.secondary)
+                .contentTransition(.opacity)
                 .frame(width: Self.timeColumnWidth, alignment: .trailing)
                 .lineLimit(1)
+                .appAnimation(MacTheme.Motion.waveformMorph, value: audioPlayer.durationDisplay)
         }
     }
 }
@@ -269,8 +273,7 @@ struct MacPlaybackFooter: View {
         default: return false
         }
         if coordinator.isGenerating {
-            return coordinator.liveItem != nil && audioPlayer.isLiveStream
-                && audioPlayer.activeGeneratePreviewVisibilityState == .ready
+            return coordinator.liveItem(shownBy: audioPlayer) != nil
         }
         guard let output = coordinator.lastCompletedOutput else { return false }
         return audioPlayer.currentFilePath == output.audioURL.path

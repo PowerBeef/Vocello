@@ -35,7 +35,7 @@ usage() {
 Usage:
   scripts/ui_test.sh macos marketing [--scenario all|models]
   scripts/ui_test.sh macos localization
-  scripts/ui_test.sh macos smoke [--scenario layout|studio-content|generation-errors|design-enrollment|design-reuse|clone-reference|long-form|line-batch|long-form-recovery|saved-voices-states|model-update] [--long-form-segments N]
+  scripts/ui_test.sh macos smoke [--scenario layout|studio-content|generation-errors|design-enrollment|design-reuse|clone-reference|long-form|line-batch|long-form-recovery|saved-voices-states|model-update|preview-switch] [--long-form-segments N]
   scripts/ui_test.sh macos benchmark [--modes custom,design,clone] [--lengths short,medium,long] [--warm 3] [--label RUN_ID] [--seed-policy cell-hash-v2|cell-hash-v1|generated] [--matrix-version NAME] [--no-publish]
   scripts/ui_test.sh macos perf [--label RUN_ID] [--no-publish]
   scripts/ui_test.sh macos auto-language
@@ -300,8 +300,9 @@ elif [[ "$platform" == "macos" && "$lane" == "smoke" && -n "$scenario_argument" 
       || "$scenario_argument" == "design-reuse" \
       || "$scenario_argument" == "clone-reference" || "$scenario_argument" == "long-form" \
       || "$scenario_argument" == "line-batch" || "$scenario_argument" == "long-form-recovery" \
-      || "$scenario_argument" == "saved-voices-states" || "$scenario_argument" == "model-update" ]] \
-    || die "macos smoke --scenario must be layout, studio-content, generation-errors, design-enrollment, design-reuse, clone-reference, long-form, line-batch, long-form-recovery, saved-voices-states, or model-update"
+      || "$scenario_argument" == "saved-voices-states" || "$scenario_argument" == "model-update" \
+      || "$scenario_argument" == "preview-switch" ]] \
+    || die "macos smoke --scenario must be layout, studio-content, generation-errors, design-enrollment, design-reuse, clone-reference, long-form, line-batch, long-form-recovery, saved-voices-states, model-update, or preview-switch"
 elif [[ "$platform" == "ios" && "$lane" == "purchase" ]]; then
   scenario_argument="${scenario_argument:-lifecycle}"
   [[ "$scenario_argument" == "lifecycle" || "$scenario_argument" == "exports" ]] \
@@ -1875,7 +1876,8 @@ elif [[ "$platform" == "macos" ]]; then
     # reference/player, missing models + Studio links, generation error +
     # recovery, cross-language Studio content, long-form recovery Discard,
     # Saved Voices empty and error states, model update from an earlier
-    # Vocello, Design enrollment through relaunch and Clone).
+    # Vocello, Design enrollment through relaunch and Clone, live preview
+    # into the finished take).
     # config/ui-lane-tests.json lists these tests in method-name order.
     only_test="VocelloMacUITests/VocelloMacSmokeUITests"
     case "$scenario_argument" in
@@ -1890,6 +1892,7 @@ elif [[ "$platform" == "macos" ]]; then
       long-form-recovery) only_test+="/test13_LongFormRecoveryDiscard" ;;
       saved-voices-states) only_test+="/test14_SavedVoicesEmptyAndErrorStates" ;;
       model-update) only_test+="/test15_ModelUpdateFromAnEarlierVocello" ;;
+      preview-switch) only_test+="/test17_PreviewBecomesTheFinishedTake" ;;
     esac
     if [[ -n "$long_form_segments" ]]; then
       export TEST_RUNNER_QVOICE_MAC_LONGFORM_SEGMENTS="$long_form_segments"

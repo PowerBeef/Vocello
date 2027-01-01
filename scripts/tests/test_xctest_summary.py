@@ -273,7 +273,7 @@ class ExpectedLaneTests(unittest.TestCase):
                 self.assertEqual(summary.expected_tests(LANE_CONFIG, lane), listed)
         # The parser reads one class's methods, not its neighbours in the same file.
         self.assertEqual(methods_by_dir[MAC_UI_TESTS]["VocelloMacAutoLanguageUITests"], ["testAutoLanguageReachesTheEngine"])
-        self.assertEqual(len(config["lanes"]["macos-smoke"]), 17)
+        self.assertEqual(len(config["lanes"]["macos-smoke"]), 18)
         self.assertEqual(config["lanes"]["macos-benchmark"], ["VocelloMacBenchmarkUITests/testOrderedConfigurableMatrix"])
         self.assertEqual(len(config["lanes"]["ios-perf"]), 12)
         self.assertEqual(config["lanes"]["ios-benchmark"], ["VocelloiOSBenchmarkUITests/testOrderedConfigurableMatrix"])

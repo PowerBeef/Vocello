@@ -22,6 +22,10 @@ struct IOSStudioLivePreviewItem: Equatable {
     /// computed once at generation start. Drives the streaming waveform's buffer fill
     /// (`generated-so-far / estimate`) so the card looks full while audio is still arriving.
     let estimatedAudioDuration: TimeInterval
+    /// The take's own ID, which keeps its card on screen when the preview has become
+    /// the final file and the take is still being saved. Nil for one part of a longer
+    /// operation (a line of a batch, a segment of a long project).
+    var generationID: UUID?
 }
 
 struct IOSStudioInlinePlayerItem: Equatable {

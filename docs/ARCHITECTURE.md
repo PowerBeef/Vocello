@@ -1017,6 +1017,12 @@ machine-readable (a path, or JSON with `--json`); progress goes to stderr. Full 
     there and not inside a word. At most 4 seconds stay back, and none once the stream has ended, a chunk is
     so late that the speech would break off, or the listener presses Play.
   - Only the timing of the preview changes. Every streamed frame plays once and in order, and the file is untouched.
+- **The preview turns into the finished take in one card.** Both apps ask `StudioGenerationCoordinator.liveItem(shownBy:)`
+  whether the live card stays. It does until the completed card takes its place, also when the player already holds the
+  file and only the saving is left.
+  - When the result arrives, its waveform and real length take over at once, while the preview still plays. The bar keeps
+    its place and glides to the true one (`PlaybackProgressGlide`) instead of jumping or standing still.
+  - A take heard to its end rests there, and Play starts it over.
 - **`Sources/iOSSupport/`** is the iOS counterpart to macOS `Services/`: runtime helpers + model wrappers
   coordinating through the **App Group** container
   (`group.com.patricedery.vocello.shared`) and a `UserDefaults` suite, plus the pure ordering

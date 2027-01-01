@@ -107,7 +107,7 @@ final class VocelloMacBenchmarkUITests: VocelloMacUITestCase {
             }
 
             if preparedMode != take.mode {
-                prepare(mode: take.mode)
+                prepare(mode: take.mode, waitsForPanel: false)
                 preparedMode = take.mode
             }
             phases.relaunched = requiresNewSession

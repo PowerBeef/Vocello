@@ -743,7 +743,9 @@ class VocelloMacUITestCase: XCTestCase {
         ) { _ in }
     }
 
-    func prepare(mode: VocelloUIBenchMatrix.Mode) {
+    /// `waitsForPanel: false` keeps the benchmark's time between setup and Generate as
+    /// its earlier records had it.
+    func prepare(mode: VocelloUIBenchMatrix.Mode, waitsForPanel: Bool = true) {
         switch mode {
         case .custom:
             navigate(to: .customVoice)
@@ -768,6 +770,7 @@ class VocelloMacUITestCase: XCTestCase {
                 )
             )
             XCTAssertTrue(VocelloUIPrimaryAction.perform(on: button("voiceBrief_confirm"), timeout: 20))
+            if waitsForPanel { assertPanelClosed(button("voiceBrief_confirm")) }
         case .clone:
             navigate(to: .voices)
             let useButton = element("voicesRow_use_\(VocelloUIBenchMatrix.cloneVoiceID)")
@@ -776,7 +779,15 @@ class VocelloMacUITestCase: XCTestCase {
             XCTAssertTrue(VocelloUIPrimaryAction.perform(on: button("studioChip_reference"), timeout: 20))
             XCTAssertTrue(VocelloUIWait.exists(element("voiceCloning_activeReference"), timeout: 20))
             XCTAssertTrue(VocelloUIPrimaryAction.perform(on: button("cloneReference_confirm"), timeout: 20))
+            if waitsForPanel { assertPanelClosed(button("cloneReference_confirm")) }
         }
+    }
+
+    /// A click while a panel is closing trips the interruption sentinel, which then
+    /// refuses every window image until the next launch. AppKit can still take the
+    /// click after the panel leaves the app query, so its absence must hold.
+    private func assertPanelClosed(_ confirm: XCUIElement) {
+        assertStaysAbsent(confirm, "The panel must close before the next Studio action")
     }
 
     func replaceScript(with text: String) {

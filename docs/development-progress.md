@@ -28,7 +28,7 @@ Every push, tag, approval and publication still needs their yes. The steps, in o
    of December 17 would remove 27.3 from the image. GitHub has merged [another repair](https://github.com/actions/runner-images/pull/15580) since. If 27.3
    goes, the pin has to go back to 27.2, and promotion needs the maintainer to accept the difference by name.
 2. **Mac runs on the candidate.** All three passed on `82ca36e7` on January 1 ([results](#mac-app-runs-of-january-1)). A later change of the app needs them
-   again, 10 to 13 minutes each in a window on this Mac. Nobody has listened to the live preview yet.
+   again, 10 to 13 minutes each in a window on this Mac. The maintainer listened to the live preview on this Mac the same day, in a build of the same app code, and found nothing wrong.
 3. **Public facts, README and website** move to 4.0 together with the publication, as the [checklist](reference/macos-release-qa.md#publication-checklist-the-flip-to-a-new-release) says.
    The maintainer approved the text on January 1. It is in `build/private/qc/r400-10-pages-jan01-01`, outside Git. The figures wait for the official records of the tag, both the UI benchmark
    and the retained memory. Until both are published, the charts would show the December records of the first Metal 4 engine, which also say 4.0.0 (37).
@@ -94,7 +94,7 @@ fix, which that phone has confirmed.
   devices start as soon as before, and in half that time from the second take of a mode. The engine now tells the player when a stream has
   ended, so the last phrase no longer waits until the file is marked and checked. Unit tests drive the player at these speeds, and with the
   changed code the CLI gave the samples of 3.2.1 in 9 of 9 recordings from seven requests (`r400-10-product-dec28-01`, `preview-dec31-02`).
-  Nobody has listened to the preview, and it has not run on a phone.
+  The maintainer listened to it in the Mac app on January 1 and found nothing wrong. It has not run on a phone.
 - **Still open from the iPhone app.** Correct the comments
   in `IOSMemorySnapshot.swift` and `IOSAppBootstrap.swift` that still give the memory peak of the first Metal 4 path.
 - **UI tests on the iPhone.** The seven tests of three smoke runs have passed on the changed app, on December 30 with `11c1ce65` and `49f2fee1`

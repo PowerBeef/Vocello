@@ -22,7 +22,7 @@ then `0a63f634` (November 16 to 25), `3eeed981` (October 26 to November 15), `20
 On December 31 the maintainer asked to get the Mac app and the CLI ready and released first, and to return to iOS afterwards.
 Every push, tag, approval and publication still needs their yes. The steps, in order:
 
-1. **One Xcode.** Done on January 1. GitHub's checks passed with it on `e0538182`, and the release rehearsal for it has not reported yet. `config/toolchain.json` pins Xcode 27.3 and Swift 6.4.4 like this Mac, so the release
+1. **One Xcode.** Done on January 1. GitHub's checks and the [release rehearsal](https://github.com/PowerBeef/Vocello/actions/runs/53103023189) passed with it on `e0538182`. `config/toolchain.json` pins Xcode 27.3 and Swift 6.4.4 like this Mac, so the release
    is built with the version of its measurements. GitHub's image has the same build (27C47) as release candidate without the iOS platform, so the jobs
    that compile for iOS [download it](reference/development-workflow.md#host-and-release-prerequisites). A [draft change](https://github.com/actions/runner-images/pull/15551)
    of December 17 would remove 27.3 from the image. GitHub has merged [another repair](https://github.com/actions/runner-images/pull/15580) since. If 27.3
@@ -41,8 +41,7 @@ On January 1 the maintainer dropped the run on a real M1 or M2 that came first i
 whose GPU Apple's compiler counts to the same design, matches in 41 of 41 takes. So no Mac except this M6 has run the engine of 4.0, and the notes say so. If one is wanted
 later, AWS rents whole Macs with an M1 or M2 for at least 24 hours.
 
-Checked on December 31: the notes, the build number and the release tools pass, and the release environment holds the signing secrets. The release
-rehearsal passed on [`f79fd70f`](https://github.com/PowerBeef/Vocello/actions/runs/52935026062). The database and the model catalog have not changed since 3.2.1. Two voices and two
+Checked on December 31: the notes, the build number and the release tools pass, and the release environment holds the signing secrets. The database and the model catalog have not changed since 3.2.1. Two voices and two
 request records saved by signed 3.2.1 worked in 4.0 with the same samples, no model was downloaded, no file of 3.2.1 changed, and 3.2.1 gave its own takes again afterwards.
 
 ### December 31, 2026 · An iPhone 14 Pro gives the samples of 3.2.1

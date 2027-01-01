@@ -27,8 +27,8 @@ Every push, tag, approval and publication still needs their yes. The steps, in t
    iOS 26 or later is not checked, because the sign-in has expired. The run needs its own plan and yes.
 2. **One Xcode.** The release workflow builds with Xcode 27.2, and this Mac has 27.3. Promotion refuses records from another version, unless the maintainer accepts the difference by name. GitHub's image offers
    27.3 with the same build, 27C47. Changing `native` in `config/toolchain.json` needs the maintainer's yes.
-3. **Mac runs on the candidate.** UI smoke, `perf` and the 29-take `benchmark`, 10 to 13 minutes each in their last runs. They take over
-   the Mac, so they need a window. The last smoke run is older than the new live preview, which also needs a listener.
+3. **Mac runs on the candidate.** All three passed on `82ca36e7` on January 1 ([results](#mac-app-runs-of-january-1)). A later change of the app needs them
+   again, 10 to 13 minutes each in a window on this Mac. Nobody has listened to the live preview yet.
 4. **Public facts, README and website** move to 4.0 with the numbers of those runs, as the [checklist](reference/macos-release-qa.md#publication-checklist-the-flip-to-a-new-release) says.
 5. **Push, CI, tag `v4.0.0`.** The tag builds a signed draft and does not upload an iOS app. The maintainer approves the release environment.
 6. **Evidence on the tag, then publication.** `quality_promotion.py classify --base v3.2.1 --platform macos` asks for seven lanes: UI benchmark, UI
@@ -69,6 +69,17 @@ fix, which that phone has confirmed.
 - **Speed on the A16.** About 1.45 seconds of work for each second of speech, and 1.8 for Voice Cloning, whose prompt holds the voice sample.
   After a take the app held 129 to 193 MB with about 2.9 GB left. In 11 minutes of speaking the phone went from nominal to fair heat. AWS signs the app
   again without its raised memory limit, so speed and memory are exploratory.
+- <a id="mac-app-runs-of-january-1"></a>**Mac app runs of January 1**, all on `82ca36e7` and this M6, private.
+  - Smoke: 18 of 18 journeys (`macos-xcui-smoke-20270101-052953-38bc021f`). The frames of the player, of generation and of its errors were reviewed without a finding.
+  - Benchmark: 29 of 29 takes without a warning or an underrun (`macos-xcui-benchmark-20270101-045342-039a1b3c`). Warm takes need 0.22 to 0.25 of their
+    length, short ones 0.29 to 0.36. The app holds 238 to 351 MB, and the GPU peaks at 1.9 to 2.1 GB.
+  - `perf`: 12 of 12 scenarios without a warning (`macos-xcui-perf-20270101-051800-0213f891`). Two earlier runs failed and are kept. In
+    `macos-xcui-perf-20270101-041843-a3175cf3` the app quit before the probe wrote its last half second, and the tests now wait for it. In
+    `macos-xcui-perf-20270101-050430-07ece891` two notifications arrived during the History search, and XCUITest walked the whole window for each. Turn on a Focus before this lane.
+- **From the preview to the finished take.** The card stays and turns into the finished take in place. The sound output now starts in the background,
+  so the window no longer stands still when a preview begins. The longest stall of a take fell from 139 to 23 ms in the median and from 291 to 162 ms at most, and the
+  sound begins 0.41 instead of 0.63 seconds after Generate. Vocello also lets the output go after a take. It held it until the next one, also in 3.2.1, and so kept the Mac
+  awake. Sampled every second over two journeys, it was held only while a take played. The iPhone card has the same switch without a run on a phone.
 - **Live preview at every speed.** On December 31 the maintainer asked for a preview that suits devices much slower and much faster than
   real time. Both apps now start it when the audio lasts to the end of the take, or at 12 seconds of audio, and let a long take on a slow
   device pause only where the speech pauses ([how](ARCHITECTURE.md#9-cross-platform-sharing)). No sample of a take changes. In a replay of 126

@@ -125,16 +125,19 @@ extension VocelloMacSmokeUITests {
         var showsGeneratingBar = false
         var showsSidebarPlayer = false
         var isPlaying = false
-        var percent: Int?
+        /// The waveform that doubles as the scrubber. XCUITest gets no value for it on the Mac,
+        /// so `AudioPlayerLivePreviewTests` checks how its bar moves.
+        var showsWaveform = false
         /// The readouts of the card from left to right: position, then length.
         var readouts: [String] = []
 
         var description: String {
             let card = showsLiveCard ? "live" : showsCompletedCard ? "completed" : "none"
             return time.formatted(.number.precision(.fractionLength(2))) + " s"
-                + "  \(card)  \(percent.map(String.init) ?? "-") %  \(readouts.joined(separator: " | "))"
+                + "  \(card)  \(readouts.joined(separator: " | "))"
                 + (isPlaying ? "  playing" : "") + (showsGeneratingBar ? "  GENERATING BAR" : "")
                 + (showsSidebarPlayer ? "  SIDEBAR PLAYER" : "")
+                + (showsWaveform ? "" : "  NO WAVEFORM")
         }
     }
 
@@ -154,7 +157,7 @@ extension VocelloMacSmokeUITests {
             case "studio_livePreview_playPause", "studio_inlinePlayer_playPause":
                 sample.isPlaying = node.label == "Pause"
             case "studio_livePreview_scrubber", "studio_inlinePlayer_scrubber":
-                sample.percent = (node.value as? String).flatMap { Int($0.prefix(while: \.isNumber)) }
+                sample.showsWaveform = true
             case let id where id.hasPrefix("studio_inlinePlayer_generation_"):
                 sample.showsCompletedCard = true
                 inCard = true
@@ -185,6 +188,7 @@ extension VocelloMacSmokeUITests {
         let start = Date()
         var samples: [PlayerSample] = []
         var framesOfTheSwitch = 0
+        var lastSound = start
         while Date().timeIntervalSince(start) < 120 {
             guard let sample = playerSample(since: start) else { continue }
             guard !samples.isEmpty || sample.showsLiveCard || sample.showsCompletedCard else { continue }
@@ -196,8 +200,8 @@ extension VocelloMacSmokeUITests {
                 framesOfTheSwitch += 1
                 VocelloUIScreenshot.attach(app, named: "mac-preview-switch-\(name)-finished-\(framesOfTheSwitch)")
             }
-            let atRest = sample.showsCompletedCard && !sample.isPlaying && framesOfTheSwitch == 3
-            if atRest, !autoPlay || sample.percent == 100 { break }
+            if sample.isPlaying || !sample.showsCompletedCard { lastSound = Date() }
+            if framesOfTheSwitch == 3, Date().timeIntervalSince(lastSound) > 1 { break }
         }
         VocelloUIScreenshot.attach(app, named: "mac-preview-switch-\(name)-at-rest")
         let attachment = XCTAttachment(string: samples.map(\.description).joined(separator: "\n"))
@@ -211,13 +215,10 @@ extension VocelloMacSmokeUITests {
             XCTAssertTrue(sample.showsLiveCard || sample.showsCompletedCard, "the player card left: \(sample)")
             XCTAssertFalse(sample.showsGeneratingBar, "the generating bar came back: \(sample)")
             XCTAssertFalse(sample.showsSidebarPlayer, "a second player appeared: \(sample)")
-            XCTAssertNotNil(sample.percent, "the waveform left the card: \(sample)")
+            XCTAssertTrue(sample.showsWaveform, "the waveform left the card: \(sample)")
         }
         for (earlier, later) in zip(samples, samples.dropFirst()) {
             XCTAssertFalse(earlier.showsCompletedCard && later.showsLiveCard, "the finished take went live again")
-            XCTAssertGreaterThanOrEqual(
-                later.percent ?? 0, earlier.percent ?? 0, "the bar stepped back: \(earlier) -> \(later)"
-            )
             XCTAssertGreaterThanOrEqual(
                 Self.parsedElapsedSeconds(later.readouts.first) ?? 0,
                 Self.parsedElapsedSeconds(earlier.readouts.first) ?? 0,
@@ -233,15 +234,15 @@ extension VocelloMacSmokeUITests {
             autoPlay: true, script: VocelloUIBenchMatrix.text(for: .medium) + " \(Self.pronounceableNonce())."
         )
         XCTAssertTrue(played.contains(where: \.showsLiveCard), "the preview must be seen live")
-        XCTAssertEqual(played.last?.percent, 100, "a take heard to its end rests there")
         XCTAssertEqual(played.last?.readouts.count, 2, "position and length")
-        XCTAssertEqual(played.last?.readouts.first, played.last?.readouts.last, "its clock shows the whole length")
+        XCTAssertEqual(played.last?.readouts.first, played.last?.readouts.last, "a take heard to its end rests there")
 
         let waiting = watchPreviewBecomeTheTake(
             autoPlay: false, script: VocelloUIBenchMatrix.text(for: .medium) + " \(Self.pronounceableNonce())."
         )
         XCTAssertFalse(waiting.contains(where: \.isPlaying), "nothing plays on its own without Auto-play")
-        XCTAssertEqual(waiting.last?.percent, 0)
+        XCTAssertEqual(waiting.last?.readouts.count, 2, "position and length")
+        XCTAssertEqual(waiting.last?.readouts.first, "0:00")
     }
 
     /// A genuine filesystem failure, limited to this run's disposable output

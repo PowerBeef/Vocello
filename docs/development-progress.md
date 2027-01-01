@@ -30,9 +30,9 @@ Every push, tag, approval and publication still needs their yes. The steps, in o
 2. **Mac runs on the candidate.** All three passed on `82ca36e7` on January 1 ([results](#mac-app-runs-of-january-1)). A later change of the app needs them
    again, 10 to 13 minutes each in a window on this Mac. Nobody has listened to the live preview yet.
 3. **Public facts, README and website** move to 4.0 together with the publication, as the [checklist](reference/macos-release-qa.md#publication-checklist-the-flip-to-a-new-release) says.
-   The text is drafted in `build/private/qc/r400-10-pages-jan01-01`, outside Git, for the maintainer to read. The figures wait for the official records of the tag, both the UI benchmark
+   The maintainer approved the text on January 1. It is in `build/private/qc/r400-10-pages-jan01-01`, outside Git. The figures wait for the official records of the tag, both the UI benchmark
    and the retained memory. Until both are published, the charts would show the December records of the first Metal 4 engine, which also say 4.0.0 (37).
-   The draft also corrects the notes: their speed and memory figures are those of the command line.
+   The notes of 4.0.0 now say which figures are the command line's and which the Mac app's. If the records of the tag round differently, correct the pages and the published notes.
 4. **Push, CI, tag `v4.0.0`.** The tag builds a signed draft and does not upload an iOS app. The maintainer approves the release environment.
 5. **Evidence on the tag, then publication.** `quality_promotion.py classify --base v3.2.1 --platform macos` asks for seven lanes: UI benchmark, UI
    performance, engine, languages, delivery, retained memory and a model download of 2.2 GB. The signed CLI is qualified as well.

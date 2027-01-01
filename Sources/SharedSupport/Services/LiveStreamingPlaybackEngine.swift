@@ -4,19 +4,6 @@ import Foundation
 import Darwin
 #endif
 
-/// Terminal ownership transfer for an AVAudioEngine graph. The main actor first stops the player
-/// node and severs every app reference; this box then owns the graph exclusively until the
-/// utility-priority teardown finishes. AVFAudio does not declare its graph objects Sendable, so the
-/// unchecked conformance is limited to this one-way, never-read-again retirement boundary.
-private struct RetiredLivePlaybackGraph: @unchecked Sendable {
-    let engine: AVAudioEngine
-
-    func stopAndReleaseResources() {
-        engine.stop()
-        engine.reset()
-    }
-}
-
 /// What the live preview asks of an audio graph: one player node's queue, clock and transport
 /// (RF-61, audit finding T9). `AVLivePreviewAudioGraph` is the shipping one; a test supplies its
 /// own, so the order buffers are scheduled in and the playhead arithmetic run without audio
@@ -33,6 +20,12 @@ protocol LivePreviewAudioGraph: AnyObject {
     /// Appends to the node's queue. `onPlayedBack` fires off the main actor.
     func schedule(_ buffer: AVAudioPCMBuffer, onPlayedBack: (@Sendable () -> Void)?)
     func startIfNeeded() throws
+    /// Whether a background start is under way. The graph then counts as neither running nor
+    /// playing.
+    var isStarting: Bool { get }
+    /// Starts the engine off the main actor and reports there whether it runs. A graph retired
+    /// meanwhile reports nothing.
+    func startInBackground(onFinish: @escaping @MainActor (Bool) -> Void)
     func playNode()
     func pauseNode()
     /// Stops the node, which empties its queue and returns its player time to zero, and resets
@@ -46,11 +39,15 @@ protocol LivePreviewAudioGraph: AnyObject {
 
 /// The AVFAudio graph: an engine and one player node connected to its main mixer. After `retire`
 /// it holds neither, so the background teardown owns the engine alone.
+///
+/// Nearly every call to the engine or its node waits for a start that is under way, so the main
+/// actor asks neither of them anything until it has finished. Scheduling a buffer does not wait.
 @MainActor
 final class AVLivePreviewAudioGraph: LivePreviewAudioGraph {
     private var engine: AVAudioEngine?
     private var playerNode: AVAudioPlayerNode?
     private var configurationObserver: NSObjectProtocol?
+    private var backgroundStart: Task<Bool, Never>?
 
     init(format: AVAudioFormat) {
         let engine = AVAudioEngine()
@@ -67,13 +64,15 @@ final class AVLivePreviewAudioGraph: LivePreviewAudioGraph {
         stopObservingConfigurationChange()
     }
 
-    var isNodePlaying: Bool { playerNode?.isPlaying ?? false }
+    var isStarting: Bool { backgroundStart != nil }
 
-    var isRunning: Bool { engine?.isRunning ?? false }
+    var isNodePlaying: Bool { !isStarting && playerNode?.isPlaying ?? false }
+
+    var isRunning: Bool { !isStarting && engine?.isRunning ?? false }
 
     var isIntact: Bool {
         guard let engine, let playerNode else { return false }
-        return engine.attachedNodes.contains(playerNode)
+        return isStarting || engine.attachedNodes.contains(playerNode)
     }
 
     #if !os(iOS) || VOCELLO_INTERNAL_DIAGNOSTICS
@@ -108,7 +107,7 @@ final class AVLivePreviewAudioGraph: LivePreviewAudioGraph {
     #endif
 
     var nodeSeconds: TimeInterval? {
-        guard let playerNode,
+        guard !isStarting, let playerNode,
               let lastRenderTime = playerNode.lastRenderTime,
               let playerTime = playerNode.playerTime(forNodeTime: lastRenderTime),
               playerTime.sampleRate > 0 else { return nil }
@@ -126,8 +125,28 @@ final class AVLivePreviewAudioGraph: LivePreviewAudioGraph {
     }
 
     func startIfNeeded() throws {
+        backgroundStart = nil
         guard let engine, !engine.isRunning else { return }
         try engine.start()
+    }
+
+    func startInBackground(onFinish: @escaping @MainActor (Bool) -> Void) {
+        guard let engine, !isStarting else { return }
+        let start = Task.detached(priority: .userInitiated) { @concurrent in
+            do {
+                try engine.start()
+                return true
+            } catch {
+                return false
+            }
+        }
+        backgroundStart = start
+        Task { [weak self] in
+            let started = await start.value
+            guard let self, self.backgroundStart == start else { return }
+            self.backgroundStart = nil
+            onFinish(started)
+        }
     }
 
     func playNode() {
@@ -135,6 +154,7 @@ final class AVLivePreviewAudioGraph: LivePreviewAudioGraph {
     }
 
     func pauseNode() {
+        guard !isStarting else { return }
         playerNode?.pause()
     }
 
@@ -169,13 +189,17 @@ final class AVLivePreviewAudioGraph: LivePreviewAudioGraph {
     /// assertions on the next attach.
     func retire() {
         stopObservingConfigurationChange()
-        playerNode?.stop()
-        let retiredGraph = engine.map(RetiredLivePlaybackGraph.init)
+        let unfinishedStart = backgroundStart
+        backgroundStart = nil
+        if unfinishedStart == nil { playerNode?.stop() }
+        let retiredEngine = engine
         playerNode = nil
         engine = nil
-        guard let retiredGraph else { return }
+        guard let retiredEngine else { return }
         Task.detached(priority: .utility) { @concurrent in
-            retiredGraph.stopAndReleaseResources()
+            _ = await unfinishedStart?.value
+            retiredEngine.stop()
+            retiredEngine.reset()
         }
     }
 }
@@ -202,6 +226,11 @@ final class LiveStreamingPlaybackEngine {
     }
 
     private var graph: (any LivePreviewAudioGraph)?
+    /// The graph of the take that was submitted last. Its engine starts while the take is being
+    /// generated, and `configure` takes it over at the take's first chunk.
+    private var prepared: (graph: any LivePreviewAudioGraph, format: AVAudioFormat)?
+    /// What the owner does once the engine that starts in the background runs or has failed.
+    private var onEngineStarted: (@MainActor (Bool) -> Void)?
     private let makeGraph: @MainActor (AVAudioFormat) -> any LivePreviewAudioGraph
     private(set) var format: AVAudioFormat?
     /// Maps the node's clock to the position the listener has heard.
@@ -288,9 +317,8 @@ final class LiveStreamingPlaybackEngine {
 
     /// Idempotent: if a prior pre-warm or chunk-arrival call already
     /// configured the engine with this exact format, skip the expensive
-    /// allocation + attach + connect path. This is what makes the
-    /// `prepareStreamingPreview` pre-warm a free win at the first chunk's
-    /// arrival site.
+    /// allocation + attach + connect path. A graph that was prepared for this
+    /// format is taken over, whether or not its engine runs yet.
     func configure(with format: AVAudioFormat) {
         if let graph, let existingFormat = self.format, existingFormat == format {
             // Belt-and-suspenders: the engine could have been torn down
@@ -306,7 +334,14 @@ final class LiveStreamingPlaybackEngine {
             discardGraph()
         }
 
-        let graph = makeGraph(format)
+        let graph: any LivePreviewAudioGraph
+        if let prepared, prepared.format == format, prepared.graph.isIntact {
+            graph = prepared.graph
+            self.prepared = nil
+        } else {
+            discardPreparedGraph()
+            graph = makeGraph(format)
+        }
         self.graph = graph
         self.format = format
         playhead = LivePreviewPlayhead()
@@ -485,6 +520,40 @@ final class LiveStreamingPlaybackEngine {
         try graph?.startIfNeeded()
     }
 
+    /// Whether the owner waits for `startEngineInBackground` to report.
+    var isEngineStartAwaited: Bool { onEngineStarted != nil }
+
+    /// Starts the output hardware without holding up the main actor, or waits for the start that
+    /// is under way. A graph that is stopped or discarded meanwhile reports nothing.
+    func startEngineInBackground(onFinish: @escaping @MainActor (Bool) -> Void) {
+        guard let graph else { return }
+        onEngineStarted = onFinish
+        if !graph.isStarting { startInBackground(graph) }
+    }
+
+    /// Makes the graph of a take that will deliver this format and starts its engine.
+    func prepareGraph(for format: AVAudioFormat) {
+        if let prepared, prepared.format == format, prepared.graph.isIntact { return }
+        discardPreparedGraph()
+        let graph = makeGraph(format)
+        prepared = (graph, format)
+        startInBackground(graph)
+    }
+
+    /// The take it was prepared for does not need it any more.
+    func discardPreparedGraph() {
+        prepared?.graph.retire()
+        prepared = nil
+    }
+
+    private func startInBackground(_ graph: any LivePreviewAudioGraph) {
+        graph.startInBackground { [weak self, weak graph] started in
+            guard let self, let graph, self.graph === graph, let onEngineStarted else { return }
+            self.onEngineStarted = nil
+            onEngineStarted(started)
+        }
+    }
+
     func playNode() {
         graph?.playNode()
     }
@@ -499,7 +568,12 @@ final class LiveStreamingPlaybackEngine {
     /// object until `discardGraph`, which performs the potentially blocking hardware stop away
     /// from the user-interactive main actor.
     func stopAndReset() {
-        graph?.stopNodeAndReset()
+        onEngineStarted = nil
+        if graph?.isStarting == true {
+            discardGraph()
+        } else {
+            graph?.stopNodeAndReset()
+        }
         playhead = LivePreviewPlayhead()
     }
 
@@ -533,6 +607,7 @@ final class LiveStreamingPlaybackEngine {
     /// of the attached nodes, avoiding stale-graph assertions on the next
     /// attach.
     func discardGraph() {
+        onEngineStarted = nil
         let retired = graph
         graph = nil
         retired?.retire()

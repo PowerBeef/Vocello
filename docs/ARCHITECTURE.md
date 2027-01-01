@@ -1023,6 +1023,15 @@ machine-readable (a path, or JSON with `--json`); progress goes to stderr. Full 
   - When the result arrives, its waveform and real length take over at once, while the preview still plays. The bar keeps
     its place and glides to the true one (`PlaybackProgressGlide`) instead of jumping or standing still.
   - A take heard to its end rests there, and Play starts it over.
+- **The sound output starts in the background on the Mac.** `AVAudioEngine.start()` takes 0.1 to 0.25 seconds, and the
+  window stood still for it in the middle of the preview's entrance.
+  - With Auto-play on, a take's graph is made and its engine started when the take is submitted
+    (`LiveStreamingPlaybackEngine.prepareGraph`). The take's first chunk takes it over. Otherwise the engine starts with Play, and a
+    take that waits for the one before it starts its engine at its turn.
+  - Nearly every call to an engine that is starting waits for it, so `AVLivePreviewAudioGraph` answers for it meanwhile.
+  - The engine stops when the finished file takes over, and on the Mac also when a paused take is finished. Left running,
+    it held the sound output and kept the Mac from sleeping.
+  - The iPhone still starts it on the main actor, after the audio session is active.
 - **`Sources/iOSSupport/`** is the iOS counterpart to macOS `Services/`: runtime helpers + model wrappers
   coordinating through the **App Group** container
   (`group.com.patricedery.vocello.shared`) and a `UserDefaults` suite, plus the pure ordering

@@ -84,6 +84,24 @@ final class FakeLivePreviewGraph: LivePreviewAudioGraph {
 
     func startIfNeeded() throws { isRunning = true }
 
+    /// A background start finishes at once unless a test holds it.
+    var holdsBackgroundStart = false
+    private var finishStart: (@MainActor (Bool) -> Void)?
+    var isStarting: Bool { finishStart != nil }
+
+    func startInBackground(onFinish: @escaping @MainActor (Bool) -> Void) {
+        guard !isStarting else { return }
+        finishStart = onFinish
+        if !holdsBackgroundStart { finishBackgroundStart() }
+    }
+
+    func finishBackgroundStart(started: Bool = true) {
+        guard let onFinish = finishStart else { return }
+        finishStart = nil
+        isRunning = started
+        onFinish(started)
+    }
+
     func playNode() { isNodePlaying = true }
 
     func pauseNode() { isNodePlaying = false }
@@ -105,6 +123,8 @@ final class FakeLivePreviewGraph: LivePreviewAudioGraph {
 
     func retire() {
         retired = true
+        finishStart = nil
+        isRunning = false
         isNodePlaying = false
     }
 
@@ -320,6 +340,45 @@ final class LiveStreamingPlaybackEngineTests: XCTestCase {
             try XCTUnwrap(engine.heardSeconds), 2.5, accuracy: 1e-9,
             "neither the idle clock time nor the silence counts as heard audio"
         )
+    }
+
+    /// The one test on a real output, with silence. It is skipped on a Mac without one.
+    func testARealOutputStartsWithoutHoldingUpTheMainActor() async throws {
+        let format = try XCTUnwrap(AVAudioFormat(
+            commonFormat: .pcmFormatInt16, sampleRate: Self.sampleRate, channels: 1, interleaved: false
+        ))
+        let probe = AVAudioEngine()
+        let outputRate = probe.outputNode.outputFormat(forBus: 0).sampleRate
+        withExtendedLifetime(probe) {}
+        try XCTSkipIf(outputRate == 0, "no sound output")
+        let graph = AVLivePreviewAudioGraph(format: format)
+        var reports: [Bool] = []
+        let clock = ContinuousClock()
+        let begun = clock.now
+        let asked = clock.measure {
+            graph.startInBackground { reports.append($0) }
+            XCTAssertTrue(graph.isStarting)
+            XCTAssertTrue(graph.isIntact)
+            XCTAssertFalse(graph.isRunning)
+            XCTAssertFalse(graph.isNodePlaying)
+            XCTAssertNil(graph.nodeSeconds)
+            graph.pauseNode()
+        }
+        for _ in 0..<5_000 where graph.isStarting { try await Task.sleep(for: .milliseconds(1)) }
+        XCTAssertLessThan(asked * 2, begun.duration(to: clock.now), "nothing may wait for the start")
+        try XCTSkipIf(reports == [false], "the sound output of this Mac does not start")
+        XCTAssertEqual(reports, [true])
+        XCTAssertTrue(graph.isRunning)
+        graph.playNode()
+        XCTAssertTrue(graph.isNodePlaying)
+        graph.retire()
+        XCTAssertFalse(graph.isRunning)
+
+        let cancelled = AVLivePreviewAudioGraph(format: format)
+        cancelled.startInBackground { reports.append($0) }
+        cancelled.retire()
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(reports, [true], "a retired graph reports nothing")
     }
 
     func testAStopReturnsThePlayheadToZero() throws {

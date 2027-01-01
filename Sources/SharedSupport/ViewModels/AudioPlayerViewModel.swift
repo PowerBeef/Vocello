@@ -419,6 +419,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
             NotificationCenter.default.removeObserver(recordingObserver)
         }
         #endif
+        livePlayback.discardPreparedGraph()
         teardownLivePlayback(clearSession: true)
         stopFilePlayback(clearPlayer: true)
     }
@@ -454,11 +455,12 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
     /// A preview whose node has played is handed over whether it is audible,
     /// paused or held by an underrun: the stopped engine dropped the node's
     /// queue without a completion, so a resume in place would skip that audio
-    /// and never drain (RF-61). One still filling its first prebuffer has not
-    /// started its engine and starts it on the next Play or chunk. File
+    /// and never drain (RF-61). One still filling its first prebuffer has given
+    /// its node nothing and starts its engine again when it plays. File
     /// playback (`AVAudioPlayer`) follows the new device by itself.
     private func handleLiveOutputConfigurationChange() {
-        guard playbackMode == .live, isPlaying || livePlaybackStarted else { return }
+        guard playbackMode == .live,
+              isPlaying || livePlaybackStarted || livePlayback.scheduledCount > 0 else { return }
         AppPerformanceSignposts.emit("Live Preview Output Changed")
         retireLiveGraphKeepingHeardPosition()
     }
@@ -632,6 +634,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
             guard ownsGenerationPlayback(playbackOperationID) else { return }
         } else {
             generationPlaybackOwnership.revoke()
+            livePlayback.discardPreparedGraph()
         }
         #if os(iOS)
         shouldResumeAfterInterruption = false
@@ -768,6 +771,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         currentGenerationMode = nil
         pendingAutoplaySignpost = false
         discardQueuedLiveSessions()
+        livePlayback.discardPreparedGraph()
         stop()
         teardownLivePlayback(clearSession: true)
         stopFilePlayback(clearPlayer: true)
@@ -834,6 +838,11 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         // A newly submitted take: an earlier take's upcoming hold is spent.
         if estimate != nil {
             liveAutoplay.clearUpcomingHold()
+            #if os(macOS)
+            prepareLiveOutput(autoPlay: AudioService.shouldAutoPlay)
+            #endif
+        } else {
+            livePlayback.discardPreparedGraph()
         }
     }
 
@@ -893,6 +902,9 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         setLivePreviewPhase(.buffering)
         playbackPresentationContext = .generatePreview
         generatePreviewVisibilityState = .preparing
+        #if os(macOS)
+        prepareLiveOutput(autoPlay: shouldAutoPlay)
+        #else
         // Pre-warm the AVAudioEngine + player node + audio graph with
         // the engine's expected output format (24 kHz Int16 mono per
         // the Qwen3-TTS streaming contract). This avoids paying the
@@ -909,6 +921,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         ) {
             livePlayback.configure(with: prewarmFormat)
         }
+        #endif
     }
 
     func completeStreamingPreview(
@@ -1058,12 +1071,19 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
             // through). When the queue drains and
             // `finishLivePlaybackAfterDrainingBuffers` fires, the
             // session ID is recorded there.
+            #if os(macOS)
+            // A held take waits in its file instead, where Play would continue
+            // it anyway, and the sound output is free meanwhile.
+            if !isPlaying { retireLiveGraphKeepingHeardPosition() }
+            #else
             break
+            #endif
         }
     }
 
     func abortLivePreviewIfNeeded() {
         pendingLivePreviewEstimate = nil
+        livePlayback.discardPreparedGraph()
         liveAutoplay.clearUpcomingHold()
         // N8: the live session and the waiting takes go; a final file that
         // already plays (an earlier line's) keeps playing.
@@ -1088,6 +1108,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
     /// A user dismissal or another audio selection still wins over this cleanup.
     func finishGenerationPreview(playbackOperationID: UUID) {
         #if os(macOS)
+        livePlayback.discardPreparedGraph()
         guard ownsGenerationPlayback(playbackOperationID) else { return }
         generationPlaybackOwnership.finishStream(operationID: playbackOperationID)
         #endif
@@ -1428,7 +1449,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
             // its prebuffer or an underrun was holding back.
             livePlayback.releaseAll()
             startLiveNode()
-            guard isPlaying else {
+            guard isPlaying || livePlayback.isEngineStartAwaited else {
                 discardQueuedLiveSessions()
                 return false
             }
@@ -1777,7 +1798,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
     /// decision to start lives in `LivePreviewStartPolicy`.
     private func playOrBufferLiveAudio() {
         if isPlaying, livePlayback.isNodePlaying {
-            releaseLiveAudio(nodePlays: true)
+            releaseLiveAudio()
             setLivePreviewPhase(.playing)
             return
         }
@@ -1800,18 +1821,16 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         case .rejectBuffer:
             AppPerformanceSignposts.emit("Should Start Reject Buffer")
         }
-        releaseLiveAudio(nodePlays: false)
         setLivePreviewPhase(.buffering)
     }
 
     /// Gives the player node its audio. All of it, as long as it lasts to the
     /// end of the take. A take that is arriving too slowly for that will have
     /// to pause, and only audio up to a pause of the speech is released, so
-    /// that it stops there. While the node waits, such a take keeps its audio
-    /// back until it starts.
-    private func releaseLiveAudio(nodePlays: Bool) {
+    /// that it stops there. A node that waits gets its audio when it plays, so
+    /// an output change meanwhile costs nothing.
+    private func releaseLiveAudio() {
         if let supply = livePreviewSupply, !supply.lasts(queuedSeconds: livePlayback.unplayedSeconds) {
-            guard nodePlays else { return }
             livePlayback.releaseThroughLastPause(supply: supply)
         } else {
             livePlayback.releaseAll()
@@ -1896,12 +1915,17 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         if !isPlaying {
             claimSharedPlaybackSession()
         }
+        #else
+        guard livePlayback.isEngineRunning else {
+            playWhenLiveEngineRuns()
+            return
+        }
         #endif
         do {
             try livePlayback.startEngineIfNeeded()
             // Counted before the release, which may cut a chunk in two.
             let queuedChunks = livePlayback.queuedCount
-            releaseLiveAudio(nodePlays: true)
+            releaseLiveAudio()
             if !livePlayback.isNodePlaying {
                 // No silence is scheduled and nothing is added to the playhead here: the node kept
                 // its queue and its clock across the pause, and an underrun queued its own
@@ -1925,6 +1949,37 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
             playbackError = .couldNotStart
         }
     }
+
+    #if os(macOS)
+    /// Starting the output hardware takes 0.1 to 0.25 s, and on the main actor
+    /// the window would stand still for it, in the middle of the animation that
+    /// brings the preview in. So it happens in the background, and by the time
+    /// the take's first sound is there the output runs. A take that waits for
+    /// the one before it, or that the listener holds, starts it at its turn.
+    private func prepareLiveOutput(autoPlay: Bool) {
+        guard autoPlay, let operationID = generationPlaybackOwnership.operationID,
+              ownsGenerationPlayback(operationID) else { return }
+        let waits = operationID == liveAutoplay.operationID
+            && (liveAutoplay.isHeld || previousTakeState != .silent)
+        guard !waits, let format = AVAudioFormat(
+            commonFormat: .pcmFormatInt16, sampleRate: 24_000, channels: 1, interleaved: false
+        ) else { return }
+        livePlayback.prepareGraph(for: format)
+    }
+
+    /// A hold that comes before the output runs wins.
+    private func playWhenLiveEngineRuns() {
+        livePlayback.startEngineInBackground { [weak self] started in
+            guard let self, liveAutoplayEnabled else { return }
+            guard started else {
+                playbackError = .couldNotStart
+                promoteQueuedLiveSession()
+                return
+            }
+            startLiveNode()
+        }
+    }
+    #endif
 
     private func handleLiveBufferPlaybackCompletion(sessionID: String? = nil) {
         guard playbackMode == .live else { return }
@@ -2044,6 +2099,8 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
             )
         } catch {
             playbackError = VocelloPresentationText.PlaybackFailure(error)
+            // The preview has ended and nothing takes its place.
+            if !isPlaying { livePlayback.discardGraph() }
         }
     }
 
@@ -2202,6 +2259,9 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
             livePreviewDuration = 0
             resetLiveSupply()
             livePlayback.clearFormat()
+            // The file plays from here. An engine left running would hold the
+            // sound output and keep the Mac from sleeping until the next take.
+            livePlayback.discardGraph()
             livePreviewEstimate = nil
             liveExpectedFrameOffset = nil
             livePreviewDisabledSessionID = nil

@@ -16,6 +16,8 @@ final class AudioPlayerLivePreviewTests: XCTestCase {
     private static var chunkFrames: Int { Int(chunkSeconds * Double(sampleRate)) }
 
     private var graphs: [FakeLivePreviewGraph] = []
+    /// The output hardware of the next graphs starts only when a test says so.
+    private var holdsEngineStarts = false
     private var player: AudioPlayerViewModel!
     private var clock = SimulatedClock()
     /// The playback evidence of the takes that a test submits to it.
@@ -31,6 +33,7 @@ final class AudioPlayerLivePreviewTests: XCTestCase {
 
     override func setUp() async throws {
         graphs = []
+        holdsEngineStarts = false
         nextFrameOffset = 0
         _ = makeTimedPlayer(outputLatencyFrames: 0)
         player.beginGenerationPlayback(operationID: operationID, mode: .custom)
@@ -203,7 +206,7 @@ final class AudioPlayerLivePreviewTests: XCTestCase {
         XCTAssertFalse(player.isPlaying)
     }
 
-    /// A preview that never played has started no engine, so nothing was dropped: it keeps
+    /// A preview that never played has given its node nothing, so nothing was dropped: it keeps
     /// its graph and plays from it.
     func testAnOutputChangeBeforeThePreviewPlaysKeepsItsGraph() async throws {
         player.pause()
@@ -671,6 +674,163 @@ final class AudioPlayerLivePreviewTests: XCTestCase {
         player.stop()
     }
 
+    // MARK: - The start of the output hardware
+
+    /// Submits the take again as Studio does, on an output that starts when the test says so.
+    private func submitWithASlowOutput(operationID: UUID? = nil) throws -> FakeLivePreviewGraph {
+        holdsEngineStarts = true
+        nextFrameOffset = 0
+        let operationID = operationID ?? self.operationID
+        player.beginGenerationPlayback(operationID: operationID, mode: .custom)
+        player.claimGenerationStream(generationID, operationID: operationID)
+        player.setLivePreviewEstimate(LivePreviewEstimate(text: "A short take."))
+        return try XCTUnwrap(graphs.last)
+    }
+
+    /// The window stands still while the output hardware starts on the main actor.
+    func testTheOutputStartsBeforeTheFirstSoundAndHoldsNothingUp() async throws {
+        player.dismiss()
+        graphs = []
+        let graph = try submitWithASlowOutput()
+        XCTAssertTrue(graph.isStarting, "the hardware starts as soon as the take is submitted")
+        for _ in 0..<4 { await deliverChunk() }
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertFalse(graph.isRunning, "the player must not start it a second time, on the main actor")
+        graph.finishBackgroundStart()
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertTrue(graph.isNodePlaying)
+        XCTAssertEqual(graph.samples.count, 4 * Self.chunkFrames)
+        XCTAssertEqual(graphs.count, 1, "the take plays on the output that was prepared for it")
+    }
+
+    func testAPreparedOutputWaitsForThePrebuffer() async throws {
+        player.dismiss()
+        graphs = []
+        let graph = try submitWithASlowOutput()
+        graph.finishBackgroundStart()
+        XCTAssertTrue(graph.isRunning)
+        XCTAssertFalse(player.isPlaying, "nothing has arrived yet")
+        _ = await deliverChunksUntilPlaying()
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertEqual(graphs.count, 1)
+    }
+
+    /// A take of its own replaces the one that plays, so its output does not wait for it.
+    func testTheNextTakeIsPreparedWhileAnotherOnePlays() async throws {
+        _ = await deliverChunksUntilPlaying()
+        let playing = try XCTUnwrap(graphs.last)
+        let next = try submitWithASlowOutput(operationID: UUID())
+        XCTAssertFalse(next === playing)
+        XCTAssertTrue(next.isStarting)
+        XCTAssertTrue(playing.isNodePlaying, "the take that plays goes on")
+    }
+
+    func testAnOutputIsReleasedWhenItsTakeEndsWithoutASound() throws {
+        let file = try writeSilentWAV(durationSeconds: 1)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let operationID = self.operationID
+        let ends: [(String, (AudioPlayerViewModel) -> Void)] = [
+            ("cancelled", { $0.abortLivePreviewIfNeeded() }),
+            ("finished without a stream", { $0.setLivePreviewEstimate(nil) }),
+            ("the end of a long text", { $0.finishGenerationPreview(playbackOperationID: operationID) }),
+            ("another recording", { $0.playFile(file.path, title: "earlier") }),
+            ("dismissed", { $0.dismiss() }),
+        ]
+        for (name, end) in ends {
+            player.dismiss()
+            let graph = try submitWithASlowOutput()
+            XCTAssertFalse(graph.retired, name)
+            end(player)
+            XCTAssertTrue(graph.retired, name)
+        }
+        let count = graphs.count
+        player.setLivePreviewEstimate(LivePreviewEstimate(text: "The next line of a dismissed operation."))
+        XCTAssertEqual(graphs.count, count, "nobody will hear it, so nothing is prepared")
+    }
+
+    func testAPauseWhileTheOutputStartsWins() async throws {
+        player.dismiss()
+        let graph = try submitWithASlowOutput()
+        for _ in 0..<4 { await deliverChunk() }
+        player.pause()
+        graph.finishBackgroundStart()
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertFalse(graph.isNodePlaying)
+        player.play()
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertEqual(graph.samples.count, 4 * Self.chunkFrames)
+    }
+
+    func testAnOutputThatDoesNotStartIsReportedAndTriedAgain() async throws {
+        player.dismiss()
+        let graph = try submitWithASlowOutput()
+        for _ in 0..<4 { await deliverChunk() }
+        graph.finishBackgroundStart(started: false)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertNotNil(player.playbackError)
+        await deliverChunk()
+        XCTAssertTrue(graph.isStarting)
+        graph.finishBackgroundStart()
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertNil(player.playbackError)
+        XCTAssertEqual(graph.samples.count, 5 * Self.chunkFrames)
+    }
+
+    /// A line shorter than the prebuffer plays once the next one arrives, also when its output
+    /// is not ready yet.
+    func testALineWaitingForTheOutputIsNotDroppedForTheNextOne() async throws {
+        player.dismiss()
+        let graph = try submitWithASlowOutput()
+        await deliverChunk()
+        XCTAssertFalse(player.isPlaying)
+        player.prepareStreamingPreview(
+            title: "next", shouldAutoPlay: true, generationID: UUID(), playbackOperationID: operationID
+        )
+        XCTAssertFalse(graph.retired)
+        graph.finishBackgroundStart()
+        XCTAssertTrue(player.isPlaying)
+        XCTAssertEqual(graph.samples.count, Self.chunkFrames)
+    }
+
+    /// Play gave the node its audio, and the stopped engine may have dropped it.
+    func testAnOutputChangeWhileTheOutputStartsForPlayRetiresItsGraph() async throws {
+        player.dismiss()
+        let graph = try submitWithASlowOutput()
+        await deliverChunk()
+        player.play()
+        graph.reportConfigurationChange()
+        XCTAssertTrue(graph.retired)
+        graph.finishBackgroundStart()
+        XCTAssertFalse(player.isPlaying)
+    }
+
+    /// A take paused when its result arrives waits in its file, and the output is free.
+    func testAPausedTakeReleasesTheOutputWhenItsResultArrives() async throws {
+        let take = try await stream(seconds: 4, work: 0.2, chunk: 0.32, clock: makeTimedPlayer())
+        player.updatePlaybackProgress()
+        player.pause()
+        let heard = player.currentTime
+        XCTAssertGreaterThan(heard, 0)
+        let file = try writeSilentWAV(durationSeconds: 4)
+        defer { try? FileManager.default.removeItem(at: file) }
+        complete(take, with: file)
+        XCTAssertEqual(take.graph?.retired, true)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertEqual(player.currentTime, heard, accuracy: 0.05)
+        XCTAssertTrue(player.presentsPreview(of: take.id), "the card stays")
+    }
+
+    /// An engine left running holds the sound output and keeps the Mac from sleeping.
+    func testTheOutputIsReleasedWhenTheFileTakesOver() async throws {
+        let take = try await stream(seconds: 4, work: 0.2, chunk: 0.32, clock: makeTimedPlayer())
+        XCTAssertEqual(take.graph?.isRunning, true)
+        let file = try writeSilentWAV(durationSeconds: 4)
+        defer { try? FileManager.default.removeItem(at: file) }
+        complete(take, with: file)
+        await playOn(take.graph) { !player.isPlaying }
+        XCTAssertEqual(take.graph?.retired, true)
+    }
+
     // MARK: - One preview for every speed
 
     private struct SimulatedTake {
@@ -847,6 +1007,7 @@ final class AudioPlayerLivePreviewTests: XCTestCase {
             livePlayback: LiveStreamingPlaybackEngine { [weak self] _ in
                 let graph = FakeLivePreviewGraph()
                 graph.outputLatencyFrames = outputLatencyFrames
+                graph.holdsBackgroundStart = self?.holdsEngineStarts ?? false
                 self?.graphs.append(graph)
                 return graph
             },
@@ -967,9 +1128,13 @@ final class AudioPlayerLivePreviewTests: XCTestCase {
     func testTheEndOfTheStreamRespectsAPause() async throws {
         let take = try await streamKeepingAudioBack()
         player.pause()
+        let length = player.duration
         postStreamEnd(of: take.id)
-        await settle { take.graph?.samples.count == take.samples.count }
+        await settle { false }
         XCTAssertFalse(player.isPlaying, "only Play ends a pause")
+        XCTAssertEqual(player.duration, length)
+        player.play()
+        XCTAssertTrue(player.isPlaying)
         XCTAssertEqual(take.graph?.samples, take.samples)
     }
 

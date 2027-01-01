@@ -92,9 +92,12 @@ final class VocelloMacPerfUITests: VocelloMacUITestCase {
     }
 
     /// Prints the scenario's marker and, with it, where the scenario's lane
-    /// time went before and during its window (audit #82).
+    /// time went before and during its window (audit #82). The probe writes
+    /// blocks of half a second, so the app stays open until the window's last
+    /// one is complete. A short window lost over a tenth of itself without it.
     private func emit(_ marker: VocelloUIPerfScenarioMarker) {
         marker.emit()
+        Thread.sleep(forTimeInterval: 0.6)
         setupStamps["windowStart"] = marker.windowStartEpochMS
         setupStamps["windowEnd"] = marker.windowEndEpochMS
         VocelloUIPerfSetupMarker(

@@ -317,7 +317,7 @@ The same app then ran on a rented iPhone 18 Pro (`applegpu_g19p`, iOS 27.0), a s
 **25 of 25 takes** without a change.
 
 What remains is to **test the other devices**: a real M1 or M2 first, then an M3 or M4, an M5 and an iPhone 15 Pro or 16. On a Mac the CLI
-and the signed recordings are enough.
+and the signed recordings are enough. On January 1 the maintainer decided that 4.0 for the Mac does not wait for these.
 
 ### What the port has taught
 

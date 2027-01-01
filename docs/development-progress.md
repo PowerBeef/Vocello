@@ -20,19 +20,20 @@ then `0a63f634` (November 16 to 25), `3eeed981` (October 26 to November 15), `20
 ### Release of the Mac app and the CLI
 
 On December 31 the maintainer asked to get the Mac app and the CLI ready and released first, and to return to iOS afterwards.
-Every push, tag, approval and publication still needs their yes. The steps, in this order because a fix in the first one would void the later ones:
+Every push, tag, approval and publication still needs their yes. The steps, in order:
 
-1. **A real M1 and M2.** No Mac except this M6 has run the engine, and the Macs of GitHub skip all 133 GPU tests. The package that ran on the
-   rented iPhones (`r400-10-modes-dec31-01`) admits iPads with an M1, M2 or M3, whose GPUs have the designs of those Macs. Whether AWS has one with
-   iOS 26 or later is not checked, because the sign-in has expired. The run needs its own plan and yes.
-2. **One Xcode.** The release workflow builds with Xcode 27.2, and this Mac has 27.3. Promotion refuses records from another version, unless the maintainer accepts the difference by name. GitHub's image offers
+1. **One Xcode.** The release workflow builds with Xcode 27.2, and this Mac has 27.3. Promotion refuses records from another version, unless the maintainer accepts the difference by name. GitHub's image offers
    27.3 with the same build, 27C47. Changing `native` in `config/toolchain.json` needs the maintainer's yes.
-3. **Mac runs on the candidate.** All three passed on `82ca36e7` on January 1 ([results](#mac-app-runs-of-january-1)). A later change of the app needs them
+2. **Mac runs on the candidate.** All three passed on `82ca36e7` on January 1 ([results](#mac-app-runs-of-january-1)). A later change of the app needs them
    again, 10 to 13 minutes each in a window on this Mac. Nobody has listened to the live preview yet.
-4. **Public facts, README and website** move to 4.0 with the numbers of those runs, as the [checklist](reference/macos-release-qa.md#publication-checklist-the-flip-to-a-new-release) says.
-5. **Push, CI, tag `v4.0.0`.** The tag builds a signed draft and does not upload an iOS app. The maintainer approves the release environment.
-6. **Evidence on the tag, then publication.** `quality_promotion.py classify --base v3.2.1 --platform macos` asks for seven lanes: UI benchmark, UI
+3. **Public facts, README and website** move to 4.0 with the numbers of those runs, as the [checklist](reference/macos-release-qa.md#publication-checklist-the-flip-to-a-new-release) says.
+4. **Push, CI, tag `v4.0.0`.** The tag builds a signed draft and does not upload an iOS app. The maintainer approves the release environment.
+5. **Evidence on the tag, then publication.** `quality_promotion.py classify --base v3.2.1 --platform macos` asks for seven lanes: UI benchmark, UI
    performance, engine, languages, delivery, retained memory and a model download of 2.2 GB. The signed CLI is qualified as well.
+
+On January 1 the maintainer dropped the run on a real M1 or M2 that came first in this list. The project began on an M2 Mac mini with 8 GB, and the iPhone 14 Pro,
+whose GPU Apple's compiler counts to the same design, matches in 41 of 41 takes. So no Mac except this M6 has run the engine of 4.0, and the notes say so. If one is wanted
+later, AWS rents whole Macs with an M1 or M2 for at least 24 hours.
 
 Checked on December 31: the notes, the build number and the release tools pass, and the release environment holds the signing secrets. The release
 rehearsal passed on [`f79fd70f`](https://github.com/PowerBeef/Vocello/actions/runs/52935026062). The database and the model catalog have not changed since 3.2.1. Two voices and two

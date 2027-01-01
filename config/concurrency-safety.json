@@ -136,6 +136,20 @@
       "tests": [
         "Tests/VocelloCoreTests/VoiceCloneEnrollmentConfidenceTests.swift"
       ]
+    },
+    {
+      "id": "live-preview-engine-transfer",
+      "source": "Sources/SharedSupport/Services/LiveStreamingPlaybackEngine.swift",
+      "types": [
+        "LivePreviewEngineTransfer"
+      ],
+      "owner": "AVLivePreviewAudioGraph on the main actor, which starts and retires one AVAudioEngine",
+      "invariant": "An immutable box around the engine, which Apple declares Sendable from the SDK of Xcode 27. During a background start the owner only schedules buffers, which does not wait, or retires the graph. It does not read the engine or its node and does not start, play, stop or reset them until the start has reported. Retirement removes the graph's references first, waits for a start that is under way, and then only stops and resets the engine. The listed test drives the box with a real output and is skipped on a Mac without one.",
+      "reviewedAt": "2027-01-01",
+      "removalCondition": "Remove when the security scan builds with an SDK that declares AVAudioEngine Sendable, as the SDK of Xcode 27 does.",
+      "tests": [
+        "Tests/VocelloCoreTests/LiveStreamingPlaybackEngineTests.swift"
+      ]
     }
   ]
 }

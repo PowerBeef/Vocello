@@ -4,6 +4,14 @@ import Foundation
 import Darwin
 #endif
 
+/// Carries the engine of a live preview off the main actor, to start it in the background and to
+/// end it. Xcode 27's SDK declares AVAudioEngine Sendable. The one of Xcode 26.6, which builds the
+/// security scan, does not. While a start is under way the main actor only schedules buffers, which
+/// does not wait, or retires the graph, which gives up its own reference before the teardown.
+private struct LivePreviewEngineTransfer: @unchecked Sendable {
+    let engine: AVAudioEngine
+}
+
 /// What the live preview asks of an audio graph: one player node's queue, clock and transport
 /// (RF-61, audit finding T9). `AVLivePreviewAudioGraph` is the shipping one; a test supplies its
 /// own, so the order buffers are scheduled in and the playhead arithmetic run without audio
@@ -132,9 +140,10 @@ final class AVLivePreviewAudioGraph: LivePreviewAudioGraph {
 
     func startInBackground(onFinish: @escaping @MainActor (Bool) -> Void) {
         guard let engine, !isStarting else { return }
+        let transfer = LivePreviewEngineTransfer(engine: engine)
         let start = Task.detached(priority: .userInitiated) { @concurrent in
             do {
-                try engine.start()
+                try transfer.engine.start()
                 return true
             } catch {
                 return false
@@ -192,14 +201,14 @@ final class AVLivePreviewAudioGraph: LivePreviewAudioGraph {
         let unfinishedStart = backgroundStart
         backgroundStart = nil
         if unfinishedStart == nil { playerNode?.stop() }
-        let retiredEngine = engine
+        let retired = engine.map(LivePreviewEngineTransfer.init)
         playerNode = nil
         engine = nil
-        guard let retiredEngine else { return }
+        guard let retired else { return }
         Task.detached(priority: .utility) { @concurrent in
             _ = await unfinishedStart?.value
-            retiredEngine.stop()
-            retiredEngine.reset()
+            retired.engine.stop()
+            retired.engine.reset()
         }
     }
 }

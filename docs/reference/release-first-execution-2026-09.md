@@ -17,7 +17,10 @@ The [roadmap](../ROADMAP.md) has one objective, `R400-10`. Reproduce shipped
 3.2.1 speech exactly while preserving native Metal 4 performance and efficiency.
 The [parity plan](claude-takeover-plan.md) sets the method and the
 [checkpoint](../development-progress.md#resume-now) holds the current evidence.
-Tooling that compares output with 3.2.1 is in scope. Release qualification remains on hold.
+Tooling that compares output with 3.2.1 is in scope. On December 31, 2026 the maintainer asked to get the
+Mac app and the CLI ready and released first, and to return to iOS afterwards. The
+[steps](../development-progress.md#release-of-the-mac-app-and-the-cli) are in the checkpoint. Each push, tag,
+approval and publication still needs their explicit yes.
 
 | Surface | Released | Candidate on `main` |
 | --- | --- | --- |

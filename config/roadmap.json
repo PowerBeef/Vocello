@@ -4,7 +4,7 @@
   "focusLock": {
     "plan": "metal4-mlx-321-parity",
     "decided": "2026-12-22",
-    "decision": "This is the sole objective. The method is to port MLX's kernels whole into native Metal 4. The Mac CLI comparison checks final samples and delivery outcomes. The progress note of R400-10 says what is verified. Vocello 3.2.1 stays public and 4.0 remains on hold.",
+    "decision": "This is the sole objective. The method is to port MLX's kernels whole into native Metal 4. The Mac CLI comparison checks final samples and delivery outcomes. The progress note of R400-10 says what is verified. On December 31, 2026 the maintainer asked for the release of the Mac app and the CLI first, then iOS. Vocello 3.2.1 stays public until they approve each release step.",
     "maxInFlight": 1,
     "freeze": {
       "commit": "35ddd3016a3a2eb844a02191b2949360e70d6dfb"
@@ -46,7 +46,7 @@
         "R400-08",
         "R400-09"
       ],
-      "notes": "December 31: a rented iPhone 14 Pro (A16, not a supported chip) gave the samples of signed 3.2.1 in 41 of 41 takes with the kernels of 16eca5a9, and a rented iPhone 18 Pro in 25 of 25, both in all three modes. The A16 needed portable maths functions and strict versions of the kernels that MLX ships with fast math. On this Mac the CLI still gives all 196 recordings, and compare-release passed with 22 of 22 delivered pairs. The iPhone 14 Pro needs about 1.45 seconds of work for each second of speech, 1.8 for Voice Cloning, and the iPhone 18 Pro 0.33 to 0.38. The live preview of both apps now adapts to the speed of the device, tested on this Mac without an app and not heard on a phone yet. Not covered on the rented phones: saved voices and the app's own planning of long texts. Next: listen to the preview on an iPhone, then a real M1 or M2. The maintainer wants to lower the minimum iPhone in the next iOS release. The minimum has not changed, and Apple has no capability key for exactly the A16."
+      "notes": "December 31: the maintainer wants the Mac app and the CLI released first, then iOS. The checkpoint lists the steps: compare a real M1 and M2, one Xcode version for release and measurements, the Mac UI runs on the candidate, public facts and website, tag, evidence on the tag. Data of 3.2.1 works in 4.0 and the other way round. So far signed 3.2.1 is matched in 196 of 196 recordings by the CLI on an M6, 171 of 171 takes on an iPhone 17 Pro, 41 of 41 on a rented iPhone 14 Pro (A16, not a supported chip) and 25 of 25 on an iPhone 18 Pro. No other Mac has been compared. The live preview of both apps adapts to the speed of the device. Nobody has heard it yet. For iOS later: listen on a phone, saved voices and the planning of long texts on other phones, and the lower minimum iPhone, which has not changed because Apple has no capability key for exactly the A16."
     }
   ]
 }

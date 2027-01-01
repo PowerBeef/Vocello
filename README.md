@@ -177,7 +177,7 @@ The build generates the Xcode project from `project.yml`. Run `scripts/dev.sh ch
 
 ## What's next for Vocello
 
-**Vocello 3.2.1 is the current release** for Mac, command line and iPhone. **4.0.0 (build 37)** is on hold. It has no release date. The [hardware requirements](#install-and-requirements) are unchanged.
+**Vocello 3.2.1 is the current release** for Mac, command line and iPhone. **4.0.0 (build 37)** comes to the Mac and the command line first. The iPhone app follows. There is no release date. The [hardware requirements](#install-and-requirements) are unchanged.
 
 **One goal for Metal 4.** For the same request and seed, we want to reproduce the speech from 3.2.1 sample for sample while keeping Metal 4’s speed and efficiency, especially on iPhone. That includes the words, pronunciation, timing and voice that 3.2.1 actually produced, even when the reading was imperfect.
 

@@ -502,7 +502,7 @@ it passed on an iPhone. The first Metal 4 path stays in the package, but no prod
 3. Extend to all four paths and ten languages, then long-form joins.
 
 **Done when** `compare-release` reports identical samples and outcomes. It does on this Mac, last on `33c82646`. 3.2.1 stays
-public and 4.0 stays on hold until the maintainer decides to release it.
+public until the maintainer approves the release of 4.0. On December 31 they asked for the Mac app and the CLI first.
 
 ### Phase 4. Measure the cost, then decide
 

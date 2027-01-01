@@ -44,8 +44,9 @@ explicit paths. Never stash or broadly stage.
 ## Product and authority
 
 - **Public stable** is `3.2.1` for Mac, CLI and the iOS App Store. Keep public links and claims on it
-  until the public facts change. Keep 4.0.0 build 37 unpublished. No target dates or further
-  TestFlight beta builds.
+  until the public facts change. The maintainer wants 4.0.0 build 37 out for the Mac and the CLI first, and for
+  iPhone afterwards ([steps](docs/development-progress.md#release-of-the-mac-app-and-the-cli)). It stays
+  unpublished until they approve each step. No target dates or further TestFlight beta builds.
 - **Development on `main`** has one [objective](docs/ROADMAP.md), `R400-10`: reproduce shipped 3.2.1
   MLX speech sample for sample for the same request and seed, imperfections included, while
   preserving Metal 4 speed and efficiency, especially on iPhone. 3.2.1 is the quality target. Do not

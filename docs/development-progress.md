@@ -17,6 +17,27 @@ then `0a63f634` (November 16 to 25), `3eeed981` (October 26 to November 15), `20
 
 ## Resume now
 
+### Release of the Mac app and the CLI
+
+On December 31 the maintainer asked to get the Mac app and the CLI ready and released first, and to return to iOS afterwards.
+Every push, tag, approval and publication still needs their yes. The steps, in this order because a fix in the first one would void the later ones:
+
+1. **A real M1 and M2.** No Mac except this M6 has run the engine, and the Macs of GitHub skip all 133 GPU tests. The package that ran on the
+   rented iPhones (`r400-10-modes-dec31-01`) admits iPads with an M1, M2 or M3, whose GPUs have the designs of those Macs. Whether AWS has one with
+   iOS 26 or later is not checked, because the sign-in has expired. The run needs its own plan and yes.
+2. **One Xcode.** The release workflow builds with Xcode 27.2, and this Mac has 27.3. Promotion refuses records from another version, unless the maintainer accepts the difference by name. GitHub's image offers
+   27.3 with the same build, 27C47. Changing `native` in `config/toolchain.json` needs the maintainer's yes.
+3. **Mac runs on the candidate.** UI smoke, `perf` and the 29-take `benchmark`, 10 to 13 minutes each in their last runs. They take over
+   the Mac, so they need a window. The last smoke run is older than the new live preview, which also needs a listener.
+4. **Public facts, README and website** move to 4.0 with the numbers of those runs, as the [checklist](reference/macos-release-qa.md#publication-checklist-the-flip-to-a-new-release) says.
+5. **Push, CI, tag `v4.0.0`.** The tag builds a signed draft and does not upload an iOS app. The maintainer approves the release environment.
+6. **Evidence on the tag, then publication.** `quality_promotion.py classify --base v3.2.1 --platform macos` asks for seven lanes: UI benchmark, UI
+   performance, engine, languages, delivery, retained memory and a model download of 2.2 GB. The signed CLI is qualified as well.
+
+Checked on December 31: the notes, the build number and the release tools pass, and the release environment holds the signing secrets. The release
+rehearsal passed on [`f79fd70f`](https://github.com/PowerBeef/Vocello/actions/runs/52935026062). The database and the model catalog have not changed since 3.2.1. Two voices and two
+request records saved by signed 3.2.1 worked in 4.0 with the same samples, no model was downloaded, no file of 3.2.1 changed, and 3.2.1 gave its own takes again afterwards.
+
 ### December 31, 2026 · An iPhone 14 Pro gives the samples of 3.2.1
 
 [R400-10](ROADMAP.md) is the sole objective: reproduce shipped 3.2.1 MLX speech sample for sample
@@ -97,8 +118,8 @@ fix, which that phone has confirmed.
   run it. Apple's compiler counts M1 and M2 to the same design as the A16. Six takes of the Mac app were
   compared. Each language has few readings. Speed, memory and energy are measured on this Mac and
   that iPhone only.
-- **Next.** Listen to the live preview on an iPhone, best on a slow one. Compare a real M1 or M2. For a lower minimum iPhone see the [eligibility rules](reference/ios-device-testing.md#hardware-eligibility-for-the-lower-floor-experiment). The [plan](reference/claude-takeover-plan.md#maths-functions-of-older-gpus) has the steps.
-- **Decision the maintainer still holds.** When 4.0 is released.
+- **Next.** The [release of the Mac app and the CLI](#release-of-the-mac-app-and-the-cli). For iOS afterwards, listen to the live preview on an iPhone, best on a slow one. For a lower minimum iPhone see the [eligibility rules](reference/ios-device-testing.md#hardware-eligibility-for-the-lower-floor-experiment). The [plan](reference/claude-takeover-plan.md#maths-functions-of-older-gpus) has the steps.
+- **Decision the maintainer still holds.** Each step of the release.
 - **Cost.** Through the finished CLI on this Mac, against signed 3.2.1: 22 to 23 percent less time (RTF 0.218 to 0.220), a
   quarter less GPU energy, the first audio 24 to 45 percent sooner, and at the peak of a warm take 174 to 188 MiB instead of
   2,323 to 2,831. That footprint leaves out the model files. With them, a take locks about 2.0 GiB of
@@ -137,7 +158,7 @@ fix, which that phone has confirmed.
 
 ### Working state
 
-- **Product.** Keep 3.2.1 public and 4.0 on hold. Keep the seeds fixed. After a change to an `Exact*` file repeat the
+- **Product.** Keep 3.2.1 public until the release of 4.0 is approved. Keep the seeds fixed. After a change to an `Exact*` file repeat the
   comparison under a new name, and follow RF-57 for any other change of product samples.
 - **Output check.** The [independent comparison](reference/telemetry-and-benchmarking.md#compare-shipped-321-with-current-metal)
   passed on `33c82646` with signed 3.2.1 and the optimized CLI (`r400-10-exact-dec30-01`). All 22 delivered pairs have the
@@ -159,9 +180,9 @@ fix, which that phone has confirmed.
   2.47 GiB of the 5 GiB budget. The tagged package seed is
   `build/private/qc/r400-10-f0-layers-dec23-01/mlx`. A cold build needs 23 GiB free. Check
   `scripts/dev.sh storage` first.
-- **CI.** The last complete pass is [`105d8842`](https://github.com/PowerBeef/Vocello/actions/runs/52233724587). On
-  [`b34ae356`](https://github.com/PowerBeef/Vocello/actions/runs/52632249384) every job that got a machine passed. In three
-  attempts GitHub had no Mac for the deterministic macOS tests and the iOS compile. Reruns need explicit approval.
+- **CI.** The last complete pass is [`f79fd70f`](https://github.com/PowerBeef/Vocello/actions/runs/52935026007) on December 31. In the
+  [nightly run](https://github.com/PowerBeef/Vocello/actions/runs/52960677888) after it the four required jobs passed. GitHub had no Mac for three jobs that only report.
+  Reruns need explicit approval.
 - **Device.** The iPhone 17 Pro has the ordinary development build of `49f2fee1` again, with the exact engine. Reuse compatible device
   baselines.
 - **Open causes.** Korean omissions and Mandarin slowdown remain unexplained. See the

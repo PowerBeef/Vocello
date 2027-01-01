@@ -110,6 +110,8 @@ jobs:
 
       - name: Native toolchain
         uses: ./.github/actions/native-toolchain
+        with:
+          ios-platform: "true"
 
       - name: Regenerate Xcode project
         run: ./scripts/regenerate_project.sh --fast
@@ -271,6 +273,8 @@ jobs:
 
       - name: Native toolchain
         uses: ./.github/actions/native-toolchain
+        with:
+          ios-platform: "true"
 
       - name: Install the pinned Periphery
         run: ./scripts/install_pinned_tools.sh periphery

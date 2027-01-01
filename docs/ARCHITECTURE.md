@@ -57,8 +57,8 @@ One engine core (`QwenVoiceCore` / `MLXTTSEngine` driving `Metal4GenerationBridg
 | **iOS app** | Engine runs **in-process** (`MLXTTSEngine` → `Metal4SpeechEngineActor` via `NativeRuntimeFactory`) | `Sources/iOS/TTSEngineStore.swift` | `VocelloiOS` |
 | **CLI** | Engine runs **in-process** | `VocelloCLI` (`CLIRuntime`) | `vocello` binary |
 
-Platforms: macOS 26+, iOS 26+, Apple Silicon (`arm64`), Swift 6; CI pins Xcode 27.2 / Swift 6.4.2
-on GitHub's GA `xcode-27` runner (matching the local development Mac since 2026-11-20, DW-04). Minimum
+Platforms: macOS 26+, iOS 26+, Apple Silicon (`arm64`), Swift 6; CI pins Xcode 27.3 / Swift 6.4.4
+on GitHub's GA `xcode-27` runner (the versions of the local development Mac, since 2027-01-01). Minimum
 hardware support is an Apple Silicon Mac with 8 GB, an iPhone 15 Pro or newer, or an eligible
 8 GB+ M-series / A17 Pro iPad in portrait compatibility mode (`IOSDeviceEligibilityPolicy`); canonical benchmark
 hardware is separately defined as Mac mini M6 16 GB (since 2026-09-22; the retired Mac mini M2

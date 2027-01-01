@@ -22,8 +22,11 @@ then `0a63f634` (November 16 to 25), `3eeed981` (October 26 to November 15), `20
 On December 31 the maintainer asked to get the Mac app and the CLI ready and released first, and to return to iOS afterwards.
 Every push, tag, approval and publication still needs their yes. The steps, in order:
 
-1. **One Xcode.** The release workflow builds with Xcode 27.2, and this Mac has 27.3. Promotion refuses records from another version, unless the maintainer accepts the difference by name. GitHub's image offers
-   27.3 with the same build, 27C47. Changing `native` in `config/toolchain.json` needs the maintainer's yes.
+1. **One Xcode.** Done here on January 1, not yet run on GitHub. `config/toolchain.json` pins Xcode 27.3 and Swift 6.4.4 like this Mac, so the release
+   is built with the version of its measurements. GitHub's image has the same build (27C47) as release candidate without the iOS platform, so the jobs
+   that compile for iOS [download it](reference/development-workflow.md#host-and-release-prerequisites). A [draft change](https://github.com/actions/runner-images/pull/15551)
+   of December 17 would remove 27.3 from the image. GitHub has merged [another repair](https://github.com/actions/runner-images/pull/15580) since. If 27.3
+   goes, the pin has to go back to 27.2, and promotion needs the maintainer to accept the difference by name.
 2. **Mac runs on the candidate.** All three passed on `82ca36e7` on January 1 ([results](#mac-app-runs-of-january-1)). A later change of the app needs them
    again, 10 to 13 minutes each in a window on this Mac. Nobody has listened to the live preview yet.
 3. **Public facts, README and website** move to 4.0 with the numbers of those runs, as the [checklist](reference/macos-release-qa.md#publication-checklist-the-flip-to-a-new-release) says.

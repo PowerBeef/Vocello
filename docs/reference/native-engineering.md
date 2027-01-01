@@ -329,10 +329,10 @@ the slot. Keep MLX out of the product and use signed 3.2.1 for independent compa
   in the job summary (`scripts/ci/summarize_test_failures.py`); the full logs are in the run's
   `macos-deterministic-test-artifacts` artifact.
 - Assuming a newer local Xcode matches CI when `config/toolchain.json` pins an older one: `DW-04`
-  (2026-11-20) cut CI over to `Xcode 27.2` / `Swift 6.4.2`, matching the development Mac at the time, so
-  the earlier Xcode 26.6 quirks (`withUnsafeContinuation` over `Never`, throwing `Task { … }`
-  region-isolation rejections, and the five `@safe` annotation disagreements in Build hygiene above)
-  no longer block CI. They still apply to the CodeQL scan. When local Xcode differs from `config/toolchain.json`, verify
+  (2026-11-20) moved CI to `Xcode 27.2` / `Swift 6.4.2`, and CI pins `Xcode 27.3` / `Swift 6.4.4`
+  since 2027-01-01, each time to match the development Mac. So the earlier Xcode 26.6 quirks
+  (`withUnsafeContinuation` over `Never`, throwing `Task { … }` region-isolation rejections, and the
+  five `@safe` annotation disagreements in Build hygiene above) no longer block CI. They still apply to the CodeQL scan. When local Xcode differs from `config/toolchain.json`, verify
   against the pinned CI compiler before assuming a local build will pass.
 - AppKit/SwiftUI traps: an `NSScrollView` representable without `sizeThatFits` (it must answer an
   infinite proposal); two same-named files in one target (they collide on `.stringsdata`, which is why

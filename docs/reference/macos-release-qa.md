@@ -185,8 +185,8 @@ release-readiness and artifact checks.
    Xcode 27.2 (maintainer decision of 2026-11-15), which required passing
    `create --accept-toolchain-difference "REASON"` so the manifest named the difference and why.
    Before scheduling benchmarks, compare the host reported by `scripts/dev.sh doctor --json`
-   with the release metadata. CI pins Xcode 27.2 and Swift 6.4.2. The December 18 development
-   Mac used Xcode 27.3 and Swift 6.4.4. Use the matching toolchain or obtain explicit
+   with the release metadata. CI pins Xcode 27.3 and Swift 6.4.4, as on the development
+   Mac since January 1, 2027. Use the matching toolchain or obtain explicit
    maintainer acceptance of the specific difference. The historical exception does not carry forward.
    Dispatch `promote-release.yml` from the tag itself (`gh workflow run promote-release.yml --ref
    <tag> -f tag=<tag>`; any other ref is refused). It runs under the reviewer-gated `release`

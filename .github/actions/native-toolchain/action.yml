@@ -7,7 +7,15 @@ description: >-
   Actions cache.
 inputs:
   metal:
-    description: Install Xcode's optional Metal toolchain when it is absent (CodeQL, TSan, release builds)
+    description: >-
+      Install Xcode's optional Metal toolchain when it is absent. Every native build here
+      compiles shaders, so this is on unless a job turns it off.
+    required: false
+    default: "true"
+  ios-platform:
+    description: >-
+      Install the iOS platform of the selected Xcode when it is absent. Jobs that compile for
+      the iOS device SDK pass "true". It is several gigabytes, so Mac jobs leave it off.
     required: false
     default: "false"
   release-tools:
@@ -23,7 +31,7 @@ inputs:
   toolchain-group:
     description: >-
       Toolchain group in config/toolchain.json to select Xcode from and validate
-      ("native" for Xcode 27.2 builds, "codeql" for Xcode 26.6 Swift CodeQL tracing).
+      ("native" for Xcode 27.3 builds, "codeql" for Xcode 26.6 Swift CodeQL tracing).
     required: false
     default: "native"
 runs:
@@ -43,6 +51,7 @@ runs:
       shell: bash
       env:
         INSTALL_METAL: ${{ inputs.metal }}
+        INSTALL_IOS_PLATFORM: ${{ inputs.ios-platform }}
         INSTALL_RELEASE_TOOLS: ${{ inputs.release-tools }}
         TOOLCHAIN_GROUP: ${{ inputs.toolchain-group }}
       run: |
@@ -67,10 +76,18 @@ runs:
         ./scripts/install_pinned_tools.sh
         echo "$HOME/.qwenvoice-pinned-tools/bin" >> "$GITHUB_PATH"
         export PATH="$HOME/.qwenvoice-pinned-tools/bin:$PATH"
+        # Apple's download service fails now and then, and GitHub's own image scripts try three times too.
+        try_three_times() { "$@" || { sleep 15; "$@"; } || { sleep 60; "$@"; }; }
         if [[ "$INSTALL_METAL" == "true" ]] && ! xcrun metal --version >/dev/null 2>&1; then
           # Xcode ships Metal as an optional component and fresh runner
-          # images do not consistently include it; MLX compiles Metal sources.
-          xcodebuild -downloadComponent metalToolchain
+          # images do not consistently include it; the engine compiles Metal sources.
+          try_three_times xcodebuild -downloadComponent MetalToolchain
+        fi
+        if [[ "$INSTALL_IOS_PLATFORM" == "true" ]] && ! python3 scripts/lib/ios_platform_preflight.py check; then
+          # An image can carry an Xcode without its iOS platform: 27.3 on `xcode-27` has
+          # `install_runtimes: none` (image 20261216.0451). The device SDK needs it to compile.
+          # Nothing here starts a Simulator, and each iOS build repeats the check above.
+          try_three_times xcodebuild -downloadPlatform iOS -architectureVariant arm64
         fi
         python3 scripts/supply_chain_contract.py --installed "$TOOLCHAIN_GROUP"
         if [[ "$INSTALL_RELEASE_TOOLS" == "true" ]]; then

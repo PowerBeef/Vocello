@@ -19,7 +19,7 @@ not become a qualified legal conclusion merely because it is recorded here.
 The September 6 review recorded the [upload requirements](https://developer.apple.com/news/upcoming-requirements/)
 and [privacy definitions](https://developer.apple.com/app-store/app-privacy-details/) used for
 that submission cycle. Check the candidate against the applicable requirements before
-submitting. `config/toolchain.json` pins Xcode 27.2 for this checkout. The signed build and
+submitting. `config/toolchain.json` pins Xcode 27.3 for this checkout. The signed build and
 the actual data flows, including third-party practices, require separate review.
 
 ## Maintainer decisions of 2026-10-12

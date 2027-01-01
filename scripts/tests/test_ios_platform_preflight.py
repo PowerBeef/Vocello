@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -230,6 +231,60 @@ class IOSPlatformPreflightTests(unittest.TestCase):
             with redirect_stdout(output):
                 self.assertEqual(preflight.main(["check", "--json"]), 1)
         self.assertEqual(json.loads(output.getvalue())["code"], "runtimeRegistryUnavailable")
+
+
+class WorkflowPlatformTests(unittest.TestCase):
+    """A runner image can carry the pinned Xcode without its iOS platform or Metal toolchain."""
+
+    # Without an argument both build scripts include iOS.
+    IOS_BUILDS = re.compile(r"build_foundation_targets\.sh(?! macos)|build_ui_test_bundles\.sh(?! macos)|"
+                            r"dead_code_report\.sh|ios_platform_preflight\.py check|generic/platform=iOS")
+    INSTALLS = re.compile(r'ios-platform: "true"|-downloadPlatform iOS')
+    ACTION = ROOT / ".github/actions/native-toolchain/action.yml"
+
+    def test_jobs_that_compile_for_ios_install_a_missing_platform(self) -> None:
+        found = set()
+        for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            jobs = re.split(r"(?m)^jobs:\n", path.read_text(encoding="utf-8"), maxsplit=1)[-1]
+            for name, body in re.findall(r"(?ms)^  ([a-z0-9-]+):\n(.*?)(?=^  [a-z0-9-]+:\n|\Z)", jobs):
+                steps = "\n".join(line for line in body.splitlines() if not line.lstrip().startswith("#"))
+                with self.subTest(workflow=path.name, job=name):
+                    self.assertEqual(bool(self.IOS_BUILDS.search(steps)), bool(self.INSTALLS.search(steps)))
+                    self.assertNotIn('metal: "false"', steps)
+                if self.INSTALLS.search(steps):
+                    found.add(name)
+        self.assertEqual(found, {"ios-compile", "foundation-cold", "dead-code", "compile-ios", "archive-ios",
+                                 "ios-release-prerequisites", "deterministic"})
+
+    def downloads(self, *, metal: str = "true", ios: str = "true", present: bool = False,
+                  failures: int = 0) -> tuple[int, list[str]]:
+        """Run the action's own shell lines with every tool replaced."""
+        action = self.ACTION.read_text(encoding="utf-8")
+        match = re.search(r"(?s)( +try_three_times\(\) \{.*?)\n +python3 scripts/supply_chain_contract\.py", action)
+        assert match is not None
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "calls"
+            stubs = (f'xcrun() {{ return {int(not present)}; }}\npython3() {{ return {int(not present)}; }}\n'
+                     'sleep() { :; }\n'
+                     f'xcodebuild() {{ echo "$*" >> "{log}"; [[ $(wc -l < "{log}") -gt {failures} ]]; }}\n')
+            result = subprocess.run(
+                ["bash", "-euo", "pipefail", "-c", stubs + match[1]], capture_output=True, text=True, check=False,
+                env={"PATH": "/usr/bin:/bin", "INSTALL_METAL": metal, "INSTALL_IOS_PLATFORM": ios})
+            return result.returncode, log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+
+    def test_the_toolchain_action_downloads_only_what_is_missing_and_asked_for(self) -> None:
+        action = self.ACTION.read_text(encoding="utf-8")
+        self.assertRegex(action, r'(?s)\n  metal:\n.*?default: "true"\n  ios-platform:\n.*?default: "false"\n')
+        self.assertIn("INSTALL_METAL: ${{ inputs.metal }}", action)
+        self.assertIn("INSTALL_IOS_PLATFORM: ${{ inputs.ios-platform }}", action)
+        metal, ios = "-downloadComponent MetalToolchain", "-downloadPlatform iOS -architectureVariant arm64"
+        self.assertEqual(self.downloads(), (0, [metal, ios]))
+        self.assertEqual(self.downloads(ios="false"), (0, [metal]))
+        self.assertEqual(self.downloads(present=True), (0, []))
+        self.assertEqual(self.downloads(metal="false", failures=2), (0, [ios] * 3))
+        code, calls = self.downloads(metal="false", failures=3)
+        self.assertNotEqual(code, 0)
+        self.assertEqual(calls, [ios] * 3)
 
 
 if __name__ == "__main__":

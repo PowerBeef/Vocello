@@ -3481,7 +3481,7 @@ in the selected groups and verified the other 41 fixed interventions.
 No speech was rendered or assessed. Keep `ending-risk-dec22-01` (236
 files, inventory SHA-256 prefix `af11b67a88d64bd5`), including the initial
 branch order check and the diagnostic build failure. The local builds
-used Xcode 27.3. The CI and release pin stays at 27.2.
+used Xcode 27.3. The CI and release pin was 27.2 then.
 
 ### Recovery sequence
 
@@ -3599,7 +3599,7 @@ Scores cover frames 0, 1, 11, the final emission and the terminal query.
 The build receipts identify the enclosing checkout `7a3606ac`. Source
 verification independently bound the tag, 17 app pins and 15 package
 pins. The builds used Xcode 27.3 with historical compiler warnings
-and the same MLX shader bundle. The project pins 27.2. This establishes
+and the same MLX shader bundle. The project pinned 27.2 then. This establishes
 a reference for three requests only. Metal parity and release qualification
 remain open.
 
@@ -5595,7 +5595,7 @@ Private run `ko-mlx-final-dec21-01` at `ef2ef5fd` binds 41 files
 (inventory SHA-256 prefix `99643694def70c43`). The source check
 bound the four adapter changes against `v3.2.1` (`1d0cd995`),
 17 app pins, 15 package pins and the earlier MLX shader bundle.
-The build used Xcode 27.3 with historical warnings. The pin is 27.2.
+The build used Xcode 27.3 with historical warnings. The pin was 27.2 then.
 Keep the failed rounded-cache sensitivity comparison separate.
 
 **Investigation closed.** Both engines can produce this ending given

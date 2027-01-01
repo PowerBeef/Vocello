@@ -56,7 +56,7 @@ a phone or UI results need not block a scoped commit or authorized push.
 
 These shared sources and assertions cover catalog and delivery-ledger validation, memory policy,
 cancellation semantics, app-support path gating, and privacy-safe diagnostics. Xcode
-27.2 (the CI pin since DW-04) reports tool-hosted testing as unavailable for physical-device destinations, so the repository
+27.2 reports tool-hosted testing as unavailable for physical-device destinations, so the repository
 does not expose a device execution command for this target. Physical runtime assurance remains in
 the existing headless diagnostics and genuine XCUITest lanes; no Simulator substitute is used.
 
@@ -104,7 +104,8 @@ Add `--json` to inspect `code` when the status is `blocked-toolchain-component`.
 - For `missingPlatformComponent` or `missingIOSSDK`, confirm the selected Xcode and
   inspect Xcode → Settings → Components. Ask before installing or enabling a component.
   The attended command `xcodebuild -downloadPlatform iOS -architectureVariant arm64`
-  can download several gigabytes. Repository scripts never run it automatically.
+  can download several gigabytes. Repository scripts never run it on your Mac. On GitHub the
+  [toolchain action](development-workflow.md#host-and-release-prerequisites) runs it when the image lacks the platform.
 
 A platform repair grants no permission to run Simulator builds, tests or UI automation. See
 [Apple's additional Xcode components guide](https://developer.apple.com/documentation/xcode/downloading-and-installing-additional-xcode-components).

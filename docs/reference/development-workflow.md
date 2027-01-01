@@ -41,8 +41,8 @@ cd Vocello
 ### 1. Xcode and its components
 
 - An Apple Silicon Mac on macOS 26 or newer with **full Xcode**; the Command Line Tools alone cannot
-  build any product. CI pins `Xcode 27.2` / `Swift 6.4.2` in `config/toolchain.json` (`native.xcode`,
-  `native.swift`) on GitHub's GA `xcode-27` runner image (DW-04 cutover on 2026-11-20). If a newer
+  build any product. CI pins `Xcode 27.3` / `Swift 6.4.4` in `config/toolchain.json` (`native.xcode`,
+  `native.swift`) on GitHub's GA `xcode-27` runner image (27.2 until 2027-01-01). If a newer
   local Xcode point release is installed than the pin, push CI stays the judge and the on-demand
   report-only `xcode-preview.yml` (`workflow_dispatch`) shows differences against newer Xcode 27.x releases on the runner.
 - Select it and finish its first launch:
@@ -58,8 +58,8 @@ cd Vocello
   `xcodebuild -downloadComponent MetalToolchain`.
 - The phone-free iOS compile (`scripts/dev.sh ios`) needs the iOS platform component:
   `xcodebuild -downloadPlatform iOS -architectureVariant arm64`, then
-  `python3 scripts/lib/ios_platform_preflight.py check`. The repository never downloads it for you
-  and never uses it to run a Simulator.
+  `python3 scripts/lib/ios_platform_preflight.py check`. The repository never downloads it to your
+  Mac and never uses it to run a Simulator.
 
 ### 2. Command-line tools (Homebrew plus the pinned installer)
 
@@ -819,17 +819,25 @@ trace offline with Axiom `xcprof analyze` or `compare`.
 ### Host and release prerequisites
 
 **Toolchain groups.** Native build, test and release lanes use `native` in
-`config/toolchain.json` (Xcode 27.2 and Swift 6.4.2 on `xcode-27`). The Swift job in
+`config/toolchain.json` (Xcode 27.3 and Swift 6.4.4 on `xcode-27`). The Swift job in
 `security.yml` uses the separate `codeql` group (Xcode 26.6 and Swift 6.3.3 on `macos-26`), because
 CodeQL does not support Swift 6.4. It scans the sources of the macOS app and of both owned packages.
 `xcode-preview.yml` is a manual report-only comparison. Check each workflow's selected
 toolchain before interpreting a discrepancy.
 
+GitHub's image can list an Xcode without its iOS platform or Metal toolchain. On image
+`20261216.0451` that is so for 27.3, which it carries as release candidate (the final build, 27C47).
+The `native-toolchain` action installs the Metal toolchain when it is absent, and the iOS platform in
+the jobs that pass `ios-platform: "true"`. `xcode-preview.yml` does both itself. If GitHub drops the pinned version, every native job
+stops at `xcode-select`. Then pin a version that the
+[image](https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md)
+has, and compare it with the benchmark Mac before measuring for a release.
+
 When the development host runs a newer Xcode than the exact CI/release pin (`config/toolchain.json`),
 `doctor` reports the mismatch without changing the selected developer directory, and local success does
-not establish pinned-compiler acceptance. CI pins Xcode 27.2 and Swift 6.4.2.
+not establish pinned-compiler acceptance. CI pins Xcode 27.3 and Swift 6.4.4.
 Only the [synthetic GPU receipt](testing-runbook.md#metal-4-package-tests) also allows
-Xcode 27.3 with Swift 6.4.4 on the recording Mac. Compare the host
+the `metalReceipt` pair on the recording Mac, which is the same pair today. Compare the host
 with the [release metadata](quality-promotion.md#what-the-manifest-binds) before measurement. Release
 checks consume exact tools from `config/toolchain.json`. Run `scripts/dev.sh release-tools`
 to verify the dedicated release CLI without changing the normal PATH.

@@ -99,12 +99,19 @@ cmd_metal_test {args}
             self.assertNotEqual(result.returncode, 0)
             self.assertNotIn("swift", shell.names())
 
+    @staticmethod
+    def two_toolchains() -> dict:
+        """Real package inputs with two different pairs. The real pins may be equal, and the rules must hold either way."""
+        return dict(metal.inputs(metal.ROOT), ciToolchain={"xcode": "27.2", "swift": "6.4.2"},
+                    gpuToolchain={"xcode": "27.3", "swift": "6.4.4"})
+
     def test_gpu_recording_allows_only_exact_pairs_and_ci_stays_pinned(self):
+        pins = json.loads((metal.ROOT / "config/toolchain.json").read_text(encoding="utf-8"))
         binding = metal.inputs(metal.ROOT)
-        native = {"xcode": "27.2", "swift": "6.4.2"}
-        local = {"xcode": "27.3", "swift": "6.4.4"}
-        self.assertEqual(binding["ciToolchain"], native)
-        self.assertEqual(binding["gpuToolchain"], local)
+        self.assertEqual(binding["ciToolchain"], {key: pins["native"][key]["version"] for key in ("xcode", "swift")})
+        self.assertEqual(binding["gpuToolchain"], pins["metalReceipt"])
+        binding = self.two_toolchains()
+        native, local = binding["ciToolchain"], binding["gpuToolchain"]
 
         def check(pair, recording):
             outputs = [mock.Mock(stdout=f"Xcode {pair['xcode']}\nBuild version 27C47\n"),
@@ -123,9 +130,11 @@ cmd_metal_test {args}
             check(local, False)
 
     def test_record_rejects_compiler_change_between_approved_pairs_and_ci_recording(self):
-        pins = metal.inputs(metal.ROOT)
+        pins = self.two_toolchains()
         before = io.StringIO()
         with mock.patch.dict(os.environ, {"CI": ""}), mock.patch.object(
+            metal, "inputs", side_effect=lambda root: dict(pins)
+        ), mock.patch.object(
             metal, "check_toolchain", side_effect=[pins["gpuToolchain"], pins["ciToolchain"]]
         ), mock.patch.object(metal.jsonio, "atomic_json") as write:
             with mock.patch.object(sys, "argv", ["verifier", "fingerprint-record"]), redirect_stdout(before):
@@ -154,7 +163,7 @@ cmd_metal_test {args}
                 require_complete=True,
             )
 
-        source = metal.inputs(metal.ROOT)
+        source = self.two_toolchains()
         receipt, direct = metal.validate(summary(*(["passed"] * 4)), source)
         self.assertTrue(direct)
         self.assertEqual(receipt["passed"], len(cpu | gpu))

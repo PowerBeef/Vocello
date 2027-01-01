@@ -121,8 +121,8 @@ with the change. The receipt binds package sources, shaders, tests, manifest, to
 test names and counts. Schema 2 records the actual local Xcode and Swift pair in
 `gpuToolchain` and the native CI pins separately in `ciToolchain`. The verifier
 checks the recording compiler before and after testing. It accepts only the exact
-`metalReceipt` pair (27.3 and 6.4.4) or the `native` pair (27.2 and 6.4.2) from
-`config/toolchain.json`. CI and release builds still require the native pair.
+`metalReceipt` pair or the `native` pair from `config/toolchain.json`. Both are 27.3
+and 6.4.4 since January 1, 2027. CI and release builds still require the native pair.
 Focused and installed-model runs cannot update the receipt.
 
 The required Mac push job and the nightly Metal job run `metal-test --ci`. They compile and

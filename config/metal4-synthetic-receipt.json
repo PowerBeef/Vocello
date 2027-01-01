@@ -1,7 +1,7 @@
 {
   "ciToolchain": {
-    "swift": "6.4.2",
-    "xcode": "27.2"
+    "swift": "6.4.4",
+    "xcode": "27.3"
   },
   "configuration": "release",
   "deviceFamily": "metal4",

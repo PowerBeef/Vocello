@@ -64,9 +64,9 @@ manifest whose list is missing, longer, shorter or about another release. `creat
 option when no record differs, so an acceptance cannot linger once the toolchains agree. The
 `v3.1.0` Mac and CLI release is the historical case it was added for (maintainer decision of
 2026-11-15): that release was built with Xcode 26.6, which Apple supported on macOS 26.x, while
-the benchmark Mac ran macOS 27 with Xcode 27.2. Since `DW-04` (2026-11-20), `config/toolchain.json`
-pins Xcode 27.2 and Swift 6.4.2 for CI. Check the local versions before measurement.
-On December 18 the Mac had Xcode 27.3 and Swift 6.4.4. Accepting a difference records
+the benchmark Mac ran macOS 27 with Xcode 27.2. Since January 1, 2027, `config/toolchain.json`
+pins Xcode 27.3 and Swift 6.4.4 for CI, as on the benchmark Mac. Check the local versions before
+measurement. Accepting a difference records
 that the same source ran under another compiler or SDK. It cannot establish equivalence.
 
 Generation records are schema v3 and `ui-perf` records schema v2; every record published since 2026-09-12 declares

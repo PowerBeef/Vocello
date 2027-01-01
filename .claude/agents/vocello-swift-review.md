@@ -33,7 +33,7 @@ Check, and cite the rule for each finding:
    framework calls off the main actor is written `nonisolated`.
    Strict memory safety: new unsafe constructs are marked `unsafe` (`ToolchainNeutralUnsafeAccess.swift`
    is a historical pre-`DW-04` compatibility helper whose existing forwards remain safe now that CI
-   pins Xcode 27.2 / Swift 6.4.2). A new
+   pins Xcode 27.3 / Swift 6.4.4). A new
    `@preconcurrency import` carries `@unsafe` and is justified. With MemberImportVisibility on, a file
    imports every module whose members it uses.
 3. Metal 4 engine and facade. Preserve AOT shaders, shared mapped weights, request-local sampling

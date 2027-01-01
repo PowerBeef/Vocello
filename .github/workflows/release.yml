@@ -968,7 +968,7 @@ jobs:
     needs: [release-trigger, source-authority]
     if: ${{ needs.release-trigger.outputs.ios_candidate == 'false' && !(github.event_name == 'workflow_dispatch' && inputs.archive_ios) }}
     runs-on: xcode-27
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -982,6 +982,7 @@ jobs:
         uses: ./.github/actions/native-toolchain
         with:
           metal: "true"
+          ios-platform: "true"
           pip-cache: "false"
 
       - name: Compute SwiftPM cache prefix
@@ -1066,6 +1067,7 @@ jobs:
         uses: ./.github/actions/native-toolchain
         with:
           metal: "true"
+          ios-platform: "true"
           release-tools: "false"
           pip-cache: "false"
 

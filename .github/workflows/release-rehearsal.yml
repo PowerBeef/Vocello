@@ -385,6 +385,7 @@ jobs:
         uses: ./.github/actions/native-toolchain
         with:
           metal: "true"
+          ios-platform: "true"
           release-tools: "false"
           pip-cache: "false"
 

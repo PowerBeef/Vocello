@@ -2,7 +2,7 @@ name: Xcode preview
 
 # Report-only (workflow audit P3-1): manual check of the deterministic suites
 # on the newest Xcode 27 point release installed on GitHub's GA `xcode-27`
-# image (macOS 27). Push CI pins Xcode 27.2 in config/toolchain.json; dispatch
+# image (macOS 27). Push CI pins Xcode 27.3 in config/toolchain.json; dispatch
 # this workflow when a newer Xcode 27.x release arrives on the runner before
 # moving the pin. It blocks nothing and files no issue.
 on:
@@ -39,7 +39,10 @@ jobs:
           ./scripts/install_pinned_tools.sh
           echo "$HOME/.qwenvoice-pinned-tools/bin" >> "$GITHUB_PATH"
           if ! xcrun metal --version >/dev/null 2>&1; then
-            xcodebuild -downloadComponent metalToolchain
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+          if ! python3 scripts/lib/ios_platform_preflight.py check; then
+            xcodebuild -downloadPlatform iOS -architectureVariant arm64
           fi
 
       - name: Regenerate Xcode project

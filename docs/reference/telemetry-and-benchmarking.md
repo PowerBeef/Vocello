@@ -1338,7 +1338,7 @@ the retained signed 3.2.1 CLI package and receipt, and the installed catalog
 models and challenge fixtures. The Clone cases read four corpus lists and three clips
 in `build/cache/audio-qc-corpora`. Without them the command stops with "frozen bridge
 material unavailable". Verified copies are in the private archive
-`clone-references-dec26-01`. Complete the quiet-host and worker checks first.
+`release-comparison-voices-jan02-01`. Complete the quiet-host and worker checks first.
 This command synthesizes private local audio and requires a fresh session ID.
 
 ```sh

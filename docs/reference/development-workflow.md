@@ -609,13 +609,12 @@ the reference is the signed 3.2.1 CLI. A local MLX build cannot replace it.
    against that exact revision. Only existing Swift and Metal sources can change.
    Keep the patch in private storage.
 3. Inspect the plan for the engine you need. These examples assume a local patch
-   and the retained MLX package seed described in the checkpoint. Use the
-   saved patch to inspect the previous experiment. For new work, substitute
-   the new ID and the reviewed patch that implements the intended change.
+   and the retained MLX package seed described in the checkpoint. Substitute the new
+   ID and the reviewed patch that implements the intended change.
 
 ```sh
 scripts/dev.sh replay-build metal --study example-01 \
-  --patch build/private/qc/r400-10-f0-feed-dec23-01/replay-source.patch --plan
+  --patch build/private/qc/example-01/replay-source.patch --plan
 scripts/dev.sh replay-build mlx --study example-01 \
   --packages-from build/private/qc/r400-10-f0-layers-dec23-01/mlx --plan
 ```

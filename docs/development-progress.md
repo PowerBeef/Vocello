@@ -177,7 +177,8 @@ fix, which that phone has confirmed.
   same samples, and each engine repeated itself in 8 of 8 repeats. Both refused the long Korean script twice, at the same
   segment and for the same Fast QC reason. The segment saved before has the same samples, and only 4.0 keeps an index
   beside it. The first Metal 4 path matched 0 of 22 there.
-- **Saved evidence.** All 8,122 entries in 45 parity studies verified on December 26. Keep
+- **Saved evidence.** On January 2 the maintainer retired the studies of up to December 24, and their
+  [notes are kept](reference/privacy-storage.md#safe-cleanup-and-recovery). Keep
   `r400-10-recorder-dec26-02`, `-03` and `-04` (every recorded 3.2.1 operation),
   `r400-10-aot-dec26-04` (kernel replays), `r400-10-port-dec26-01` to `-09` (each ported part, free
   runs, and in `-07` the 3.2.1 codes), `r400-10-port-dec27-01` to `-21` (decoder steps, text to finished audio, new voices, the other modes, other chips, languages, long texts, takes over 81 seconds, the languages again on macOS 27.3.1, then kept voices), `r400-10-port-dec28-01` (takes without streaming), `-02` (every recording above in one list, compared after each change), `r400-10-speed-dec27-01` and `-02` (speed and memory, then the start of a Clone),
@@ -186,8 +187,8 @@ fix, which that phone has confirmed.
   `r400-10-product-dec28-01` (all recordings through the CLI), `r400-10-nine-dec28-01` (short prompts and 8 GB Macs), `r400-10-bench-dec28-01`
   (`vocello bench`), `r400-10-lengths-dec28-01` (short and long voices), `r400-10-encoder-dec28-01` (values inside the voice analysis), `r400-10-silence-dec28-01` (a silent window never stops a take),
   `r400-10-speed-dec28-04` (speed, memory and energy of the finished CLI), `r400-10-emulate-dec28-01` (the accelerators' rounding on ordinary GPU cores), `r400-10-app-dec29-01` (takes of the Mac app), `r400-10-iphone-dec29-01` (the iPhone 17 Pro: every recording, the maths functions and the source of the test app), `r400-10-iphone-speed-dec30-01` (speed, memory and battery use of the iPhone app against the first path), `r400-10-reference-dec29-01` (the one reference in the engine: checks of its kernels, recordings and speed with the accelerators on and off), `r400-10-f0-text-body-dec24-01` (saved arrays and the latest `metal.patch` and `mlx.patch`),
-  `r400-10-f0-three-dec24-01` (predictor control), `r400-10-f0-text-wide-dec24-01/wide.patch` and
-  [both archive sets](reference/privacy-storage.md#safe-cleanup-and-recovery).
+  `r400-10-f0-three-dec24-01` (predictor control), `r400-10-f0-text-wide-dec24-01/wide.patch`, `r400-10-draws-dec23-01` (the 3.2.1 takes that most comparisons read),
+  `r400-10-f0-input-dec23-01` (voices and model link for the recorder and the kernel replays) and the sessions `multimodal/r400-10-*` (comparisons with signed 3.2.1).
 - **Replay builds.** The two [warm slots](reference/development-workflow.md#private-replay-builds) use
   2.47 GiB of the 5 GiB budget. The tagged package seed is
   `build/private/qc/r400-10-f0-layers-dec23-01/mlx`. A cold build needs 23 GiB free. Check

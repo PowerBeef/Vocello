@@ -1117,6 +1117,129 @@ raise SystemExit(0 if payload.get("_fixtureValid") is True else 1)
         for target in targets[1:]:
             self.assertTrue((target / "nested" / "file").exists(), target)
 
+    def research_fixture(self) -> tuple[Path, list[Path], list[Path]]:
+        """Two studies, one archive set and a folder of old takes, with what must survive beside them."""
+        store = self.root / "build" / "private" / "qc"
+        targets = [
+            store / "old-study", store / "multimodal" / "session", store / "archives" / "old-set",
+            self.root / "build" / "artifacts" / "macos" / "quality-screen",
+        ]
+        for target in targets:
+            self.write(target / "nested" / "file")
+        (targets[0] / "link").symlink_to(self.root / "config", target_is_directory=True)
+        kept = [
+            self.write(store / "labels" / "batch.jsonl"),
+            self.write(store / "runs" / "one" / "features.json"),
+            self.write(store / "current-study" / "take.wav"),
+            self.write(store / "multimodal" / "current" / "take.wav"),
+            self.write(self.root / "build" / "artifacts" / "macos" / "memory" / "run" / "take.wav"),
+            self.root / "config" / POLICY.name,
+        ]
+        return self.research_list(targets), targets, kept
+
+    def research_list(self, studies: list[Path], **changes: Any) -> Path:
+        folder = self.root / "build" / "private" / "qc" / "archives" / "notes"
+        saved = {key: self.write(folder / f"{key}.zst", key) for key in ("notes", "index")}
+        records = []
+        for target in studies:
+            files = [path for path in target.rglob("*") if path.is_symlink() or path.is_file()]
+            records.append({
+                "path": target.relative_to(self.root).as_posix(), "entries": len(files),
+                "bytes": sum(path.lstat().st_size for path in files),
+                "newestChangeNs": max((path.lstat().st_mtime_ns for path in files), default=0),
+            })
+        payload = {"schemaVersion": 1, "kind": "retired-research", "targets": records, **{
+            key: {"name": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+            for key, path in saved.items()
+        }, **changes}
+        return self.write(folder / "list.json", json.dumps(payload))
+
+    def test_retired_research_removes_only_the_listed_studies(self) -> None:
+        listing, targets, kept = self.research_fixture()
+        self.run_clean("--retired-research", str(listing), expected=2)
+        self.run_clean("--retired-research", str(listing), "--routine", "--yes", expected=2)
+        preview = self.run_clean("--retired-research", str(listing), "--dry-run").stdout
+        listed = [line for line in preview.splitlines() if line.startswith("would-remove:")]
+        self.assertEqual(len(listed), len(targets), preview)
+        for target, line in zip(targets, listed):
+            self.assertIn(f"path={target.resolve()} ", line)
+            self.assertTrue(target.exists())
+
+        shutil.rmtree(targets[1])  # an interrupted removal can run again
+        self.run_clean("--retired-research", str(listing), "--yes")
+
+        for target in targets:
+            self.assertFalse(target.exists(), target)
+        for path in (*kept, listing, listing.parent / "notes.zst", listing.parent / "index.zst"):
+            self.assertTrue(path.exists(), path)
+
+    def test_retired_research_checks_everything_before_removing_anything(self) -> None:
+        listing, targets, _ = self.research_fixture()
+
+        def refused(message: str) -> None:
+            result = self.run_clean("--retired-research", str(listing), "--yes", expected=1)
+            self.assertIn(message, result.stderr)
+            for target in targets:
+                self.assertTrue((target / "nested" / "file").exists(), target)
+
+        lock = self.write(self.root / "build" / "cache" / "qc" / "run.lock")
+        with lock.open("a+b") as handle:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            refused("a qc.py run holds")
+        with (targets[-1] / "nested" / "file").open("rb"):
+            refused("appears to be in use")
+        added = self.write(targets[-1] / "added")
+        refused("changed since the list was written")
+        added.unlink()
+        edited = targets[-1] / "nested" / "file"
+        edited.write_text("SENTINEL", encoding="utf-8")
+        refused("changed since the list was written")
+        self.research_list(targets)
+        self.write(listing.parent / "notes.zst", "damaged")
+        refused("missing or differs from the list")
+        (listing.parent / "index.zst").unlink()
+        self.write(listing.parent / "notes.zst", "notes")
+        refused("missing or differs from the list")
+
+    def test_retired_research_refuses_what_is_not_a_study(self) -> None:
+        listing, targets, _ = self.research_fixture()
+        store = self.root / "build" / "private" / "qc"
+        memory = self.root / "build" / "artifacts" / "macos" / "memory"
+        for path, message in (
+            (store / "labels", "not a study"),
+            (store / "runs" / "one", "not a study"),
+            (store / "archives", "not a study"),
+            (store, "not a study"),
+            (memory, "not a study"),
+            (listing.parent, "holds the saved notes"),
+            (targets[0] / "nested", "listed twice"),
+        ):
+            with self.subTest(path=path):
+                self.research_list([targets[0], path])
+                result = self.run_clean("--retired-research", str(listing), "--yes", expected=1)
+                self.assertIn(message, result.stderr)
+                self.assertTrue(targets[0].exists() and path.exists())
+        for change, message in (
+            ({"kind": "other"}, "not a schema-v1"),
+            ({"targets": []}, "names no targets"),
+            ({"targets": [{"path": "build/private/qc/../../scripts"}]}, "must not contain"),
+            ({"targets": [{"path": "build/private/qc/old-study"}]}, "records no state"),
+            ({"notes": {"name": "../notes.zst", "sha256": ""}}, "plain names"),
+        ):
+            with self.subTest(change=change):
+                self.research_list(targets, **change)
+                result = self.run_clean("--retired-research", str(listing), "--yes", expected=1)
+                self.assertIn(message, result.stderr)
+        elsewhere = self.write(self.root / "build" / "scratch" / "list.json", self.research_list(targets).read_text())
+        result = self.run_clean("--retired-research", str(elsewhere), "--yes", expected=1)
+        self.assertIn("the list must be inside", result.stderr)
+        outside = self.write(Path(self.temporary.name) / "outside" / "file")
+        shutil.rmtree(targets[0])
+        targets[0].symlink_to(outside.parent, target_is_directory=True)
+        result = self.run_clean("--retired-research", str(listing), "--yes", expected=1)
+        self.assertIn("is not a directory", result.stderr)
+        self.assertTrue(outside.exists())
+
     def test_symlinked_build_root_cannot_escape_repository(self) -> None:
         outside = Path(self.temporary.name) / "outside"
         self.write(outside / "scratch" / "derived-data" / "foundation" / "payload")

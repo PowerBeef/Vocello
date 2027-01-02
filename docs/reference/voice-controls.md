@@ -653,8 +653,8 @@ For a quick model-free regression check use
 
 The [Chinese diagnostics](../../config/quality-screens.json) are private
 Mac experiments. The production limiter, AudioSeal, Fast QC and promotion
-policy still apply. For the December 18 case, replay the saved receipts
-first using `build/private/qc/zh-slew-dec18-01/RESUME.md`. Keep the
+policy still apply. The recordings of the December 18 case were [retired](privacy-storage.md#safe-cleanup-and-recovery).
+Its steps are in the saved notes, `zh-slew-dec18-01/RESUME.md`. Keep the
 original CLI outcome even if a test-only waveform passes.
 
 1. For `chinese-slew`, bind the pinned Built-in cell to the full
@@ -690,8 +690,8 @@ original CLI outcome even if a test-only waveform passes.
    entire marked recordings under both ASRs, both acoustic phone
    recognizers, G2P, both pitch trackers and speaker verification.
    Preserve strict gate exits and warning evidence for each arm.
-5. For `chinese-sibilance-panel`, replay
-   `build/private/qc/zh-panel-dec18-01/RESUME.md` first. The independent
+5. For `chinese-sibilance-panel`, read
+   `zh-panel-dec18-01/RESUME.md` in the saved notes first. The independent
    panel is complete. The trial left a click warning on new speech.
    Keep it out of production. The private plan uses the same trial flag
    and orders each passage by the registered voices, then seeds, before

@@ -77,6 +77,18 @@ QC_JUDGING_TARGETS: tuple[tuple[str, str | None], ...] = (
     ("delivery-analysis-cache", None),
 )
 
+# What `--retired-research` may remove: studies of the private store and these two folders of old takes.
+RESEARCH_STORE_ENTRY = "qc-private"
+RESEARCH_ARCHIVES = "archives"
+RESEARCH_ARTIFACTS: tuple[tuple[str, str], ...] = (
+    ("artifacts-macos", "quality-screen"),
+    ("artifacts-macos", "metal4-audit"),
+)
+# Never a study: the maintainer's labels and what the QC tools still read.
+RESEARCH_PROTECTED = frozenset({
+    "batches", "bridge-panels", "confirm", "jobs", "labels", "listener-guides", "manifests", "queues", "runs",
+})
+
 
 class CleanupError(RuntimeError):
     pass
@@ -992,6 +1004,22 @@ def assert_paths_idle(paths: Iterable[Path]) -> None:
             raise CleanupError(f"build output appears to be in use: {path}")
 
 
+def open_path_below(paths: Iterable[Path]) -> Path | None:
+    """The first of `paths` that holds an open file, from one host-wide lsof listing."""
+    lsof = shutil.which("lsof")
+    if lsof is None:
+        raise CleanupError("lsof is required to verify that selected build paths are idle")
+    probe = subprocess.run([lsof, "-n", "-P", "-Fn"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False)
+    opened = {line[1:] for line in os.fsdecode(probe.stdout).splitlines() if line.startswith("n/")}
+    if not opened:
+        raise CleanupError("lsof listed no open files, so idle build paths cannot be verified")
+    for path in paths:
+        root = str(path.resolve())
+        if any(name == root or name.startswith(root + "/") for name in opened):
+            return path
+    return None
+
+
 def path_in_use(path: Path) -> bool:
     """Whether any process holds a file open under `path` (lsof, required)."""
     lsof = shutil.which("lsof")
@@ -1438,6 +1466,96 @@ def remove_qc_judging_data(cleaner: Cleaner, policy: dict[str, Any]) -> None:
             cleaner.remove(target, reason="qc-judging-data")
 
 
+def research_state(path: Path) -> dict[str, int]:
+    """Entries, bytes and newest change of a study: what its list records, and what a removal compares."""
+    entries = size = newest = 0
+    for parent, directories, files in os.walk(path, followlinks=False):
+        links = [name for name in directories if os.path.islink(os.path.join(parent, name))]
+        for name in (*files, *links):
+            info = os.lstat(os.path.join(parent, name))
+            entries += 1
+            size += info.st_size
+            newest = max(newest, info.st_mtime_ns)
+    return {"entries": entries, "bytes": size, "newestChangeNs": newest}
+
+
+def retired_research_targets(policy: dict[str, Any], list_path: Path) -> list[tuple[Path, dict[str, int]]]:
+    """The validated targets of a private list, each with the state the list recorded."""
+    entries = {entry["id"]: managed_path(entry) for entry in policy_entries(policy)}
+    store = entries[RESEARCH_STORE_ENTRY]
+    archives = store / RESEARCH_ARCHIVES
+    artifacts = {entries[name] / child for name, child in RESEARCH_ARTIFACTS}
+    list_path = list_path.parent.resolve() / list_path.name
+    if archives not in list_path.parents:
+        raise CleanupError(f"the list must be inside {archives.relative_to(REPO_ROOT)}")
+    assert_repository_target(list_path)
+    payload = load_json(list_path)
+    if payload.get("schemaVersion") != 1 or payload.get("kind") != "retired-research":
+        raise CleanupError("the list is not a schema-v1 retired-research list")
+    # The notes and the index of every file must be safe beside the list before anything goes.
+    saved = [list_path]
+    for key in ("notes", "index"):
+        record = payload.get(key)
+        if not isinstance(record, dict) or len(_plain_names([record.get("name")], f"list.{key}.name")) != 1:
+            raise CleanupError(f"the list names no {key} file")
+        path = list_path.parent / record["name"]
+        if path.is_symlink() or not path.is_file() or file_digest(path) != record.get("sha256"):
+            raise CleanupError(f"the saved {key} file is missing or differs from the list: {path.name}")
+        saved.append(path)
+    targets: list[tuple[Path, dict[str, int]]] = []
+    for index, record in enumerate(payload.get("targets") or []):
+        path = _build_path(record.get("path"), f"list.targets[{index}].path")
+        relative = path.relative_to(REPO_ROOT).as_posix()
+        if store in path.parents:
+            inside = path.relative_to(store).parts
+            allowed = inside[0] not in RESEARCH_PROTECTED and inside != (RESEARCH_ARCHIVES,)
+        else:
+            allowed = path in artifacts
+        if not allowed:
+            raise CleanupError(f"not a study: {relative}")
+        if any(path == other or path in other.parents or other in path.parents for other, _ in targets):
+            raise CleanupError(f"listed twice: {relative}")
+        if any(path in item.parents for item in saved):
+            raise CleanupError(f"target holds the saved notes: {relative}")
+        state = {key: record.get(key) for key in ("entries", "bytes", "newestChangeNs")}
+        if not all(type(value) is int and value >= 0 for value in state.values()):
+            raise CleanupError(f"the list records no state for {relative}")
+        targets.append((path, state))
+    if not targets:
+        raise CleanupError("the list names no targets")
+    return targets
+
+
+def remove_retired_research(cleaner: Cleaner, policy: dict[str, Any], list_path: Path) -> None:
+    """Remove the finished studies that a private list names, and nothing else.
+
+    All checks run before the first removal: the saved notes and index match the list,
+    no build or QC run is active, no process has a file open in a target, and no target
+    gained or changed a file since the list was written. A study that is already gone is
+    skipped, so an interrupted removal can run again.
+    """
+    targets = retired_research_targets(policy, list_path)
+    for target, recorded in targets:
+        assert_repository_target(target)
+        relative = target.relative_to(REPO_ROOT).as_posix()
+        if target.is_symlink() or (target.exists() and not target.is_dir()):
+            raise CleanupError(f"study is not a directory: {relative}")
+        found = research_state(target)
+        if any(found[key] > recorded[key] for key in recorded):
+            raise CleanupError(f"study changed since the list was written: {relative}")
+    contract = qc_v1_contract(policy)
+    with exclusive_lock(
+        contract["runLock"], hold=not cleaner.dry_run,
+        busy=f"a qc.py run holds {contract['runLock'].relative_to(REPO_ROOT)}; retry once it has finished",
+    ):
+        assert_no_active_build(policy)
+        holder = open_path_below([target for target, _ in targets])
+        if holder is not None:
+            raise CleanupError(f"study appears to be in use: {holder}")
+        for target, _ in targets:
+            cleaner.remove(target, reason="retired-research")
+
+
 def remove_external_xcode(cleaner: Cleaner, policy: dict[str, Any]) -> None:
     lsof = shutil.which("lsof")
     for candidate in matching_external_derived_data(policy):
@@ -1492,6 +1610,14 @@ def parse_arguments() -> argparse.Namespace:
         "build/cache/qc/runtimes, build/cache/audio-qc-corpora, build/cache/delivery-analysis); speaker "
         "corpora cannot be rebuilt by the current tools; --dry-run prints the plan, removal requires --yes",
     )
+    modes.add_argument(
+        "--retired-research",
+        type=Path,
+        metavar="LIST",
+        help="remove the finished private studies that LIST names (a JSON file in build/private/qc/archives "
+        "with their saved notes and index), refusing if one changed since; --dry-run prints the plan, "
+        "removal requires --yes",
+    )
     modes.add_argument("--external-xcode", action="store_true")
     modes.add_argument("--clobber", action="store_true")
     parser.add_argument("--ui-keep", type=int, default=1)
@@ -1523,7 +1649,8 @@ def parse_arguments() -> argparse.Namespace:
         for value in (
             args.routine, args.aggressive, args.prune_ui_results, args.dist,
             args.models, bool(args.cache), bool(args.compact_profile_failure),
-            args.prune_confirmation_caches, args.qc_v1, args.qc_judging_data, args.external_xcode, args.clobber,
+            args.prune_confirmation_caches, args.qc_v1, args.qc_judging_data,
+            bool(args.retired_research), args.external_xcode, args.clobber,
         )
     )
     if args.aggressive and args.routine:
@@ -1540,8 +1667,14 @@ def parse_arguments() -> argparse.Namespace:
         parser.error("--qc-v1 requires --dry-run to print the plan or --yes to remove")
     if args.qc_judging_data and not (args.dry_run or args.yes):
         parser.error("--qc-judging-data requires --dry-run to print the plan or --yes to remove")
-    if args.yes and not (args.external_xcode or args.clobber or args.qc_v1 or args.qc_judging_data):
-        parser.error("--yes is valid only with --external-xcode, --clobber, --qc-v1 or --qc-judging-data")
+    if args.retired_research and not (args.dry_run or args.yes):
+        parser.error("--retired-research requires --dry-run to print the plan or --yes to remove")
+    if args.yes and not (
+        args.external_xcode or args.clobber or args.qc_v1 or args.qc_judging_data or args.retired_research
+    ):
+        parser.error(
+            "--yes is valid only with --external-xcode, --clobber, --qc-v1, --qc-judging-data or --retired-research"
+        )
     return args
 
 
@@ -1558,7 +1691,8 @@ def main() -> int:
             (
                 args.routine, args.aggressive, args.prune_ui_results, args.dist,
                 args.models, bool(args.cache), bool(args.compact_profile_failure),
-                args.prune_confirmation_caches, args.qc_v1, args.qc_judging_data, args.external_xcode, args.clobber,
+                args.prune_confirmation_caches, args.qc_v1, args.qc_judging_data,
+                bool(args.retired_research), args.external_xcode, args.clobber,
             )
         )
         if not any_mode:
@@ -1633,6 +1767,8 @@ def main() -> int:
             remove_qc_v1(cleaner, policy)
         elif args.qc_judging_data:
             remove_qc_judging_data(cleaner, policy)
+        elif args.retired_research:
+            remove_retired_research(cleaner, policy, args.retired_research)
         elif args.external_xcode:
             remove_external_xcode(cleaner, policy)
         elif args.clobber:

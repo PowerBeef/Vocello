@@ -83,7 +83,7 @@ rules they enforce:
   `scripts/generate_ios_logic_scheme.py` render the two schemes XcodeGen cannot.
 - **Build outputs have one owner.** Follow `config/build-output-policy.json`.
   Check `scripts/dev.sh storage` before heavy experiments and [preview selective cleanup](privacy-storage.md#safe-cleanup-and-recovery).
-  Preserve failures, model stores, package seeds and archive sets. Avoid ad hoc DerivedData.
+  Preserve failures, model stores, package seeds and the notes of retired studies. Avoid ad hoc DerivedData.
 - **Private inference builds.** Use the [two reusable slots](development-workflow.md#private-replay-builds).
   Keep the study's evidence outside the cache and verify both build and study checksums.
   A replay diagnoses a calculation. Independent comparisons require the signed reference.

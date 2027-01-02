@@ -49,8 +49,8 @@ sourceOfTruth:
 
 For current work start with the [resume checkpoint](../development-progress.md#resume-now).
 Use [reusable builds](development-workflow.md#private-replay-builds) for new diagnostic
-patches. Keep the older study directories intact. The [recovery guide](privacy-storage.md#safe-cleanup-and-recovery)
-identifies the archived build products and how to verify them.
+patches. The studies named here were retired on January 2, 2027, except those the checkpoint lists.
+The [recovery guide](privacy-storage.md#safe-cleanup-and-recovery) says where their notes are.
 
 ## First decision on the bounded Mac comparison
 
@@ -112,8 +112,7 @@ matters when testing that prediction.
 
 Private evidence IDs are `r400-10-43e079dd-01` for the independent comparison
 and `r400-10-43e079dd-first-01` for the decision, including the failed batch
-control, exact streaming checks and `choice.json`. Verify the latter's
-`evidence.sha256` from the private QC root.
+control, exact streaming checks and `choice.json`.
 
 ## Native 3.2.1 draws on the first French Clone request
 

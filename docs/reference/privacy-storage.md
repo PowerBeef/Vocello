@@ -681,7 +681,11 @@ results and private studies stay. `--dry-run` prints the plan and removal needs 
 while an audio QC lock is held, a file is open there or a target is reached through a symlink.
 Offline QC then stops working until the models are fetched again. The speaker corpora also need the
 extractor that left the repository in `5e2d6858`. `compare-release` needs four corpus lists and three clips
-from there. Copy them back from the private archive `clone-references-dec26-01`, 15 MB.
+from there. Copy them back from the private archive `release-comparison-voices-jan02-01`, 15 MB.
+`--retired-research LIST` removes the finished studies that a private list in `build/private/qc/archives`
+names, after their notes and a file index were saved beside it. It refuses everything that is not a study,
+such as the labels and their recordings, and stops before the first removal if a saved file differs, a study
+gained or changed a file, or something there is in use. `--dry-run` prints the plan and removal needs `--yes`.
 `--models` separately targets the debug app's model store. UI pruning includes smoke,
 benchmark, and model-download lanes: it keeps the latest pass, preserves matching benchmark
 publication-repair evidence, and reduces resolved failures or unrepairable unpublished results to
@@ -736,7 +740,7 @@ The lane can refuse a build even when free space exceeds the reserve.
    to get around a busy host.
 2. Protect the [resume checkpoint](../development-progress.md#resume-now), the signed
    3.2.1 reference, matching package seeds, model receipts, recordings, failed runs,
-   study inputs and outputs, and both archive sets. A rebuildable cache may still
+   study inputs and outputs, and the notes of retired studies. A rebuildable cache may still
    be needed for offline work. Check links and pins before selecting anything.
 3. Preview the smallest relevant operation. For example,
    `scripts/clean_build_caches.sh --cache ios --dry-run` targets the device compiler
@@ -751,32 +755,20 @@ The lane can refuse a build even when free space exceeds the reserve.
    Record what changed, measured free space and how to resume. Rebuilding a cache can
    consume space again. A same-volume archive provides no protection against disk failure.
 
-The maintainer's current parity work requires **no extraction**. For an older study,
-read the relevant local archive README. These commands verify both sets from the
-checkout root without restoring files.
+On January 2, 2027 the maintainer retired the research of up to December 24, 2026 after the release of
+4.0.0: 130 studies, the archive sets `43e079dd` and `6d3a7b64`, the Clone reference clips, and the
+`quality-screen` and `metal4-audit` takes of the first Metal 4 path. Their findings stay in these guides.
+A study that a guide names and `build/private/qc` no longer holds is one of them, and commands that replay
+it no longer work. `build/private/qc/archives/research-notes-jan02-01/` keeps every note, script, patch
+and result up to 1 MiB, the changed sources, and an index of every removed file with its SHA-256. Its README
+says how to read one file without unpacking the rest. The recordings, arrays and builds cannot be restored.
 
 ```sh
-(cd build/private/qc/archives/43e079dd && shasum -a 256 --ignore-missing -c SHA256SUMS)
-(cd build/private/qc/archives/6d3a7b64 && shasum -a 256 -c SHA256SUMS)
+(cd build/private/qc/archives/research-notes-jan02-01 && shasum -a 256 -c SHA256SUMS)
+(cd build/private/qc/archives/release-comparison-voices-jan02-01 && shasum -a 256 -c SHA256SUMS)
 ```
 
-The first set holds `build-support`. The second holds `old-static`,
-`recent-static` and `symbols`. On December 26, 2026 the maintainer approved
-deleting 17.65 GiB: the `bf16-parents` archive of official Qwen3 weights, four
-FLEURS audio archives and three rebuilt weight files in `dec16-native-d-01`.
-That is why the first command ignores missing files. The private record
-`build/private/qc/archives/retired-dec26-01.json` lists every removed path and
-SHA-256, with pinned Hugging Face sources for the official weights and FLEURS
-files. Rebuilding the three weight files is untested. Downloading anything
-again needs approval. On the same day the maintainer approved deleting the offline judges' models,
-runtimes and corpora with `--qc-judging-data`. `retired-dec26-02.json` beside the first record lists
-31,713 of those files with their SHA-256. It names the runtimes only by their lock files. The 1,744
-Clone reference clips that private studies name were copied first to
-`build/private/qc/archives/clone-references-dec26-01/`, which has its own checksum index.
-After checksum verification,
-allow room for the full unpacked group above the reserve. For example,
-`bash build/private/qc/archives/6d3a7b64/restore.sh test recent-static`
-checks a temporary extraction under the native and QC locks. Use `restore` in
-place of `test` only when the original paths are needed and vacant. Never
-overwrite a current study. The phoneme metadata backup is an audit record.
-Its missing posterior arrays must be recomputed by the pinned evaluator when needed.
+The second folder holds the seven corpus files that `compare-release` reads. `retired-dec26-01.json` and
+`retired-dec26-02.json` beside them list what was deleted on December 26, 2026, the official Qwen3 weights,
+FLEURS audio and the offline judges' data, with pinned Hugging Face sources for the weights and FLEURS files.
+Downloading anything again needs approval.

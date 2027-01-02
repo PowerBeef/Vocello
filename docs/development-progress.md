@@ -35,10 +35,20 @@ Every push, tag, approval and publication still needs their yes. The steps, in o
    The maintainer approved the text on January 1. It is in `build/private/qc/r400-10-pages-jan01-01`, outside Git. The figures wait for the official records of the tag, both the UI benchmark
    and the retained memory. Until both are published, the charts would show the December records of the first Metal 4 engine, which also say 4.0.0 (37).
    The notes of 4.0.0 now say which figures are the command line's and which the Mac app's. If the records of the tag round differently, correct the pages and the published notes.
-4. **Push, CI, security scan, tag `v4.0.0`.** The release starts with the security scan and stops if it fails, so start `security.yml` on the commit first. It failed on `3429ab48`, and the fix waits
-   for a push and a new scan. The tag builds a signed draft and does not upload an iOS app. The maintainer approves the release environment.
-5. **Evidence on the tag, then publication.** `quality_promotion.py classify --base v3.2.1 --platform macos` asks for seven lanes: UI benchmark, UI
-   performance, engine, languages, delivery, retained memory and a model download of 2.2 GB. The signed CLI is qualified as well.
+4. **Push, CI, security scan, tag `v4.0.0`.** Done on January 1 for `56095f08`. The [release run](https://github.com/PowerBeef/Vocello/actions/runs/53196414361)
+   built the signed draft. That draft cannot be published, because the retained memory lane failed on its commit (step 5). The fix, `3bbf467d`, needs its own push,
+   CI, security scan and tag. `release_tag.py --replace-unpublished` refuses while GitHub holds a draft, so the maintainer deletes the draft first. The release
+   starts with the security scan and stops if it fails, so start `security.yml` on the commit before the tag. The tag does not upload an iOS app. The maintainer
+   approves the release environment.
+5. **Evidence on the tag, then publication.** `quality_promotion.py classify --base v3.2.1 --platform macos` asks for seven lanes. On `56095f08` UI benchmark, UI
+   performance, engine, delivery and the model download passed, and so did the smoke run and the qualification of the signed CLI. Two lanes did not:
+   - **Retained memory.** In the first Built-in and Design take after a load the watermark raised the GPU peak by 11 to 17 MiB, because its 28 MiB file was first
+     opened there. `3bbf467d` opens it with the model. A private run of that commit passes in 11 of 11 takes, with the same samples as before. The first Clone take
+     now peaks at 2,047 MiB instead of 2,020.
+   - **Languages.** All 23 takes have the samples of the 3.2.1 run of December 9. The lane still fails without its speech recognizers, which the December cleanup
+     had removed. The models are back. Their environments need CPython 3.14.4 exactly (`scripts/dev.sh qc runtimes setup`). Keep both until the release is out.
+
+   All seven lanes, the smoke run and the signed CLI run again on the new tag.
 
 On January 1 the maintainer dropped the run on a real M1 or M2 that came first in this list. The project began on an M2 Mac mini with 8 GB, and the iPhone 14 Pro,
 whose GPU Apple's compiler counts to the same design, matches in 41 of 41 takes. So no Mac except this M6 has run the engine of 4.0, and the notes say so. If one is wanted

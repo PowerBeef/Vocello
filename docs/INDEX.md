@@ -12,7 +12,7 @@
 
 ## docs/reference
 
-- [app-store-listing.md](reference/app-store-listing.md): Live App Store listing record for Vocello for iPhone 3.2.1 (READY_FOR_DISTRIBUTION across 174 territories including EU-27, 12 locales) plus the unpublished 4.0.0 Metal 4 draft notes ahead of v4.0.0-ios.1 submission. Any update to App Store Connect requires an explicit maintainer request.
+- [app-store-listing.md](reference/app-store-listing.md): Live App Store listing record for Vocello for iPhone 3.2.1 (READY_FOR_DISTRIBUTION across 174 territories including EU-27, 12 locales) plus the unpublished 4.0.0 draft: the changed description passages, What's New and App Review notes. Any update to App Store Connect requires an explicit maintainer request.
 - [claude-takeover-plan.md](reference/claude-takeover-plan.md): Active plan and status for reaching 3.2.1 parity by porting whole MLX kernels into the Metal 4 engine, with the phases, remaining parts and open maintainer decisions.
 - [cli.md](reference/cli.md): The vocello CLI, the user-facing generation surface and deterministic benchmark/test driver over the same in-process engine as the app.
 - [content-rights-review.md](reference/content-rights-review.md): The maintainer’s 3.x privacy and content-rights decisions, the assets they covered and the limits of the North American model-download evidence.

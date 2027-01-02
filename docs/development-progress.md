@@ -90,6 +90,12 @@ fix, which that phone has confirmed.
   ended, so the last phrase no longer waits until the file is marked and checked. Unit tests drive the player at these speeds, and with the
   changed code the CLI gave the samples of 3.2.1 in 9 of 9 recordings from seven requests (`r400-10-product-dec28-01`, `preview-dec31-02`).
   The maintainer listened to it in the Mac app on January 1 and found nothing wrong. It has not run on a phone.
+- **App Store check of January 2.** Read-only, on the unsigned device build of January 1 and the live store entry. It found no blocker in the app:
+  permissions, privacy manifest and device requirements are those of 3.2.1, and the 13+ rating has the answers Apple wants by January 12. A submission still
+  needs the corrected [4.0 store text](reference/app-store-listing.md#draft-updates-for-upcoming-version-400) in 12 languages, a signed candidate with the six
+  lanes of `quality_promotion.py classify --base v3.2.1 --platform ios`, an update over 3.2.1, a purchase and restore by hand, and a new demo video. Unproven:
+  whether Apple's upload accepts the accelerator bundle's minimum of iOS 26.2 in an app for 26.0, and the app on an iPhone Duo. From April 2027 Apple
+  also wants Duo screenshots for builds with this SDK.
 - **Still open from the iPhone app.** Correct the comments
   in `IOSMemorySnapshot.swift` and `IOSAppBootstrap.swift` that still give the memory peak of the first Metal 4 path.
 - **UI tests on the iPhone.** The seven tests of three smoke runs have passed on the changed app, on December 30 with `11c1ce65` and `49f2fee1`

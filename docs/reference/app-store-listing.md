@@ -1,8 +1,8 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-12-12
-summary: Live App Store listing record for Vocello for iPhone 3.2.1 (READY_FOR_DISTRIBUTION across 174 territories including EU-27, 12 locales) plus the unpublished 4.0.0 Metal 4 draft notes ahead of v4.0.0-ios.1 submission. Any update to App Store Connect requires an explicit maintainer request.
+reviewed: 2027-01-02
+summary: Live App Store listing record for Vocello for iPhone 3.2.1 (READY_FOR_DISTRIBUTION across 174 territories including EU-27, 12 locales) plus the unpublished 4.0.0 draft: the changed description passages, What's New and App Review notes. Any update to App Store Connect requires an explicit maintainer request.
 sourceOfTruth:
   - config/public-product-facts.json
   - Sources/Resources/qwenvoice_contract.json
@@ -63,7 +63,7 @@ Three ways to make a voice
 
 Measured speed and long scripts
 
-- Made for real projects, not short demos. On iPhone 17 Pro, warm generation runs at a 0.59 median real-time factor across all three modes (below 1.0 is faster than listening speed), with bounded memory across long sessions.
+- Made for real projects, not short demos. On iPhone 17 Pro, warm generation runs at a 0.53 to 0.57 real-time factor across all three modes (below 1.0 is faster than listening speed), with bounded memory across long sessions.
 - Keep typing past the single-take limit and your script becomes a long-form project that plays while the remaining segments generate. Regenerate any one segment without redoing the rest.
 - Generate speech in English, Chinese, Japanese, Korean, German, French, Russian, Portuguese, Spanish and Italian. The interface is available in ten languages too, chosen separately from the speech language.
 
@@ -110,29 +110,92 @@ names only descriptively.
 
 ### What's New (live 3.2.1)
 
+The live sections were compared with a read-only App Store Connect export on January 2, 2027.
+
 ```text
-Vocello 3.2.1 improves reliability, Voice Cloning prompt reuse, accessibility hit targets across all ten interface languages, and offline export behavior. Your installed 3.2 models stay ready with no new download.
+Vocello 3.2.1 is a maintenance update that makes generation faster and more reliable, with no model re-download required when updating from 3.2.0.
+
+- Faster on iPhone 17 Pro: recovers generation speed (0.53 to 0.57 real-time factor) and lowers peak GPU memory by 335 MB to 448 MB while keeping iPhone 15 Pro and 16 Pro tuning intact.
+- Faster repeated Voice Cloning: caches prepared reference prompts in memory while keeping fixed-seed output identical to 3.2.0.
+- Instant offline export: unlocked Design & Clone Export users can tap Export Now right away even without a network connection.
+- Clearer downloads and cleaner audio: improves Wi-Fi and cellular download status reporting with localized retry reasons across all ten interface languages, moves saved-folder bookmark resolution off the main thread, and stops players and recorders cleanly when entering the background.
+- Refined accessibility and iPad compatibility: improves VoiceOver and Dynamic Type layout in Settings and Voice Design, uses an alert confirmation for Cancel Download, and enforces the 8 GB memory requirement on newer iPads.
 ```
 
 ## Draft updates for upcoming Version 4.0.0
 
-Confirm the actual tag and build. A candidate upload starts processing. Validate
-[the promotion manifest](quality-promotion.md) before submitting to App Review.
-Each external action needs explicit authorization.
+Drafted on January 2, 2027, from the live text. Nothing below is in App Store Connect, and each
+external action needs explicit authorization. Confirm the actual tag and build, and validate
+[the promotion manifest](quality-promotion.md) before submitting to App Review. Fill every
+`[placeholder]`, then localize the changed passages and What's New for the 12 store locales.
 
-- Change the engine description to “running locally on Apple silicon in Swift and Metal 4.”
-- Use the exact candidate's canonical iPhone UI benchmark before quoting a new median
-  real-time factor. The 3.2 result of `0.59` and pre-tag memory runs answer different
-  questions. Omit a number if the matching evidence is missing.
-- Localize the following draft across the 12 store locales after review.
+### Changed description passages (en-US)
+
+Everything else stays as in the live description. The engine, in the second paragraph:
 
 ```text
-Vocello 4.0 brings a new local speech engine built with Swift and Metal 4. Keep using the models you installed with 3.1 or 3.2, along with your saved voices, settings and History. The new engine handles sampling differently, so using a seed from an earlier version will produce a different take.
+Vocello is a local voice studio for your iPhone. Write a script, choose or describe a voice, and Vocello speaks it with a 1.7-billion-parameter speech model running locally on Apple Silicon in Swift and Metal 4. There is no account, no cloud service, no subscription and no usage meter.
 ```
 
-For the review notes, describe the bundled native engine and compiled shaders. Check current
-territory coverage, including both the app and export purchase, and provide the reviewed
-candidate demo and exact build number. Keep the older recording as historical evidence.
+The heading "Measured speed and long scripts" and its first point:
+
+```text
+Speed and long scripts
+
+- Made for real projects, not short demos. On an iPhone 17 Pro, Vocello generates speech faster than it plays, with bounded memory across long sessions.
+```
+
+The first point under "Before you start":
+
+```text
+- Vocello requires an iPhone 15 Pro or later, or an eligible Apple Silicon or A17 Pro iPad with 8 GB+ memory (in portrait compatibility mode). On an iPhone 15 Pro, a take can take longer to generate than it lasts. Live preview then starts later and can pause between phrases in a long take; the finished take plays without pauses. Each voice mode uses its own model of about 2.2 GB, downloaded once over Wi-Fi, or over cellular data if you allow it in Settings; keep at least 5 GB free while a model installs.
+```
+
+### What's New (4.0.0)
+
+```text
+Vocello 4.0 speaks like 3.2.1, on a new local speech engine written in Swift 6 and Metal 4. Your installed models, saved voices, settings and History carry over from 3.2, with no new model download.
+
+- Live preview that suits your iPhone: playback waits until the audio should last to the end of the take. On a slower iPhone a long take can still pause, and then it pauses between phrases.
+- One player: the live preview turns into the finished take in place.
+- Seeds from 3.2: on an iPhone 17 or later with iOS 26.2 or later, the same request and seed should give the same take as before. Earlier versions could speak differently on other iPhones and iPads, so a seed made there can give another take.
+```
+
+### App Review notes (4.0.0)
+
+The limit is 4,000 UTF-8 bytes. Download sizes match the catalog of January 2, 2027.
+
+```text
+Purpose and audience (2.1/4.3): Vocello is a local voice studio for creators, narrators, podcasters, and writers needing offline voiceovers without cloud uploads, accounts, or subscriptions. Unlike cloud TTS readers, it combines Built-in Voices, natural-language Voice Design, consented Voice Cloning, long-form per-segment editing, and seed pinning in a local engine. No weights are bundled; no login is needed.
+
+New in 4.0.0 (build [BUILD]) (2.3.1): the speech engine now runs in Swift and Metal 4 inside the app, with precompiled shaders. Live preview adapts to the speed of the device and turns into the finished take in one player. Models, purchase, permissions, and data handling are unchanged from 3.2.1.
+
+Review on iPhone 15 Pro or later, or an eligible Apple silicon/A17 Pro iPad (8 GB+ RAM, portrait compatibility mode); unsupported devices show a localized screen. Attachment: demo video of 4.0.0 on an iPhone (takes in all three modes, recorder, History, Voice Models, export purchase + Restore, privacy, licenses).
+
+1. Onboarding: page 3 discloses local AI speech, AudioSeal watermarking, Privacy Policy, and Terms of Use.
+2. Models: Settings > Models & Files > Voice Models > Install > Download in the size alert. Sizes: Built-in 2,225,870,484 B, Design 2,225,869,991 B, Cloning 2,249,887,307 B (one per mode). Downloads use Wi-Fi (or opt-in cellular), need >=5 GB free, are excluded from iCloud Backup, verify SHA-256 before activation, and cancel/resume across launches. Once Ready, generation is offline.
+3. Studio: type a short line, pick a voice, tap Generate. For Voice Design, tap Voice Brief and enter e.g. "a warm, deep narrator". iPhone 17 Pro runs faster than real time; on iPhone 15 Pro a take can need longer than its own length, so live preview may start later or pause. Saved playback is smooth.
+4. Voice Cloning: first Record, Import, Save, or Generate shows a consent sheet confirming voice rights with a Terms link (revocable in Settings > Privacy & Permissions). Microphone and Speech Recognition run locally only.
+5. IAP: Design & Clone Export (non-consumable) unlocks exporting Design/Cloning audio via the share sheet. Generation, listening, History, Saved Voices, and Built-in export are free. Restore Purchases, Privacy Policy, and Terms appear on the sheet.
+
+Safeguards (1.2), external services (2.5.2/5.1.2(i)), rights (4.1/5.2). Single-user local tool: no accounts, backend, feed, sharing between users, or third-party AI APIs. Hugging Face serves immutable safetensor weights only (never executable code), run solely by the bundled engine. Scripts, descriptions, recordings, transcripts, and audio leave the device only if exported or backed up by iOS. Available in [174] territories (China Mainland excluded), identical behavior everywhere. Shipping builds compile out internal diagnostics (2.5.19). Requests to imitate celebrities are refused in all 10 languages; spoken scripts stay unfiltered as a private local editor. Every generated WAV carries an inaudible AudioSeal watermark and provenance note, disclosed in Settings > Privacy & Permissions. Settings > About shows 4.0.0 ([BUILD]) and links Help & Support (https://vocello.vercel.app/support/), Report an Issue (https://vocello.vercel.app/support/#report), and Open Source & Licenses. The developer account holder is sole author/owner of Vocello for Mac (github.com/PowerBeef/Vocello), vocello.vercel.app, and PowerBeef02 on Hugging Face. Licenses: Qwen3-TTS (Apache-2.0), Meta AudioSeal (MIT), MLX kernels (MIT).
+```
+
+### Check before using the draft
+
+- **Speed.** The passage has no number on purpose. Add the median real-time factor once the exact
+  candidate has passed the canonical iPhone UI benchmark. Say nothing about 3.2.1 being slower or
+  heavier on iPhone, because both versions were never measured there with the same requests.
+- **Seeds.** On an iPhone 17 Pro and an iPhone 18 Pro the engine matched the signed 3.2.1 command line of
+  a Mac. That 3.2.1 chose the same kernels on the iPhone 17 family follows from
+  [its device rules](claude-takeover-plan.md#one-reference-for-every-chip). The 3.2.1 iPhone app itself was
+  never compared. A take with a pinned seed, made in 3.2.1 on an iPhone 17 Pro and repeated after the
+  update, would settle it.
+- **Live preview.** It has not run on a phone yet, and no iPhone 15 Pro has run 4.0. Listen to it there or
+  on another slow iPhone before using these sentences.
+- **Requirements.** Change the description and the review notes together if the minimum iPhone changes.
+- **Review notes.** Confirm the territories of the app and the purchase, record a new demo with the signed
+  candidate, and repeat each numbered step on it.
 
 ## App Review notes
 
@@ -140,7 +203,7 @@ candidate demo and exact build number. Keep the older recording as historical ev
 The December 9 [3.2.1 checkpoint](../development-progress.md) records updated review notes
 (3,894 UTF-8 bytes) and the demo attachment. The older example below predates EU availability
 and the Metal 4 migration. For 4.0, use the actual candidate, current availability, fresh
-attachment and verified catalog sizes. Keep the resulting notes within 4,000 UTF-8 bytes.
+attachment and verified catalog sizes. The [4.0.0 draft](#app-review-notes-400) starts from the live notes.
 
 <details>
 <summary>Archived App Review example for 3.2.0</summary>
@@ -182,8 +245,7 @@ To reach it: open Settings → Design & Clone Export. It also appears when you t
 Restore Purchases is on the same sheet. No account or sign-in is needed.
 ```
 
-The purchase still reads `MISSING_METADATA`: its review screenshot comes from the signed candidate
-on the phone (RF-12), and one account step is RF-02's.
+The purchase is `APPROVED`, and a read-only validation on January 2, 2027 reported no issue.
 
 ## Choices for the maintainer
 
@@ -206,5 +268,5 @@ on the phone (RF-12), and one account step is RF-02's.
   (Productivity / Utilities) was set under RF-02 (2026-10-12 / 2026-11-04) and age rating is
   complete at `13+` (`RF-62` closed 2026-11-27 with `Shared Location = No` and `Dating and
   Relationships = No` verified via API readback).
-- Other localizations. The listing is en-US only so far; the export purchase already has en-US,
-  fr-CA and fr-FR names and descriptions.
+- The other 11 store locales. They still carry the 3.2.1 text with MLX and need the changed passages
+  and What's New above.

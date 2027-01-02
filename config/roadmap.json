@@ -33,7 +33,7 @@
         "mac",
         "iphone"
       ],
-      "updated": "2026-12-30",
+      "updated": "2027-01-02",
       "legacyIds": [
         "R400-00",
         "R400-01",
@@ -46,7 +46,7 @@
         "R400-08",
         "R400-09"
       ],
-      "notes": "January 1, 2027: v4.0.0 (56095f08) has a signed draft and passed five of its seven release lanes, the smoke run and the signed CLI qualification. Retained memory failed: the watermark's 28 MiB file was first opened at the first mark and raised that take's GPU peak by 11 to 17 MiB. 3bbf467d opens it with the model, and a private run passes in 11 of 11 takes with unchanged samples. The language lane produced the samples of 3.2.1 in 23 of 23 takes but lacked its recognizers on this Mac. The fix needs a push, CI, a scan, a new tag and draft, and all lanes again."
+      "notes": "January 2, 2027: v4.0.0 (3a3e5a2e) has a signed draft and passed all seven release lanes, the smoke run and the signed CLI qualification. The 23 language takes have the samples and recognized words of 3.2.1. Retained memory passes in 11 of 11 takes since the watermark's file opens with the model (3bbf467d). In the Mac app a take needs 0.25 instead of 0.30 seconds of work for each second of speech, playback starts after 0.41 instead of 0.72 seconds, and the app's own memory peaks at 271 MiB instead of 2.6 GiB, medians of 27 warm takes. The quality manifest validates on this Mac and is not uploaded. Its evidence expires on January 9 at 05:47 UTC. Open: the maintainer's walk through the app, the corrected notes and the manifest on the draft, promotion and the public pages, each with their yes."
     }
   ]
 }

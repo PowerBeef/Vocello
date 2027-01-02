@@ -27,29 +27,25 @@ Every push, tag, approval and publication still needs their yes. The steps, in o
    that compile for iOS [download it](reference/development-workflow.md#host-and-release-prerequisites). A [draft change](https://github.com/actions/runner-images/pull/15551)
    of December 17 would remove 27.3 from the image. GitHub has merged [another repair](https://github.com/actions/runner-images/pull/15580) since. If 27.3
    goes, the pin has to go back to 27.2, and promotion needs the maintainer to accept the difference by name.
-2. **Mac runs on the candidate.** All three passed on `82ca36e7` on January 1 ([results](#mac-app-runs-of-january-1)). A later change of the app needs them
-   again, 10 to 13 minutes each in a window on this Mac. The maintainer listened to the live preview on this Mac the same day, in a build of the same app code, and found nothing wrong.
-   Afterwards the [security scan](https://github.com/PowerBeef/Vocello/actions/runs/53118465035) refused two places of the playback code, because Xcode 26.6 does not know that `AVAudioEngine` may leave the main actor. A registered wrapper
-   replaces them without a change at runtime. The benchmark and `perf` runs of the tag cover it. Repeat the smoke run before publication.
+2. **Mac runs on the candidate.** Done on January 2 on the tag ([results](#mac-app-runs-of-january-2)). The maintainer listened to the live preview on this Mac
+   on January 1, in a build of the same playback code, and found nothing wrong. A later change of the app needs these runs again, 10 to 13 minutes each in a window on this Mac.
 3. **Public facts, README and website** move to 4.0 together with the publication, as the [checklist](reference/macos-release-qa.md#publication-checklist-the-flip-to-a-new-release) says.
-   The maintainer approved the text on January 1. It is in `build/private/qc/r400-10-pages-jan01-01`, outside Git. The figures wait for the official records of the tag, both the UI benchmark
-   and the retained memory. Until both are published, the charts would show the December records of the first Metal 4 engine, which also say 4.0.0 (37).
-   The notes of 4.0.0 now say which figures are the command line's and which the Mac app's. If the records of the tag round differently, correct the pages and the published notes.
-4. **Push, CI, security scan, tag `v4.0.0`.** Done on January 1 for `56095f08`. The [release run](https://github.com/PowerBeef/Vocello/actions/runs/53196414361)
-   built the signed draft. That draft cannot be published, because the retained memory lane failed on its commit (step 5). The fix, `3bbf467d`, needs its own push,
-   CI, security scan and tag. `release_tag.py --replace-unpublished` refuses while GitHub holds a draft, so the maintainer deletes the draft first. The release
-   starts with the security scan and stops if it fails, so start `security.yml` on the commit before the tag. The tag does not upload an iOS app. The maintainer
-   approves the release environment.
-5. **Evidence on the tag, then publication.** `quality_promotion.py classify --base v3.2.1 --platform macos` asks for seven lanes. On `56095f08` UI benchmark, UI
-   performance, engine, delivery and the model download passed, and so did the smoke run and the qualification of the signed CLI. Two lanes did not:
-   - **Retained memory.** In the first Built-in and Design take after a load the watermark raised the GPU peak by 11 to 17 MiB, because its 28 MiB file was first
-     opened there. `3bbf467d` opens it with the model. A private run of that commit passes in 11 of 11 takes, with the same samples as before. The first Clone take
-     now peaks at 2,047 MiB instead of 2,020.
-   - **Languages.** The lane stopped without its speech recognizers, which the December cleanup had removed. They are back, with their environments on
-     CPython 3.14.4, and have to stay until the release is out. Scored with them afterwards (QC run `language-bench-20270102-015103-721e`), all 23 takes pass. Samples and
-     recognized words are those of the 3.2.1 run of December 9.
-
-   All seven lanes, the smoke run and the signed CLI run again on the new tag.
+   The maintainer approved the text on January 1. It is in `build/private/qc/r400-10-pages-jan01-01`, outside Git, and now has the figures of the tag's official records (`4b1f1aa6`
+   for speed, `cee91e50` for memory). Only the release date is open. Its website has not been built with these figures, so run the checks of that list when the pages move.
+4. **Push, CI, security scan, tag `v4.0.0`.** Done on January 1 for `3a3e5a2e`. [CI](https://github.com/PowerBeef/Vocello/actions/runs/53234827030) passed, and the
+   [release run](https://github.com/PowerBeef/Vocello/actions/runs/53240325628) scanned the source and built the signed draft. An earlier tag on `56095f08` failed the retained memory lane, and
+   the maintainer deleted its draft. A new tag needs that again, because `release_tag.py --replace-unpublished` refuses while GitHub holds a draft.
+5. **Evidence on the tag.** Done on January 2. All seven lanes that `quality_promotion.py classify --base v3.2.1 --platform macos` asks for passed, and so did the smoke run and the
+   qualification of the signed CLI. `quality_promotion.py validate` passes for the manifest `build/artifacts/quality-promotion/v4.0.0/quality-promotion.json`.
+   It accepts two advisory warnings of two Spanish takes (`cadence:excess` and `written-output-warn`), which the 3.2.1 run of December 9 had in the same takes. **The
+   evidence expires on January 9, 2027 at 05:47 UTC**, seven days after the UI benchmark. Publish before then, or repeat the lanes.
+   - **Retained memory.** The watermark's 28 MiB file was first opened at the first mark and raised that take's GPU peak on the old tag. `3bbf467d` opens it with the model, and the lane passes in 11 of 11 takes.
+   - **Languages.** 23 of 23 takes pass, with the samples and the recognized words of 3.2.1. The lane needs the speech recognizers and their environments on CPython 3.14.4. Keep both until the release is out.
+   - **Model download.** Run it before the lanes that write records. It refuses a tree with new files.
+6. **Publication.** Still open, each step with the maintainer's yes:
+   - They walk through the app for ten minutes, once in French ([guide](reference/macos-release-qa.md)).
+   - The draft shows the notes of the tag, with the figures of January 1. Replace them with [the corrected notes](releases/v4.0.0.md).
+   - Upload the manifest to the draft, then dispatch `promote-release.yml` with `--ref v4.0.0`. Move the pages of step 3 in the same window.
 
 On January 1 the maintainer dropped the run on a real M1 or M2 that came first in this list. The project began on an M2 Mac mini with 8 GB, and the iPhone 14 Pro,
 whose GPU Apple's compiler counts to the same design, matches in 41 of 41 takes. So no Mac except this M6 has run the engine of 4.0, and the notes say so. If one is wanted
@@ -89,13 +85,13 @@ fix, which that phone has confirmed.
 - **Speed on the A16.** About 1.45 seconds of work for each second of speech, and 1.8 for Voice Cloning, whose prompt holds the voice sample.
   After a take the app held 129 to 193 MB with about 2.9 GB left. In 11 minutes of speaking the phone went from nominal to fair heat. AWS signs the app
   again without its raised memory limit, so speed and memory are exploratory.
-- <a id="mac-app-runs-of-january-1"></a>**Mac app runs of January 1**, all on `82ca36e7` and this M6, private.
-  - Smoke: 18 of 18 journeys (`macos-xcui-smoke-20270101-052953-38bc021f`). The frames of the player, of generation and of its errors were reviewed without a finding.
-  - Benchmark: 29 of 29 takes without a warning or an underrun (`macos-xcui-benchmark-20270101-045342-039a1b3c`). Warm takes need 0.22 to 0.25 of their
-    length, short ones 0.29 to 0.36. The app holds 238 to 351 MB, and the GPU peaks at 1.9 to 2.1 GB.
-  - `perf`: 12 of 12 scenarios without a warning (`macos-xcui-perf-20270101-051800-0213f891`). Two earlier runs failed and are kept. In
-    `macos-xcui-perf-20270101-041843-a3175cf3` the app quit before the probe wrote its last half second, and the tests now wait for it. In
-    `macos-xcui-perf-20270101-050430-07ece891` two notifications arrived during the History search, and XCUITest walked the whole window for each. Turn on a Focus before this lane.
+- <a id="mac-app-runs-of-january-2"></a>**Mac app runs of January 2**, all on the tag `v4.0.0` (`3a3e5a2e`) and this M6.
+  - Benchmark: 29 of 29 takes without a warning or an underrun (`macos-xcui-benchmark-20270102-053608-4b1f1aa6`). Against the same takes of 3.2.1, medians with the model loaded: 0.25 instead of
+    0.30 seconds of work for each second of speech, 0.41 instead of 0.72 seconds from Generate to playback, and 271 MiB instead of 2.6 GiB of the app's own memory. The GPU peaks at 1.9 to 2.0 GiB.
+  - `perf`: 12 of 12 scenarios without a warning (`macos-xcui-perf-20270102-054848-816be213`). Turn on a Focus before this lane, because two notifications
+    made an earlier run fail (`macos-xcui-perf-20270101-050430-07ece891`).
+  - Smoke: 18 of 18 journeys (`macos-xcui-smoke-20270102-061034-61718e60`). Its 129 frames show no new finding. In very long scripts the scroll bar covers the ends of lines.
+    The lanes remove older smoke results, among them the one of January 1 that earlier notes named.
 - **From the preview to the finished take.** The card stays and turns into the finished take in place. The sound output now starts in the background,
   so the window no longer stands still when a preview begins. The longest stall of a take fell from 139 to 23 ms in the median and from 291 to 162 ms at most, and the
   sound begins 0.41 instead of 0.63 seconds after Generate. Vocello also lets the output go after a take. It held it until the next one, also in 3.2.1, and so kept the Mac

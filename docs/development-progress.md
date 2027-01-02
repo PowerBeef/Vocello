@@ -45,8 +45,9 @@ Every push, tag, approval and publication still needs their yes. The steps, in o
    - **Retained memory.** In the first Built-in and Design take after a load the watermark raised the GPU peak by 11 to 17 MiB, because its 28 MiB file was first
      opened there. `3bbf467d` opens it with the model. A private run of that commit passes in 11 of 11 takes, with the same samples as before. The first Clone take
      now peaks at 2,047 MiB instead of 2,020.
-   - **Languages.** All 23 takes have the samples of the 3.2.1 run of December 9. The lane still fails without its speech recognizers, which the December cleanup
-     had removed. The models are back. Their environments need CPython 3.14.4 exactly (`scripts/dev.sh qc runtimes setup`). Keep both until the release is out.
+   - **Languages.** The lane stopped without its speech recognizers, which the December cleanup had removed. They are back, with their environments on
+     CPython 3.14.4, and have to stay until the release is out. Scored with them afterwards (QC run `language-bench-20270102-015103-721e`), all 23 takes pass. Samples and
+     recognized words are those of the 3.2.1 run of December 9.
 
    All seven lanes, the smoke run and the signed CLI run again on the new tag.
 

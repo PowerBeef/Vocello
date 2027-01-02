@@ -407,7 +407,7 @@ NativeRuntimeFactory.make
         └── Metal4SpeechEngineActor (dedicated serial executor)
               ├── Metal4TokenizerLoader
               ├── Metal4Runtime + ExactSynthesizer
-              └── ExactAudioSeal, on demand
+              └── ExactAudioSeal, opened with the model
 ```
 
 `NativeRuntimePaths.rooted(at:)` defines `models/`, `cache/prepared_audio`,
@@ -465,7 +465,8 @@ gate. Long-form assembly keeps each segment's watermark and appends provenance t
 
 **Watermark memory between takes.** Hibernating the generator removes its GPU residency.
 `ExactAudioSeal` reads its weights from the mapped model file and keeps nothing else between
-two marks.
+two marks. The engine opens that file when it loads or wakes the model and lets it sleep. So the
+first take counts it like every later one, and its mark stays below the GPU peak of the speech.
 
 **Reading the mark (measured 2026-11-11, RF-44).** The mark is embedded at 24 kHz with no
 resampling, on a 320-sample frame counted from the take's first sample

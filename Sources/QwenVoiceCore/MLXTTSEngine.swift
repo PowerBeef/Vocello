@@ -3517,6 +3517,8 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             slidingWindow: parity.mimiDecoderSlidingWindow,
             splitHalfRotary: parity.mimiEncoderSplitHalfRotary,
             mimiDecoderWeightPrecision: mimiWeightPrecision,
+            watermarkWeights: AudioMarkingPolicy.resolvedEnabled()
+                ? AudioMarkingConfiguration.weightsURL(modelDirectory: modelDirectory) : nil,
             timing: timing,
             admission: admission
         )

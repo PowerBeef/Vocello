@@ -1821,9 +1821,11 @@ for index, row in enumerate(rows):
                 hubCacheDirectory: cache, slidingWindow: nil, splitHalfRotary: false,
                 mimiDecoderWeightPrecision: .derivedFP16Cache(
                     directoryURL: cache.appendingPathComponent("mimi", isDirectory: true)
-                ), timing: profile
+                ), watermarkWeights: AudioMarkingConfiguration.weightsURL(modelDirectory: model), timing: profile
             )
             profile.mark(.loadEnd)
+            let watermark = await engine.openWatermarkURL
+            XCTAssertEqual(watermark, AudioMarkingConfiguration.weightsURL(modelDirectory: model).standardizedFileURL)
             XCTAssertEqual(opened, kind != .warm && kind != .resume)
             let result = try await engine.synthesizeSingle(.init(
                 text: "One two three.", language: "english",
@@ -2602,6 +2604,134 @@ for index, row in enumerate(rows):
         } catch is CancellationError {}
         XCTAssertNoThrow(try ProactiveModelAdmission().check())
         XCTAssertThrowsError(try admission.check())
+    }
+
+    /// A watermark file with the shipped layers and only zeros, so a mark changes no sample.
+    private func writeSilentWatermarkWeights(to url: URL) throws {
+        var tensors: [(name: String, shape: [Int])] = []
+        func add(_ name: String, _ shape: [Int], bias: Int) {
+            tensors += [("\(name).inner_conv.weight", shape), ("\(name).inner_conv.bias", [bias])]
+        }
+        func convolution(_ name: String, _ outputs: Int, _ inputs: Int, _ taps: Int) {
+            add("\(name).conv.conv", [outputs, inputs, taps], bias: outputs)
+        }
+        func residual(_ name: String, _ width: Int) {
+            convolution("\(name).block.1", width / 2, width, 3)
+            convolution("\(name).block.3", width, width / 2, 1)
+        }
+        func recurrent(_ name: String) {
+            for layer in 0 ..< 2 {
+                for part in ["ih", "hh"] {
+                    tensors.append(("\(name).lstm.weight_\(part)_l\(layer)", [2_048, 512]))
+                    tensors.append(("\(name).lstm.bias_\(part)_l\(layer)", [2_048]))
+                }
+            }
+        }
+        convolution("encoder.model.0", 32, 1, 7)
+        convolution("encoder.model.15", 128, 512, 7)
+        convolution("decoder.model.0", 512, 128, 7)
+        convolution("decoder.model.15", 1, 32, 7)
+        for (stage, stride) in [2, 4, 5, 8].enumerated() {
+            let width = 32 << stage
+            residual("encoder.model.\(1 + stage * 3)", width)
+            convolution("encoder.model.\(3 + stage * 3)", width * 2, width, stride * 2)
+            residual("decoder.model.\(13 - stage * 3)", width)
+            add("decoder.model.\(12 - stage * 3).convtr.convtr", [width * 2, width, stride * 2], bias: width)
+        }
+        recurrent("encoder.model.13")
+        recurrent("decoder.model.1")
+        tensors.append(("msg_processor.msg_processor.weight", [32, 128]))
+
+        var end = 0
+        var entries: [String: Any] = [:]
+        for tensor in tensors {
+            let start = end
+            end += tensor.shape.reduce(2, *)
+            entries[tensor.name] = ["dtype": "F16", "shape": tensor.shape, "data_offsets": [start, end]] as [String: Any]
+        }
+        var header = try JSONSerialization.data(withJSONObject: entries, options: .sortedKeys)
+        header.append(Data(repeating: 0x20, count: (16 - (8 + header.count) % 16) % 16))
+        var file = Data((0 ..< 8).map { UInt8(truncatingIfNeeded: header.count >> ($0 * 8)) })
+        file.append(header)
+        file.append(Data(count: end))
+        try file.write(to: url)
+    }
+
+    /// Release check `macos-retained-memory`: a mark may not raise the GPU memory that its take already used.
+    /// So the file is counted before the take, in the first one as in every later one.
+    func testWatermarkFileIsOpenBeforeTheFirstMark() async throws {
+        try NativeHelperProcess.skipUnderThreadSanitizer()
+        guard let device = MTLCreateSystemDefaultDevice(), device.supportsFamily(.metal4) else {
+            throw XCTSkip("Metal 4 GPU device unavailable in this environment.")
+        }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let files = ["first", "second"].map { root.appendingPathComponent("\($0).safetensors") }
+        for file in files { try writeSilentWatermarkWeights(to: file) }
+        let size = try XCTUnwrap(files[0].resourceValues(forKeys: [.fileSizeKey]).fileSize)
+        let samples = (0 ..< 9_600).map { Float($0 % 200) / 400 }
+
+        let actor = Metal4SpeechEngineActor()
+        func mark(_ file: URL) async throws {
+            let marked = try await actor.markPCM(samples, weightsURL: file)
+            XCTAssertEqual(marked, samples)
+        }
+        /// GPU memory of the process. The driver can free the last buffers a moment after the GPU is done.
+        func settledSize() async throws -> Int {
+            let deadline = ContinuousClock.now + .seconds(2)
+            var size = device.currentAllocatedSize, unchanged = 0
+            while unchanged < 8, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+                let next = device.currentAllocatedSize
+                unchanged = next == size ? unchanged + 1 : 0
+                size = next
+            }
+            XCTAssertEqual(unchanged, 8, "The GPU memory of the process did not settle.")
+            return size
+        }
+
+        // The first mark makes the runtime, which a loaded model has already made in the product.
+        try await mark(files[0])
+        _ = await actor.hibernate()
+        let closed = try await settledSize()
+
+        await actor.prepareWatermark(files[0])
+        let attached = await actor.attachedResidencySetCount()
+        XCTAssertEqual(attached, 0, "The file must sleep until the mark.")
+        let open = try await settledSize()
+        XCTAssertGreaterThan(open - closed, size / 2, "The file must be open before the first mark.")
+        try await mark(files[0])
+        let marked = try await settledSize()
+        XCTAssertLessThan(abs(marked - open), size / 4, "The first mark may leave nothing more behind.")
+
+        // Another model has its own file. The previous one closes.
+        await actor.prepareWatermark(files[1])
+        let switched = try await settledSize()
+        XCTAssertLessThan(abs(switched - open), size / 4)
+        let current = await actor.openWatermarkURL
+        XCTAssertEqual(current, files[1].standardizedFileURL)
+        try await mark(files[1])
+
+        // A load closes it before it opens anything else. This folder holds no model.
+        do {
+            _ = try await actor.ensureLoaded(
+                modelID: "empty", modelDirectory: root, loadsCloneEncoders: false, hubCacheDirectory: root,
+                slidingWindow: nil, splitHalfRotary: false, watermarkWeights: files[1]
+            )
+            XCTFail("A folder without a model must not load")
+        } catch {
+            let remaining = await actor.openWatermarkURL
+            XCTAssertNil(remaining)
+        }
+
+        // A missing file stays an error of the mark.
+        let missing = root.appendingPathComponent("missing.safetensors")
+        await actor.prepareWatermark(missing)
+        do {
+            try await mark(missing)
+            XCTFail("A take without its watermark must be refused")
+        } catch Metal4Error.ioFailed {}
     }
 
     func testPromptReadinessRequiresExactEntryAndEpochWithoutPromotingIt() {

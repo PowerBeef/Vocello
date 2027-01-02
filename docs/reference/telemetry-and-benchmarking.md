@@ -731,7 +731,8 @@ requests cover a fresh cache, a warm hit, a wake and a switch after wake.
 The next sixteen counterbalance explicit unloads and uninterrupted switches.
 Every take checks four generated groups and unmarked decoder samples
 against the first result for that mode. The clock starts at actor load.
-It excludes product validation, marking and playback. After timing, the test
+It excludes product validation, marking and playback. Since January 1, 2027 a load
+or wake also opens the watermark's file. After timing, the test
 checks every vocabulary key by UTF-8 and token ID against the original
 Foundation parser. It compares the full ordered merge table to the source
 lines and checks the legacy Unicode scalar rule. The ordinary host tests

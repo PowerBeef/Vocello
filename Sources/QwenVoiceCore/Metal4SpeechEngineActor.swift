@@ -6,7 +6,7 @@ import VocelloQwen3Core
 #endif
 
 /// Single-owner Swift 6 actor encapsulating `Metal4Runtime`, the speech engine,
-/// bounded voice-clone prompt cache, and on-demand watermark for `QwenVoiceCore` (`R400-05`).
+/// bounded voice-clone prompt cache, and the watermark for `QwenVoiceCore` (`R400-05`).
 /// The engine speaks sample for sample as shipped 3.2.1 did, in both apps and the CLI.
 ///
 /// All GPU submissions, weight `mmap` residency attachments, hibernation, and
@@ -158,8 +158,7 @@ actor Metal4SpeechEngineActor {
         if rt.isPoisoned {
             runtimeFaultEpoch &+= 1
         }
-        standaloneAudioSeal?.generator.hibernate()
-        standaloneAudioSeal = nil
+        closeWatermark()
         synthesizer?.hibernate()
         synthesizer = nil
         liveTokenizer = nil
@@ -185,6 +184,7 @@ actor Metal4SpeechEngineActor {
     /// Ensures the Metal 4 synthesizer for `modelID` at `modelDirectory` is
     /// mapped and awake. Returns `true` if a cold model load ran, `false` if
     /// already mapped, also when it had to wake from hibernation.
+    /// `watermarkWeights` is the file that will mark the takes, or nil when they stay unmarked.
     func ensureLoaded(
         modelID: String,
         modelDirectory: URL,
@@ -193,6 +193,7 @@ actor Metal4SpeechEngineActor {
         slidingWindow: Int?,
         splitHalfRotary: Bool,
         mimiDecoderWeightPrecision: Metal4MimiDecoder.WeightPrecision = .fp32,
+        watermarkWeights: URL? = nil,
         timing: Metal4SubmissionProfile? = nil,
         admission: ProactiveModelAdmission? = nil
     ) async throws -> Bool {
@@ -224,7 +225,10 @@ actor Metal4SpeechEngineActor {
             }
             // Waking runs work on the GPU, which iOS refuses in the background, for example. After a
             // failure the runtime accepts nothing more, so the model is loaded again below.
-            if runtime?.isPoisoned != true { return false }
+            if runtime?.isPoisoned != true {
+                prepareWatermark(watermarkWeights)
+                return false
+            }
         }
 
         // Release any prior mapped model before opening the new checkpoint so
@@ -236,6 +240,7 @@ actor Metal4SpeechEngineActor {
         if let existing = runtime, existing.isPoisoned {
             retireRuntime(existing, timeoutMS: 100)
         } else {
+            closeWatermark()
             synthesizer?.hibernate()
             synthesizer = nil
             loadedKey = nil
@@ -283,6 +288,7 @@ actor Metal4SpeechEngineActor {
         synthesizer = loaded
         liveTokenizer = tokenizer
         loadedKey = desired
+        prepareWatermark(watermarkWeights)
         return true
     }
 
@@ -340,8 +346,7 @@ actor Metal4SpeechEngineActor {
                 return false
             }
         }
-        standaloneAudioSeal?.generator.hibernate()
-        standaloneAudioSeal = nil
+        closeWatermark()
         clonePromptCache.clear()
         guard let synth = synthesizer else { return false }
         synth.hibernate()
@@ -362,8 +367,7 @@ actor Metal4SpeechEngineActor {
                 return
             }
         }
-        standaloneAudioSeal?.generator.hibernate()
-        standaloneAudioSeal = nil
+        closeWatermark()
         synthesizer?.hibernate()
         synthesizer = nil
         loadedKey = nil
@@ -492,6 +496,32 @@ actor Metal4SpeechEngineActor {
         }
     }
 
+    /// Opens the watermark's file before a take and lets it sleep, as it does between takes.
+    /// Opened only at the first mark, its size would come on top of what that take already used.
+    /// A file that cannot be opened is reported by the mark itself, which then refuses the take.
+    func prepareWatermark(_ weightsURL: URL?) {
+        guard let weightsURL, let rt = runtime, !rt.isPoisoned,
+              standaloneAudioSeal?.url != weightsURL.standardizedFileURL else { return }
+        try? openWatermark(weightsURL, runtime: rt).hibernate()
+    }
+
+    var openWatermarkURL: URL? { standaloneAudioSeal?.url }
+
+    private func closeWatermark() {
+        standaloneAudioSeal?.generator.hibernate()
+        standaloneAudioSeal = nil
+    }
+
+    /// The generator of this file. The one of another model goes first, so two are never open.
+    private func openWatermark(_ weightsURL: URL, runtime rt: Metal4Runtime) throws -> ExactAudioSeal {
+        let standardized = weightsURL.standardizedFileURL
+        if let cached = standaloneAudioSeal, cached.url == standardized { return cached.generator }
+        closeWatermark()
+        let created = try ExactAudioSeal(weightsURL: standardized, runtime: rt)
+        standaloneAudioSeal = (url: standardized, generator: created)
+        return created
+    }
+
     /// Runs GPU Metal 4 AudioSeal `0x56C0` publication marking and immediately
     /// hibernates the standalone generator so AudioSeal never lingers in GPU
     /// residency between takes (CP-2).
@@ -516,17 +546,8 @@ actor Metal4SpeechEngineActor {
     }
 
     private func watermark(_ pcm: [Float], weightsURL: URL, runtime rt: Metal4Runtime) throws -> [Float] {
-        let standardized = weightsURL.standardizedFileURL
-        let generator: ExactAudioSeal
-        if let cached = standaloneAudioSeal, cached.url == standardized {
-            cached.generator.wake()
-            generator = cached.generator
-        } else {
-            standaloneAudioSeal?.generator.hibernate()
-            let created = try ExactAudioSeal(weightsURL: standardized, runtime: rt)
-            standaloneAudioSeal = (url: standardized, generator: created)
-            generator = created
-        }
+        let generator = try openWatermark(weightsURL, runtime: rt)
+        generator.wake()
         defer {
             _ = rt.drainAllInFlightSubmissions(timeoutMS: 100)
             generator.hibernate()

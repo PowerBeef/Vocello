@@ -30,6 +30,10 @@ public struct AudioMarkingConfiguration: Sendable {
         self.mode = mode
     }
 
+    static func weightsURL(modelDirectory: URL) -> URL {
+        modelDirectory.appendingPathComponent(weightsRelativePath, isDirectory: false)
+    }
+
     /// Resolves the marking weights inside an installed model directory.
     public static func resolve(
         modelDirectory: URL,
@@ -37,10 +41,7 @@ public struct AudioMarkingConfiguration: Sendable {
         mode: String
     ) -> AudioMarkingConfiguration {
         AudioMarkingConfiguration(
-            weightsURL: modelDirectory.appendingPathComponent(
-                weightsRelativePath,
-                isDirectory: false
-            ),
+            weightsURL: weightsURL(modelDirectory: modelDirectory),
             modelID: modelID,
             mode: mode
         )

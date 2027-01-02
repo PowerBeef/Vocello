@@ -403,10 +403,10 @@ class ChartPoolTests(unittest.TestCase):
         write_record(self.records, "macos-xcui-benchmark-20261212-000000-cand400", "mac-mini-m6-16gb",
                      "2026-12-12T00:00:00Z", app_version="4.0.0", app_build="37")
         facts_file = self.records / "facts.json"
-        facts_file.write_text(json.dumps({
-            "stableMacRelease": {"version": "3.0.0"},
-            "candidateRelease": {"version": "4.0.0", "distributionStatus": "unpublished"},
-        }), encoding="utf-8")
+        # The committed facts name no candidate once it is out, so the test states its own.
+        facts = json.loads(MODULE.FACTS_PATH.read_text(encoding="utf-8"))
+        facts["candidateRelease"] = {"version": "4.0.0", "distributionStatus": "unpublished"}
+        facts_file.write_text(json.dumps(facts), encoding="utf-8")
         self.assertEqual(MODULE.chart_pool(self.records, facts_path=facts_file), [first_m6])
         memory = self.records / "memory"
         memory.mkdir()
@@ -421,6 +421,7 @@ class ChartPoolTests(unittest.TestCase):
         with (
             mock.patch.object(MODULE, "RECORDS_DIR", self.records),
             mock.patch.object(MODULE, "MEMORY_RECORDS_DIR", memory),
+            mock.patch.object(MODULE, "FACTS_PATH", facts_file),
             mock.patch("sys.argv", ["generate_readme_charts.py", "--check"]),
             contextlib.redirect_stderr(stderr),
         ):
@@ -469,7 +470,7 @@ class ChartPoolTests(unittest.TestCase):
         label = f"{MODULE.hardware_label(MODULE.load_record(pool[0]))} · {MODULE.pool_model_label(pool)}"
         for name in ("rtf-by-mode.svg", "rtf-by-mode-narrow.svg"):
             self.assertIn(f">{label}</text>", MODULE.render_all()[name], name)
-        self.assertIn("of the Speed models", MODULE.readme_alt_text(
+        self.assertIn("of Speed models", MODULE.readme_alt_text(
             {f"{mode}/{length}/warm": 0.5 for mode in MODULE.MODES for length in MODULE.LENGTHS}, "Speed models",
         ))
         write_record(self.records, "macos-xcui-benchmark-20260915-000000-quality", "mac-mini-m2-8gb",
@@ -487,7 +488,7 @@ class ChartPoolTests(unittest.TestCase):
                      key="lineage-one-model", app_build="31", app_version="3.1.0", repository=hybrid)
         self.assertEqual(self.pool(), [first])
         label = MODULE.pool_model_label(self.pool(), self.records)
-        self.assertEqual(label, "Vocello 3.1 models")
+        self.assertEqual(label, "Vocello 3.1")
         self.assertNotIn("Speed", MODULE.readme_alt_text(
             {f"{mode}/{length}/warm": 0.5 for mode in MODULE.MODES for length in MODULE.LENGTHS}, label,
         ))

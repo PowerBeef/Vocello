@@ -452,7 +452,7 @@ def performance_alt_text(measured: Measured) -> str:
     minute, first, memory = performance_figures(measured)
     return (f"{measured.release} on {measured.hardware}. With the model loaded, one minute of "
             f"speech takes about {minute}. The first audio chunk is ready in {first}. "
-            f"Peak process memory is {memory}.")
+            f"Peak process memory is {memory}, not counting the model file.")
 
 
 def performance(measured: Measured, *, narrow: bool = False) -> str:
@@ -460,7 +460,7 @@ def performance(measured: Measured, *, narrow: bool = False) -> str:
     stats = (
         (minute, "to make one minute of speech", "warm median, every mode and length", GOLD),
         (first, "until the first audio is ready", "warm, Built-in Voice to Cloning", LAVENDER),
-        (memory, "peak memory while it speaks", "Built-in Voice to Cloning", TERRACOTTA),
+        (memory, "peak memory while it speaks", "not counting the model file", TERRACOTTA),
     )
     header = f"{measured.release} on a {measured.hardware}"
     source = f"UI {measured.provenance} · Memory record {measured.memory_record}"
@@ -510,7 +510,7 @@ def architecture() -> str:
     defs, background = card(width, height, glows=((440, 330, 420, LAVENDER, 0.08),))
     defs += ARROW_MARKER
     body = [background, text(36, 50, "ONE ENGINE, THREE HOSTS", size=12, fill=MUTED, weight=600, spacing=1.4)]
-    hosts = (("mac", "Mac app", "SwiftUI, engine in-process"), ("phone", "iPhone app", "SwiftUI, on-device"),
+    hosts = (("mac", "Mac app", "SwiftUI, engine in-process"), ("phone", "iPhone app", "from a later version"),
              ("terminal", "vocello", "Terminal, JSON and MCP"))
     host_w, gap = 252.0, 26.0
     for index, (glyph, title, line) in enumerate(hosts):
@@ -526,8 +526,8 @@ def architecture() -> str:
                      fill=SECONDARY))
     body.append(_arrow(width / 2, 246, width / 2, 278))
     body.append(_box(36, 284, width - 72, 160, stroke=LAVENDER, opacity=0.4, fill=DEEP, fill_opacity=0.6))
-    body.append(text(56, 314, "VocelloQwen3Engine", size=17, weight=600, family=MONO, fill=LAVENDER))
-    body.append(text(width - 56, 314, "an actor on MLX and Metal", size=13, fill=MUTED, anchor="end"))
+    body.append(text(56, 314, "Metal4SpeechEngineActor", size=17, weight=600, family=MONO, fill=LAVENDER))
+    body.append(text(width - 56, 314, "an actor on Metal 4", size=13, fill=MUTED, anchor="end"))
     stages = (("Talker", "script to codec frames"), ("Code predictor", "fills every frame's codebooks"),
               ("Speech decoder", "codec frames to 24 kHz audio"))
     stage_w, stage_gap = 236.0, 32.0
@@ -557,9 +557,9 @@ def architecture() -> str:
     body.append(text(36, 570, "A take reaches History only after its WAV is written, marked and checked; a "
                      "cancelled take never does.", size=12.5, fill=MUTED))
     return svg(width, height, "How Vocello works",
-               "The Mac app, the iPhone app and the vocello command line each host the same engine in-process. "
-               "The engine store admits a take and owns cancellation and memory policy; the VocelloQwen3Engine actor "
-               "runs the talker, the code predictor and the speech decoder on MLX and Metal; audio streams chunk by "
+               "The Mac app and the vocello command line each host the same engine in-process, and the iPhone app gets it "
+               "in a later version. The engine store admits a take and owns cancellation and memory policy; the "
+               "Metal4SpeechEngineActor runs the talker, the code predictor and the speech decoder on Metal 4; audio streams chunk by "
                "chunk to the live preview, a limiter, an atomic WAV writer with an AudioSeal watermark and an audio "
                "check, and only then to History.", body, defs)
 
@@ -567,7 +567,7 @@ def architecture() -> str:
 NUMBERS = (
     ("1.7B", "parameters", "in each mode's model", GOLD),
     ("8-bit", "attention layers", "on a 4-bit model", LAVENDER),
-    ("36k", "upstream lines removed", "from the owned runtime", TERRACOTTA),
+    ("196 / 196", "recordings match 3.2.1", "on a Mac mini M6", TERRACOTTA),
     ("24 kHz", "mono audio", "from a native decoder", GOLD),
     ("Swift 6", "strict concurrency", "actors own the engine", LAVENDER),
     ("0", "lines of Python", "at runtime", TERRACOTTA),
@@ -599,8 +599,8 @@ def numbers(columns: int = 3) -> str:
         body.append(text(x, y + 82, line1, size=14 if wide else 13, fill=TEXT, weight=600))
         body.append(text(x, y + 101, line2, size=13 if wide else 12.5, fill=MUTED))
     return svg(width, height, "Vocello by the numbers",
-               "1.7 billion parameters in each mode's model; 8-bit attention layers on a 4-bit model; about 36,000 "
-               "upstream lines removed from the owned runtime; 24 kHz mono audio from a native decoder; Swift 6 "
+               "1.7 billion parameters in each mode's model; 8-bit attention layers on a 4-bit model; 196 of 196 "
+               "recordings identical to 3.2.1 on a Mac mini M6; 24 kHz mono audio from a native decoder; Swift 6 "
                "strict concurrency, with actors owning the engine; no Python at runtime.", body, defs)
 
 
@@ -637,7 +637,7 @@ def buttons(release: Release) -> dict[str, str]:
 def architecture_narrow() -> str:
     width = NARROW
     body = [text(24, 44, "ONE ENGINE, THREE HOSTS", size=11.5, fill=MUTED, weight=600, spacing=1.2)]
-    hosts = (("mac", "Mac app"), ("phone", "iPhone app"), ("terminal", "vocello"))
+    hosts = (("mac", "Mac app"), ("phone", "iPhone, later"), ("terminal", "vocello"))
     host_w, gap = 108.0, 14.0
     for index, (glyph, title) in enumerate(hosts):
         x = 24 + index * (host_w + gap)
@@ -654,8 +654,8 @@ def architecture_narrow() -> str:
     stages = (("Talker", "script to codec frames"), ("Code predictor", "fills each frame's codebooks"),
               ("Speech decoder", "codec frames to 24 kHz audio"))
     body.append(_box(24, 292, width - 48, 330, stroke=LAVENDER, opacity=0.4, fill=DEEP, fill_opacity=0.6))
-    body.append(text(42, 322, "VocelloQwen3Engine", size=15, weight=600, family=MONO, fill=LAVENDER))
-    body.append(text(42, 343, "an actor on MLX and Metal", size=13, fill=MUTED))
+    body.append(text(42, 322, "Metal4SpeechEngineActor", size=15, weight=600, family=MONO, fill=LAVENDER))
+    body.append(text(42, 343, "an actor on Metal 4", size=13, fill=MUTED))
     for index, (title, line) in enumerate(stages):
         y = 362 + index * 78
         body.append(_box(42, y, width - 84, 62, fill=RAISED, fill_opacity=0.85))
@@ -684,8 +684,8 @@ def architecture_narrow() -> str:
     defs, background = card(width, height, glows=((200, 470, 320, LAVENDER, 0.08),))
     defs += ARROW_MARKER
     return svg(width, height, "How Vocello works",
-               "The Mac app, the iPhone app and the vocello command line host one engine; the VocelloQwen3Engine "
-               "actor runs the talker, code predictor and speech decoder on MLX and Metal; audio streams to the "
+               "The Mac app and the vocello command line host one engine, and the iPhone app gets it in a later version; "
+               "the Metal4SpeechEngineActor runs the talker, code predictor and speech decoder on Metal 4; audio streams to the "
                "preview, a limiter, a watermarked WAV and an audio check before History.", [background, *body], defs)
 
 

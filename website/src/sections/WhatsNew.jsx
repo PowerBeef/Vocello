@@ -5,12 +5,12 @@ import { HIGHLIGHTS, IPHONE_NOTE, UPGRADE_NOTE, WHATS_NEW_VERSION } from "../dat
 
 // The home page names the changes people notice; the release notes carry every one.
 const ON_HOME = [
-  "Faster repeated Voice Cloning",
-  "Hardened macOS runtime and lifecycles",
-  "Safer model updates and repairs",
-  "Atomic CLI exports and strict stdout",
-  "Same models, no re-download from 3.1 or 3.2.0",
-  "EU App Store availability for iPhone",
+  "The speech of 3.2.1 on a new engine",
+  "Faster takes",
+  "Much lighter on memory",
+  "A live preview that suits your Mac",
+  "Long projects play as they go",
+  "No new model download",
 ];
 const highlights = ON_HOME.map((k) => HIGHLIGHTS.find((item) => item.k === k)).filter((item) => item !== undefined);
 
@@ -18,11 +18,11 @@ export const WhatsNew = () => (
   <section className="section whatsnew-section" id="whats-new" aria-labelledby="whatsnew-title">
     <div className="container">
       <header className="section-head">
-        <p className="section-note">Released December 2026</p>
+        <p className="section-note">Released January 2027</p>
         <h2 id="whatsnew-title" className="section-title">What's new in {WHATS_NEW_VERSION}</h2>
         <p className="section-sub">
-          Faster repeated Voice Cloning, hardened macOS runtime entitlements and lifecycles, and
-          atomic command line exports, with no model re-download from 3.1 or 3.2.0.{" "}
+          The Mac app and the command line speak like 3.2.1, on a new engine that is faster and
+          needs much less memory, with no model download from 3.1 or 3.2.x.{" "}
           {IPHONE_NOTE}
         </p>
       </header>

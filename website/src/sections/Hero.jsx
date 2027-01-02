@@ -4,7 +4,7 @@ import { Screenshot } from "../components/Screenshot.jsx";
 import { APP_STORE, MAC_DMG } from "../data/credits.js";
 import { STABLE_MAC_RELEASE } from "../data/release.js";
 
-// "3.1.0" reads as "3.1" in the eyebrow; the button keeps the exact version.
+// "4.0.0" reads as "4.0" in the eyebrow; the button keeps the exact version.
 const releaseLabel = STABLE_MAC_RELEASE.version.replace(/\.0$/, "");
 
 // Centered: the promise first, then the product. The Mac window carries the
@@ -14,7 +14,7 @@ export const Hero = () => (
     <div className="container hero-copy">
       <a className="hero-eyebrow" href="#whats-new">
         <span className="hero-eyebrow-tag">New</span>
-        Vocello {releaseLabel} for Mac and iPhone
+        Vocello {releaseLabel} for Mac
         <Icon name="arrow-right" size={14} />
       </a>
       <h1 id="hero-title" className="hero-title">

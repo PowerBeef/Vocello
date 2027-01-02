@@ -38,7 +38,8 @@ export const IphoneBeta = () => {
           </p>
           <p className="iphone-status">
             Vocello 3.2.1 for iPhone is live on the App Store across 174 territories, including the
-            European Union, running the same local engine as the Mac app. Generation, listening,
+            European Union. It uses the same models as the Mac app, with the engine of version 3;
+            the new engine of 4.0 comes to the iPhone in a later version. Generation, listening,
             History, Saved Voices and Built-in Voice export are free; an optional one-time purchase
             unlocks exporting Voice Design and Voice Cloning audio.
           </p>

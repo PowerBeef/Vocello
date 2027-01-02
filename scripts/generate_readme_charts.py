@@ -142,7 +142,7 @@ def pool_model_label(record_ids: list[str], records_dir: Path | None = None) -> 
 
     Pooled records share a comparison key, which names their models, so a pool
     runs one line-up; a pool that does not is never charted under one label.
-    The one model per mode that 3.1 introduced is "Vocello <major.minor> models",
+    The one model per mode that 3.1 introduced is "Vocello <major.minor>",
     from the app version the pool shares; the earlier two-package line-up is
     named by the variant its takes ran ("Speed models")."""
     records = [load_record(record_id, records_dir) for record_id in record_ids]
@@ -157,7 +157,7 @@ def pool_model_label(record_ids: list[str], records_dir: Path | None = None) -> 
             f"variants {sorted(map(str, variants))}"
         )
     if single_model == {True}:
-        return f"Vocello {release_minor(records[0])} models"
+        return f"Vocello {release_minor(records[0])}"
     variant = variants.pop()
     if variant not in VARIANT_LABELS:
         raise SystemExit(f"error: the pooled records ran a variant the chart cannot name: {variant!r}")
@@ -343,7 +343,7 @@ def readme_alt_text(medians: dict[str, float], models: str | None = None) -> str
     for mode in MODES:
         values = [medians[f"{mode}/{length}/warm"] for length in LENGTHS]
         parts.append(f"{MODE_LABELS[mode]} {min(values):.2f} to {max(values):.2f}")
-    measured = f" of the {models}" if models else ""
+    measured = f" of {models}" if models else ""
     return (
         f"Bar chart: warm real-time factor{measured} by script length, lower is faster: "
         + ", ".join(parts)

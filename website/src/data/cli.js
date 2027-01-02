@@ -1,4 +1,4 @@
-// The vocello command line, as docs/releases/v3.2.1.md and docs/reference/cli.md
+// The vocello command line, as docs/releases/v4.0.0.md and docs/reference/cli.md
 // describe it. Commands are copied from those documents (their examples and the
 // install, uninstall and MCP lines); change them only with the CLI reference.
 
@@ -74,6 +74,10 @@ export const CLI_LIMITS = [
   {
     k: "Not in History yet",
     v: "Command-line takes are saved as files and do not appear in History yet; a later update adds that. Reading History from the command line needs the Mac app closed for now.",
+  },
+  {
+    k: "Repeated requests",
+    v: "A request repeated with the same `--client-request-id` returns its first result for seven days. If that file changed in the meantime, Vocello reports `output_changed` and leaves it alone.",
   },
   {
     k: "Consent every time",

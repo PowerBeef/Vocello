@@ -1,52 +1,66 @@
-// What's new in Vocello 3.2.1. Every line restates docs/releases/v3.2.1.md, the
+// What's new in Vocello 4.0. Every line restates docs/releases/v4.0.0.md, the
 // published release notes; change this module only with those notes. The
-// content is 3.2.1's own, so its version label is literal, not the stable mirror.
+// content is 4.0's own, so its version label is literal, not the stable mirror.
 
-export const WHATS_NEW_VERSION = "3.2.1";
+export const WHATS_NEW_VERSION = "4.0";
 
 // The release's changes, in the release notes' order. `short` is the home page's
-// one-line summary of each; `v` is the full account. 3.2.1 ships on Mac, the
-// command line, and iPhone on the App Store (IPHONE_NOTE).
+// one-line summary of each; `v` is the full account. 4.0 ships for the Mac app and
+// the command line. The iPhone app stays on 3.2.1 for now (IPHONE_NOTE).
 export const HIGHLIGHTS = [
   {
-    k: "Faster repeated Voice Cloning",
-    short: "Prepared Voice Cloning prompts cache safely in memory, rotary phase tables cache eagerly, and redundant equal-time player ticks are skipped, with identical audio.",
-    v: "Prepared Voice Cloning prompts are cached safely in memory and preserve existing artifacts on update, rotary position phase tables are eagerly evaluated and cached with a direct 2-D path, and redundant equal-time audio player UI ticks are skipped. Every engine change is 100% sample-preserving: fixed seeds reproduce the same tokens, frames, and Fast QC results as 3.2.0.",
+    k: "The speech of 3.2.1 on a new engine",
+    short: "The engine is new, written in Swift 6 and Metal 4. The same request and seed give the same take as 3.2.1 on a Mac with an M5 or later.",
+    v: "The same request and seed give the same take, sample for sample. Vocello 4.0 runs the compute kernels of 3.2.1, which come from Apple's MLX, compiled ahead of time for Metal 4. The reference is 3.2.1 on a Mac with neural accelerators (M5 and later, macOS 26.2 and later). A Mac without them does their arithmetic on its ordinary GPU cores, to give the same take.",
   },
   {
-    k: "Hardened macOS runtime and lifecycles",
-    short: "Vocello.app ships with Library Validation enabled and zero code-signing security exceptions, plus fenced memory trims, race-free cancellation, and sanitized errors.",
-    v: "Vocello.app ships under the macOS Hardened Runtime with Library Validation enabled and zero code-signing security exceptions (allow-unsigned-executable-memory, disable-library-validation, and sandbox-only file entitlements removed after Developer ID verification across MLX and Sparkle). Engine memory-pressure trims are fenced against active generation, transcription cancellation is race-free, reference clip recording guards against overlapping starts, batch line runs enforce deterministic cancellation ordering, and storage, model-delivery, and saved-voice error messages are sanitized across all ten languages.",
+    k: "Faster takes",
+    short: "On a Mac mini M6, a take needs about a fifth less time than with 3.2.1. In the Mac app, with the model loaded, playback starts after 0.4 seconds instead of 0.7.",
+    v: "On a Mac mini M6 a take from the command line needs about 22 percent less time than with 3.2.1. The real-time factor, which is the time needed for one second of speech, went from 0.28 to 0.22. The first audio is ready 24 to 45 percent sooner, and the GPU uses about a quarter less energy. In the Mac app a take needs about 20 percent less time, and with the model loaded playback starts after 0.4 seconds instead of 0.7.",
   },
   {
-    k: "Safer model updates and repairs",
-    short: "Model updates and repairs guard against active generation or concurrent CLI hosts before download and immediately before atomic swap.",
-    v: "Mac model updates and repairs check for active generation and concurrent vocello CLI hosts both before starting a download and immediately before atomic directory activation, preventing partial or contended swaps during live synthesis.",
+    k: "Much lighter on memory",
+    short: "On that Mac, the app's own memory peaks at about 0.3 GiB instead of 2.6 GiB, not counting the model it reads.",
+    v: "On a Mac mini M6, the Mac app's own memory peaks at about 0.3 GiB instead of 2.6 GiB, and the command line's at 174 to 188 MiB instead of 2.3 to 2.8 GiB. This leaves out the model, which the engine now reads straight from its verified files. With the model, about 2.0 GiB of the Mac's memory is in use during a take, against 2.0 to 2.4 GiB with 3.2.1.",
   },
   {
-    k: "Atomic CLI exports and strict stdout",
-    short: "vocello history export uses atomic hard links without --replace, stdout fails closed on I/O errors, and read-only voices queries skip engine boot.",
-    v: "vocello history export without --replace uses atomic hard-link creation so existing files cannot be clobbered by concurrent runs, stdout writes fail closed on EAGAIN, zero-byte writes, or I/O errors, read-only vocello voices list, banks, and show queries inspect prepared voices directly under a shared lock without booting an engine host, and CLI parser validation and MCP schemas are tightened.",
+    k: "A live preview that suits your Mac",
+    short: "Playback starts when the audio will last to the end of the take, then turns into the finished take in place.",
+    v: "Playback starts when the audio will last to the end of the take. If a slower Mac still has to pause in a long take, it pauses between phrases. The preview then turns into the finished take in place, without a jump or a second player.",
   },
   {
-    k: "Same models, no re-download from 3.1 or 3.2.0",
-    short: "Vocello 3.2.1 keeps each mode's single model unchanged, so upgrading from 3.1 or 3.2.0 downloads only the app and preserves pinned seeds.",
-    v: "Vocello 3.2.1 keeps the single model per mode introduced in 3.1 unchanged. Upgrading from 3.1 or 3.2.0 downloads only the app and CLI package, and seeds pinned in 3.1 or 3.2.0 reproduce their takes in 3.2.1.",
+    k: "Your Mac can sleep again",
+    short: "After a take with a live preview, Vocello no longer keeps the sound output open and the Mac awake.",
+    v: "After a take with a live preview, Vocello kept the sound output open until the next take or until you closed the player, and that kept the Mac awake. It now lets go of it.",
   },
   {
-    k: "EU App Store availability for iPhone",
-    short: "Vocello for iPhone is now available across 174 App Store territories, including all 27 European Union member states.",
-    v: "With Apple's Digital Services Act trader verification complete, Vocello for iPhone and its optional Design & Clone Export unlock are available across 174 App Store territories, including all 27 European Union member states.",
+    k: "Long projects play as they go",
+    short: "Every section of a long script streams while it is generated, including those after the first.",
+    v: "Every section of a long script streams, including those after the first.",
+  },
+  {
+    k: "No new model download",
+    short: "The models you installed with 3.1 or 3.2.x stay as they are, and so do History, saved voices and settings.",
+    v: "Vocello 4.0 uses the models of 3.1 and 3.2.x, so an update downloads only the app. History, saved voices and settings carry over, and the files of your saved voices stay as they are, so 3.2.1 can still use them if you go back.",
+  },
+  {
+    k: "Safer repeats on the command line",
+    short: "A repeated request checks that its recorded file is still the one Vocello made.",
+    v: "When you repeat a request with the same --client-request-id, Vocello checks that the recorded file is still the one it made. A changed file is reported as output_changed and left alone. JSON output reports contractRevision 2, because it gained fields and one error code; the fields of revision 1 are still there.",
+  },
+  {
+    k: "Nothing lost in a long command line project",
+    short: "When a long script stops partway, the finished sections stay in their folder with an index.",
+    v: "When a long script stops partway, the finished sections stay in their folder with an index, retained-segments.json.",
   },
 ];
 
-// The iPhone app's current status (matches IphoneBeta.jsx): Vocello 3.2.1 for
-// iPhone is live on the App Store across 174 territories including the EU.
+// The iPhone app's current status (matches IphoneBeta.jsx).
 export const IPHONE_NOTE =
-  "Vocello 3.2.1 for iPhone is live on the App Store across 174 territories, including the European Union, running the same engine and admitting eligible 8 GB+ iPads in portrait compatibility mode.";
+  "Vocello for iPhone stays on 3.2.1 on the App Store, with the earlier engine. The iPhone app gets the new one in a later version.";
 
 export const UPGRADE_NOTE =
-  "Upgrading from 3.2.0 or 3.1? Choose Vocello > Check for Updates, or install the new DMG as usual. History, saved voices, settings and installed models carry over with no new model download. Upgrading from 3.0? Choose Vocello > Check for Updates; on first launch Vocello replaces your 3.0 models by the one model per mode on an unmetered network (about 4.7 GB for all three; Not Now stops it). Upgrading from 2.x? Install the new DMG by hand once, then install each mode's model from Settings > Models & Files.";
+  "Upgrading from 3.2.x or 3.1? Choose Vocello > Check for Updates, or install the new DMG as usual. History, saved voices, settings and installed models carry over with no model download. Upgrading from 3.0? Choose Vocello > Check for Updates; on first launch Vocello replaces your 3.0 models by the one model per mode on an unmetered network (about 4.7 GB for all three; Not Now stops it). Upgrading from 2.x? Install the new DMG by hand once. The models you had installed are replaced the same way.";
 
 export const QUALITY_NOTE =
-  "Take quality in 3.2.1 is not verified by human listening. Automated checks catch gross failures (silence, a cut-off or unfinished take, missing words, the wrong language), and a take can still carry subtle defects; generate again for a different take. A seed pinned in 3.1 or 3.2.0 reproduces its take in 3.2.1; a seed from 3.0 or earlier does not, because the model changed in 3.1.";
+  "Take quality in 4.0 is not verified by human listening, and 4.0 repeats the mistakes of 3.2.1. Automated checks catch gross failures (silence, a cut-off or unfinished take, missing words, the wrong language), and a take can still carry subtle defects; generate again for a different take. A seed from 3.1 or 3.2.x reproduces its take if that take came from a Mac with an M5 or later and macOS 26.2 or later. Earlier versions could speak differently on other Macs and on iPhones.";

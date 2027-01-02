@@ -20,6 +20,14 @@ const LIMITATIONS = [
     v: "Takes made with the command line, including through vocello mcp, are saved as files and do not appear in History yet; a later update adds that. The command line reads History only while the Vocello app is closed.",
   },
   {
+    k: "The mistakes of 3.2.1",
+    v: "4.0 repeats the speech of 3.2.1, including its mistakes. The match was tested on one Mac, a Mac mini with an M6, and with test builds on three iPhones. No Mac with an M1 to M5 has been compared yet.",
+  },
+  {
+    k: "Live preview",
+    v: "The new live preview has been listened to on one Mac only, a Mac mini with an M6. Its behavior on slower devices was tested with simulated playback. The finished take is not affected.",
+  },
+  {
     k: "Take quality",
     v: "Take quality is not verified by human listening. Automated checks catch gross failures (silence, a cut-off or unfinished take, missing words, the wrong language), but a take can still carry subtle defects, such as a swallowed syllable or delivery that misses the requested style. Generate again for a different take.",
   },
@@ -33,15 +41,23 @@ const LIMITATIONS = [
   },
   {
     k: "Against 3.0's models",
-    v: "Each mode's model (introduced in 3.1 and kept unchanged in 3.2.1) clones a voice about as closely as the 3.0 Speed model, not as closely as Quality, and its long-form error rate sits between the two.",
+    v: "Each mode's model (introduced in 3.1 and unchanged since) clones a voice about as closely as the 3.0 Speed model, not as closely as Quality, and its long-form error rate sits between the two.",
   },
   {
     k: "Seeds from earlier versions",
-    v: "A seed pinned in 3.1 or 3.2.0 reproduces its take in 3.2.1; a seed pinned with 3.0 or earlier does not, because the model changed in 3.1.",
+    v: "A seed from 3.1 or 3.2.x reproduces its take in 4.0 if that take came from a Mac with an M5 or later and macOS 26.2 or later. Earlier versions could speak differently on other Macs and on iPhones, so a seed from there can give another take. A seed from 3.0 or earlier does not reproduce its take, because the model changed in 3.1.",
   },
   {
     k: "iPhone requirements and export",
-    v: "Vocello 3.2.1 for iPhone is on the App Store across 174 territories, including the European Union. It needs an iPhone 15 Pro or newer (or an eligible Apple silicon or A17 Pro iPad with 8 GB+ memory in portrait compatibility mode) with iOS 26 or later. Generation, listening, History, Saved Voices and Built-in Voice export are free; an optional one-time purchase unlocks exporting Voice Design and Voice Cloning audio.",
+    v: "Vocello 3.2.1 for iPhone is on the App Store across 174 territories, including the European Union. It needs an iPhone 15 Pro or newer (or an eligible Apple silicon or A17 Pro iPad with 8 GB+ memory in portrait compatibility mode) with iOS 26 or later. It has the engine of version 3, so a seed can give another take there than in 4.0 on a Mac. Generation, listening, History, Saved Voices and Built-in Voice export are free; an optional one-time purchase unlocks exporting Voice Design and Voice Cloning audio.",
+  },
+  {
+    k: "Cloning across languages",
+    v: "Vocello struggles with some French takes cloned from a reference in another language, in 4.0 as in 3.2.1. Use a clean recording in the language of the script, and check the words and the voice before sharing a take.",
+  },
+  {
+    k: "Mandarin consonants",
+    v: "Some Mandarin consonants triggered sharp waveform changes in automated checks. Listen for distortion before exporting.",
   },
   {
     k: "Cloning varies",

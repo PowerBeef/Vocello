@@ -21,7 +21,7 @@ const withCode = (text) =>
     i % 2 === 1 ? <code key={i} className="cli-inline cli-flag">{part}</code> : part,
   );
 
-// "3.1.0" reads as "3.1" in the note above the title, as in the home page's hero.
+// "4.0.0" reads as "4.0" in the note above the title, as in the home page's hero.
 const releaseLabel = STABLE_MAC_RELEASE.version.replace(/\.0$/, "");
 
 // /cli/: the full guide.
@@ -125,6 +125,13 @@ export const CommandLineGuide = () => (
             Voice Design and Voice Cloning each use their own model.{" "}
             <code className="cli-inline">vocello models install-recommended --plan</code> lists
             the model each mode uses and its download size, and downloads nothing.
+          </p>
+          <p className="cli-note">
+            Coming from 3.2.1? The commands, options and exit statuses are the same, apart
+            from the measuring tool <code className="cli-inline">vocello bench</code>. The models
+            of 3.1 and 3.2.x stay ready. JSON output now reports{" "}
+            <code className="cli-inline">contractRevision</code> 2: it gained fields and one error
+            code, and the fields of revision 1 are still there.
           </p>
           <p className="cli-note">
             Coming from 3.0? Each mode now has one model, and the model ids are unchanged.{" "}

@@ -17,7 +17,7 @@ const TILES = [
     href: "/engineering/",
     icon: "cpu",
     k: "Engineering",
-    v: "How the Swift and MLX engine is built, how fast it runs on real Macs, and every current limitation.",
+    v: "How the Swift and Metal 4 engine is built, how fast it runs on a real Mac, and every current limitation.",
     more: "How the engine works",
   },
 ];

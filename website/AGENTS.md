@@ -9,8 +9,8 @@ Xcode, Simulator and native app lanes.
 - Read [PRODUCT.md](PRODUCT.md) for copy, [DESIGN.md](DESIGN.md) for visuals and the
   [site implementation guide](README.md#site-implementation) for routes, files, layout and assets.
   These and the site contracts take precedence over advisory skills.
-- The public site describes **3.2.1**. Keep the unpublished 4.0.0 Metal 4 candidate separate
-  from stable downloads, release notes and performance claims.
+- The public site describes **4.0.0** for the Mac app and the command line, and **3.2.1** for
+  the iPhone app on the App Store. Keep their engines and performance claims separate.
 - Run `scripts/dev.sh doctor --json` from the repository root. Check the Node and npm versions
   in `../config/toolchain.json` and both browsers. Downloads need explicit approval. See
   [local browser setup](README.md#commands). A clean `npm ci` removes checkout-local browsers.

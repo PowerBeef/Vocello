@@ -65,7 +65,7 @@ The home page composes `Hero`, `Modes` (`#workflows`), `Listen`, `Privacy` (`#ho
 | --- | --- |
 | `workflows.js` | The three modes and their short tab names |
 | `samples.js` | Audio samples, measured waveform bars, delivery labels, groups and colors |
-| `whatsnew.js` | `WHATS_NEW_VERSION`, `HIGHLIGHTS`, `IPHONE_NOTE`, `UPGRADE_NOTE` and `QUALITY_NOTE` from the [published notes](../docs/releases/v3.2.1.md) |
+| `whatsnew.js` | `WHATS_NEW_VERSION`, `HIGHLIGHTS`, `IPHONE_NOTE`, `UPGRADE_NOTE` and `QUALITY_NOTE` from the [published notes](../docs/releases/v4.0.0.md) |
 | `cli.js` | Installation, removal, examples and MCP setup from the [CLI guide](../docs/reference/cli.md) |
 | `release.js` | Stable and fallback Mac releases from [public product facts](../config/public-product-facts.json) |
 | `credits.js` | Technology credits, GitHub and App Store destinations, iPhone showcase and stable-tag links to the Mac DMG, CLI package, CLI folder DMG and release notes |

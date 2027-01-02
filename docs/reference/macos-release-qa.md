@@ -471,8 +471,8 @@ Recheck the published links after promotion. The App Store has its own release s
    - `scripts/public_facts_contract.py` requires the README's Mac and iPhone model-availability rows
      to carry exact wording. Change the required wording when the model line-up changed.
    - `scripts/generate_readme_charts.py` names the models the chart's pool ran
-     (`pool_model_label`: `"Vocello <major.minor> models"`, e.g. `"Vocello 3.1 models"` for 3.1 and
-     updated on the 3.2 flip for the one model per mode, from the pool's app version; a variant name
+     (`pool_model_label`: `"Vocello <major.minor>"`, e.g. `"Vocello 4.0"`, for the one model per mode,
+     from the pool's app version; a variant name
      from `VARIANT_LABELS` only for a pool of the earlier two-package line-up), and its performance
      card names the release (`"Vocello <major.minor>"`) from the same app version. Change the labels
      when the models' public names changed.

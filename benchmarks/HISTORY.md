@@ -1066,6 +1066,12 @@ their harness files differ from the baseline's.
 |---|---|---|---|---|---|---:|---:|---|---|---|---|
 | 2026-12-10 | [`macos-engine-20261210-193155-fc2b6a5e`](runs/engine-generation/macos-engine-20261210-193155-fc2b6a5e.json) | focused | focused | passed | qualified | 5 | 0.28 | `496744351e48` | `3958ccb2f941` | baseline | v40-b37-delivery |
 
+## engine-generation / macos / mac-mini-m6-16gb / config `3eb36046a78e`
+
+| completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
+|---|---|---|---|---|---|---:|---:|---|---|---|---|
+| 2027-01-02 | [`macos-engine-20270102-062848-7e6b0b75`](runs/engine-generation/macos-engine-20270102-062848-7e6b0b75.json) | focused | focused | passed | qualified | 5 | 0.22 | `3a3e5a2ed539` | `3eb36046a78e` | baseline | promo-delivery |
+
 ## engine-generation / macos / mac-mini-m6-16gb / config `5450b2687f95`
 
 | completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
@@ -1078,6 +1084,12 @@ their harness files differ from the baseline's.
 | completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
 |---|---|---|---|---|---|---:|---:|---|---|---|---|
 | 2026-12-11 | [`mac-gate-bench-20261211-121238-79535b18`](runs/engine-generation/mac-gate-bench-20261211-121238-79535b18.json) | focused | focused | passed | qualified | 6 | 0.23 | `27df688e5477` | `56288db03ee7` | baseline | mac-gate-bench |
+
+## engine-generation / macos / mac-mini-m6-16gb / config `582ab8b019af`
+
+| completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
+|---|---|---|---|---|---|---:|---:|---|---|---|---|
+| 2027-01-02 | [`mac-gate-bench-20270102-062535-e8bb871b`](runs/engine-generation/mac-gate-bench-20270102-062535-e8bb871b.json) | focused | focused | passed | qualified | 6 | 0.22 | `3a3e5a2ed539` | `582ab8b019af` | baseline | mac-gate-bench |
 
 ## engine-generation / macos / mac-mini-m6-16gb / config `743236cbedc0`
 
@@ -1239,6 +1251,12 @@ their harness files differ from the baseline's.
 | completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
 |---|---|---|---|---|---|---:|---:|---|---|---|---|
 | 2026-09-02 | [`mac-lang-bench-20260902-024501-bd2df074`](runs/language/mac-lang-bench-20260902-024501-bd2df074.json) | partial | exploratory | passedWithWarnings | qualified-with-warnings | 19 | — | `f7600f678425` dirty | `excluded` | baseline | av08-mac-full-20260901 |
+
+## language / macos / mac-mini-m6-16gb / config `114e93b604e4`
+
+| completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
+|---|---|---|---|---|---|---:|---:|---|---|---|---|
+| 2027-01-02 | [`mac-lang-bench-20270102-062602-354e3081`](runs/language/mac-lang-bench-20270102-062602-354e3081.json) | focused | focused | passedWithWarnings | qualified | 23 | 0.22 | `3a3e5a2ed539` | `114e93b604e4` | baseline | mac-lang-bench-20270102-062602-354e3081 |
 
 ## language / macos / mac-mini-m6-16gb / config `203525f6d4c2`
 
@@ -1414,6 +1432,12 @@ their harness files differ from the baseline's.
 | completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
 |---|---|---|---|---|---|---:|---:|---|---|---|---|
 | 2026-07-29 | [`mac-memory-qualification-20260729-024907-aec37fe2`](runs/memory-qualification/mac-memory-qualification-20260729-024907-aec37fe2.json) | focused | focused | passedWithWarnings | qualified-with-warnings | 11 | — | `3331eecfdcdb` | `e04c74e62725` | baseline | retained-check |
+
+## memory-qualification / macos / mac-mini-m6-16gb / config `006f141e4453`
+
+| completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
+|---|---|---|---|---|---|---:|---:|---|---|---|---|
+| 2027-01-02 | [`mac-memory-qualification-20270102-062311-cee91e50`](runs/memory-qualification/mac-memory-qualification-20270102-062311-cee91e50.json) | focused | focused | passed | qualified | 11 | 0.22 | `3a3e5a2ed539` | `006f141e4453` | baseline | memory-qualification |
 
 ## memory-qualification / macos / mac-mini-m6-16gb / config `15e86c9635a4`
 
@@ -1985,6 +2009,12 @@ their harness files differ from the baseline's.
 |---|---|---|---|---|---|---:|---:|---|---|---|---|
 | 2026-07-23 | [`macos-xcui-benchmark-20260723-074746-40ab73d6`](runs/ui-generation/macos-xcui-benchmark-20260723-074746-40ab73d6.json) | focused | exploratory | passedWithWarnings | qualified-with-warnings | 4 | ~0.55 | `495a77e6c4ad` dirty | `excluded` | baseline | macos-xcui-benchmark-20260723-074746-40ab73d6 |
 
+## ui-generation / macos / mac-mini-m6-16gb / config `26883935ba9a`
+
+| completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
+|---|---|---|---|---|---|---:|---:|---|---|---|---|
+| 2027-01-02 | [`macos-xcui-benchmark-20270102-053608-4b1f1aa6`](runs/ui-generation/macos-xcui-benchmark-20270102-053608-4b1f1aa6.json) | canonical | canonical | passed | qualified | 29 | 0.24 | `3a3e5a2ed539` | `26883935ba9a` | baseline | macos-xcui-benchmark-20270102-053608-4b1f1aa6 |
+
 ## ui-generation / macos / mac-mini-m6-16gb / config `514d0fa7800d`
 
 | completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
@@ -2243,3 +2273,9 @@ their harness files differ from the baseline's.
 | completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
 |---|---|---|---|---|---|---:|---:|---|---|---|---|
 | 2026-12-12 | [`macos-xcui-perf-20261212-013146-c1e2a145`](runs/ui-perf/macos-xcui-perf-20261212-013146-c1e2a145.json) | canonical | canonical | passed | not-applicable | 12 | — | `bb98d93be9d0` | `e292e60fde8a` | baseline | macos-xcui-perf-20261212-013146-c1e2a145 |
+
+## ui-perf / macos / mac-mini-m6-16gb / config `f299d4e61f56`
+
+| completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
+|---|---|---|---|---|---|---:|---:|---|---|---|---|
+| 2027-01-02 | [`macos-xcui-perf-20270102-054848-816be213`](runs/ui-perf/macos-xcui-perf-20270102-054848-816be213.json) | canonical | canonical | passed | not-applicable | 12 | — | `3a3e5a2ed539` | `f299d4e61f56` | baseline | macos-xcui-perf-20270102-054848-816be213 |

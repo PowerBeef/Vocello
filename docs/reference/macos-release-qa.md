@@ -21,7 +21,7 @@ sourceOfTruth:
 # macOS Release QA — the desktop release gate
 
 > Start with [Resume now](../development-progress.md#resume-now). The stable desktop release
-> is `v3.2.1`. The 4.0 candidate is unpublished. Local qualification does not grant authority
+> is `v4.0.0`. Local qualification does not grant authority
 > to sign, tag, push, deploy or publish. Run `scripts/dev.sh release-tools` to check the
 > dedicated release CLI and follow [the promotion procedure](quality-promotion.md).
 

@@ -17,8 +17,9 @@ iOS candidate upload can precede promotion evidence. App Review and public App S
 release require the validated iOS manifest.
 
 The [parity objective](../ROADMAP.md) does not authorize promotion. The
-4.0.0 build 37 candidate is unpublished. Local qualification, old 3.x manifests and the
-historical waivers for Mac 3.0.0 or iPhone beta builds 26 and 27 do not qualify it.
+Mac app and the CLI of 4.0.0 build 37 were promoted on January 2, 2027. The iPhone app is unpublished.
+Local qualification, the Mac's manifest, old 3.x manifests and the historical waivers for Mac 3.0.0 or
+iPhone beta builds 26 and 27 do not qualify it.
 There are no further TestFlight beta builds. Every push, tag, dispatch, upload and
 publication needs explicit authority. Read [the submission checklist](ios-appstore-submission.md)
 for the consequences of an iOS tag.

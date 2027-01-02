@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-31
+reviewed: 2027-01-02
 summary: Current resume checkpoint. config/roadmap.json owns open work, config/roadmap-archive.json holds finished work, and older checkpoints live in Git history.
 sourceOfTruth:
   - config/roadmap.json
@@ -19,40 +19,25 @@ then `0a63f634` (November 16 to 25), `3eeed981` (October 26 to November 15), `20
 
 ### Release of the Mac app and the CLI
 
-On December 31 the maintainer asked to get the Mac app and the CLI ready and released first, and to return to iOS afterwards.
-Every push, tag, approval and publication still needs their yes. The steps, in order:
+**Vocello 4.0.0 (build 37) is public for the Mac and the CLI** since January 2, 2027, 09:05 UTC
+([release](https://github.com/PowerBeef/Vocello/releases/tag/v4.0.0), tag on `3a3e5a2e`, [promotion run](https://github.com/PowerBeef/Vocello/actions/runs/53275032664)).
+The maintainer approved each step. The downloads, their checksums and the update feed were checked from outside. The README and the website followed with `8126f781`, and all six
+pages are live. The iPhone app stays on 3.2.1. Next is iOS, as the maintainer asked on December 31. Each step there needs their yes.
 
-1. **One Xcode.** Done on January 1. GitHub's checks and the [release rehearsal](https://github.com/PowerBeef/Vocello/actions/runs/53103023189) passed with it on `e0538182`. `config/toolchain.json` pins Xcode 27.3 and Swift 6.4.4 like this Mac, so the release
-   is built with the version of its measurements. GitHub's image has the same build (27C47) as release candidate without the iOS platform, so the jobs
-   that compile for iOS [download it](reference/development-workflow.md#host-and-release-prerequisites). A [draft change](https://github.com/actions/runner-images/pull/15551)
-   of December 17 would remove 27.3 from the image. GitHub has merged [another repair](https://github.com/actions/runner-images/pull/15580) since. If 27.3
-   goes, the pin has to go back to 27.2, and promotion needs the maintainer to accept the difference by name.
-2. **Mac runs on the candidate.** Done on January 2 on the tag ([results](#mac-app-runs-of-january-2)). The maintainer listened to the live preview on this Mac
-   on January 1, in a build of the same playback code, and found nothing wrong. A later change of the app needs these runs again, 10 to 13 minutes each in a window on this Mac.
-3. **Public facts, README and website** move to 4.0 together with the publication, as the [checklist](reference/macos-release-qa.md#publication-checklist-the-flip-to-a-new-release) says.
-   The maintainer approved the text on January 1. It is in `build/private/qc/r400-10-pages-jan01-01`, outside Git, and now has the figures of the tag's official records (`4b1f1aa6`
-   for speed, `cee91e50` for memory). Only the release date is open. Its website has not been built with these figures, so run the checks of that list when the pages move.
-4. **Push, CI, security scan, tag `v4.0.0`.** Done on January 1 for `3a3e5a2e`. [CI](https://github.com/PowerBeef/Vocello/actions/runs/53234827030) passed, and the
-   [release run](https://github.com/PowerBeef/Vocello/actions/runs/53240325628) scanned the source and built the signed draft. An earlier tag on `56095f08` failed the retained memory lane, and
-   the maintainer deleted its draft. A new tag needs that again, because `release_tag.py --replace-unpublished` refuses while GitHub holds a draft.
-5. **Evidence on the tag.** Done on January 2. All seven lanes that `quality_promotion.py classify --base v3.2.1 --platform macos` asks for passed, and so did the smoke run and the
-   qualification of the signed CLI. `quality_promotion.py validate` passes for the manifest `build/artifacts/quality-promotion/v4.0.0/quality-promotion.json`.
-   It accepts two advisory warnings of two Spanish takes (`cadence:excess` and `written-output-warn`), which the 3.2.1 run of December 9 had in the same takes. **The
-   evidence expires on January 9, 2027 at 05:47 UTC**, seven days after the UI benchmark. Publish before then, or repeat the lanes.
-   - **Retained memory.** The watermark's 28 MiB file was first opened at the first mark and raised that take's GPU peak on the old tag. `3bbf467d` opens it with the model, and the lane passes in 11 of 11 takes.
-   - **Languages.** 23 of 23 takes pass, with the samples and the recognized words of 3.2.1. The lane needs the speech recognizers and their environments on CPython 3.14.4. Keep both until the release is out.
-   - **Model download.** Run it before the lanes that write records. It refuses a tree with new files.
-6. **Publication.** Still open, each step with the maintainer's yes:
-   - They walk through the app for ten minutes, once in French ([guide](reference/macos-release-qa.md)).
-   - The draft shows the notes of the tag, with the figures of January 1. Replace them with [the corrected notes](releases/v4.0.0.md).
-   - Upload the manifest to the draft, then dispatch `promote-release.yml` with `--ref v4.0.0`. Move the pages of step 3 in the same window.
-
-On January 1 the maintainer dropped the run on a real M1 or M2 that came first in this list. The project began on an M2 Mac mini with 8 GB, and the iPhone 14 Pro,
-whose GPU Apple's compiler counts to the same design, matches in 41 of 41 takes. So no Mac except this M6 has run the engine of 4.0, and the notes say so. If one is wanted
-later, AWS rents whole Macs with an M1 or M2 for at least 24 hours.
-
-Checked on December 31: the notes, the build number and the release tools pass, and the release environment holds the signing secrets. The database and the model catalog have not changed since 3.2.1. Two voices and two
-request records saved by signed 3.2.1 worked in 4.0 with the same samples, no model was downloaded, no file of 3.2.1 changed, and 3.2.1 gave its own takes again afterwards.
+- **Evidence.** All seven lanes of `quality_promotion.py classify --base v3.2.1 --platform macos` passed on the tag, and so did the smoke run ([results](#mac-app-runs-of-january-2)) and the
+  qualification of the signed CLI. The manifest is a file of the release and is also kept in `build/artifacts/quality-promotion/v4.0.0`. It accepts two advisory warnings of two Spanish takes
+  (`cadence:excess` and `written-output-warn`), which 3.2.1 had in the same takes. The 23 language takes have the samples and the recognized words of 3.2.1.
+- **Which Macs.** No Mac except this M6 has run the engine of 4.0, and the notes say so. On January 1 the maintainer dropped a run on a real M1 or M2. The project began on an M2 Mac mini
+  with 8 GB, and the iPhone 14 Pro, whose GPU Apple's compiler counts to the same design, matches in 41 of 41 takes. AWS rents whole Macs with an M1 or M2 for at least 24 hours if one is wanted.
+- **For the next release.**
+  - Run the model download lane before the lanes that write records. It refuses a tree with new files.
+  - The language lane needs the speech recognizers and their environments on CPython 3.14.4, about 14 GB in `build/cache/qc`. Ask before removing them.
+  - The watermark's file must open with the model. At the first mark it raised that take's GPU peak and failed the retained memory lane of an earlier tag (`3bbf467d`).
+  - `release_tag.py --replace-unpublished` refuses while GitHub holds a draft, and the release stops when its security scan fails. Start `security.yml` on the commit before the tag.
+  - Evidence is valid for seven days. The release copies the notes of the tag, so later figures have to be put into the draft by hand.
+  - `config/toolchain.json` pins Xcode 27.3 and Swift 6.4.4 like this Mac. GitHub's image has that build without the iOS platform, so the jobs that compile for iOS
+    [download it](reference/development-workflow.md#host-and-release-prerequisites). A [draft change](https://github.com/actions/runner-images/pull/15551) would remove 27.3 from the image.
+    If it goes, the pin has to go back to 27.2, and promotion needs the maintainer to accept the difference by name.
 
 ### December 31, 2026 · An iPhone 14 Pro gives the samples of 3.2.1
 
@@ -185,7 +170,7 @@ fix, which that phone has confirmed.
 
 ### Working state
 
-- **Product.** Keep 3.2.1 public until the release of 4.0 is approved. Keep the seeds fixed. After a change to an `Exact*` file repeat the
+- **Product.** Keep the iPhone app on 3.2.1 until its own release of 4.0 is approved. Keep the seeds fixed. After a change to an `Exact*` file repeat the
   comparison under a new name, and follow RF-57 for any other change of product samples.
 - **Output check.** The [independent comparison](reference/telemetry-and-benchmarking.md#compare-shipped-321-with-current-metal)
   passed on `33c82646` with signed 3.2.1 and the optimized CLI (`r400-10-exact-dec30-01`). All 22 delivered pairs have the

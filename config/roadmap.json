@@ -46,7 +46,7 @@
         "R400-08",
         "R400-09"
       ],
-      "notes": "January 2, 2027: v4.0.0 (3a3e5a2e) has a signed draft and passed all seven release lanes, the smoke run and the signed CLI qualification. The 23 language takes have the samples and recognized words of 3.2.1. Retained memory passes in 11 of 11 takes since the watermark's file opens with the model (3bbf467d). In the Mac app a take needs 0.25 instead of 0.30 seconds of work for each second of speech, playback starts after 0.41 instead of 0.72 seconds, and the app's own memory peaks at 271 MiB instead of 2.6 GiB, medians of 27 warm takes. The quality manifest validates on this Mac and is not uploaded. Its evidence expires on January 9 at 05:47 UTC. Open: the maintainer's walk through the app, the corrected notes and the manifest on the draft, promotion and the public pages, each with their yes."
+      "notes": "January 2, 2027: Vocello 4.0.0 (build 37, tag on 3a3e5a2e) is public for the Mac and the CLI, with all seven release lanes, the smoke run and the signed CLI qualification passed. The README and the website followed with 8126f781. The 23 language takes have the samples and recognized words of 3.2.1. In the Mac app a take needs 0.25 instead of 0.30 seconds of work for each second of speech, playback starts after 0.41 instead of 0.72 seconds, and the app's own memory peaks at 271 MiB instead of 2.6 GiB, medians of 27 warm takes. The iPhone app stays on 3.2.1. Next is iOS: a listening check of the new live preview on a phone, the minimum iPhone, and the lanes of an iOS candidate, each with the maintainer's yes."
     }
   ]
 }

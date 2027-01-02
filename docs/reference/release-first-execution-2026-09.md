@@ -18,17 +18,17 @@ The [roadmap](../ROADMAP.md) has one objective, `R400-10`. Reproduce shipped
 The [parity plan](claude-takeover-plan.md) sets the method and the
 [checkpoint](../development-progress.md#resume-now) holds the current evidence.
 Tooling that compares output with 3.2.1 is in scope. On December 31, 2026 the maintainer asked to get the
-Mac app and the CLI ready and released first, and to return to iOS afterwards. The
-[steps](../development-progress.md#release-of-the-mac-app-and-the-cli) are in the checkpoint. Each push, tag,
+Mac app and the CLI ready and released first, and to return to iOS afterwards. Both are
+[out since January 2, 2027](../development-progress.md#release-of-the-mac-app-and-the-cli). Each push, tag,
 approval and publication still needs their explicit yes.
 
 | Surface | Released | Candidate on `main` |
 | --- | --- | --- |
-| macOS and CLI | `v3.2.1` | `4.0.0` build `37`, unpublished |
+| macOS and CLI | `v4.0.0` build `37`, released January 2, 2027 | none |
 | iOS | `3.2.1` build `36` (`v3.2.1-ios.3`), released December 10 | `4.0.0` build `37`, unpublished |
 
-The 4.0 candidate uses the native Metal 4 engine with the existing hybrid model downloads.
-The [release notes](../releases/v4.0.0.md) describe the candidate. Keep links and store
+4.0 uses the native Metal 4 engine with the existing hybrid model downloads.
+The [release notes](../releases/v4.0.0.md) describe the Mac app and the CLI. Keep links and store
 claims on the stable release as directed by [public product facts](../../config/public-product-facts.json).
 Mac app and CLI qualification is separate from iOS. The public Mac tag also compiles iOS
 for a generic device. It does not authorize an iOS archive or upload. Keep iOS store

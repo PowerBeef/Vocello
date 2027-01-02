@@ -43,10 +43,11 @@ explicit paths. Never stash or broadly stage.
 
 ## Product and authority
 
-- **Public stable** is `3.2.1` for Mac, CLI and the iOS App Store. Keep public links and claims on it
-  until the public facts change. The maintainer wants 4.0.0 build 37 out for the Mac and the CLI first, and for
-  iPhone afterwards ([steps](docs/development-progress.md#release-of-the-mac-app-and-the-cli)). It stays
-  unpublished until they approve each step. No target dates or further TestFlight beta builds.
+- **Public stable** is `4.0.0` (build 37) for the Mac and the CLI since January 2, 2027, and `3.2.1` for the iOS
+  App Store. Keep public links and claims on these until the public facts change, and never give the iPhone app
+  the engine, speed or memory of 4.0. The maintainer wants to return to iOS next
+  ([state](docs/development-progress.md#release-of-the-mac-app-and-the-cli)). Every release step needs their
+  approval. No target dates or further TestFlight beta builds.
 - **Development on `main`** has one [objective](docs/ROADMAP.md), `R400-10`: reproduce shipped 3.2.1
   MLX speech sample for sample for the same request and seed, imperfections included, while
   preserving Metal 4 speed and efficiency, especially on iPhone. 3.2.1 is the quality target. Do not
@@ -60,7 +61,7 @@ explicit paths. Never stash or broadly stage.
 - **Method.** Port whole MLX kernels, compiled ahead of time, into the exact path (`Exact*` in
   `VocelloMetal4Core`). Compare every operation with recorded 3.2.1 values, then let the path generate
   freely. Do not chase single values, tune the current path or build new QC detectors or corpora.
-  4.0 is to ship the exact path, so make it faster, lighter and more stable without changing a sample.
+  4.0 ships the exact path, so make it faster, lighter and more stable without changing a sample.
   Both apps and the CLI run it. No product runs the first Metal 4 path, which stays in the package. MLX's
   kernels ship compiled. The MLX library stays test-only.
 - **Sources of truth, in order:** `Sources/` and `Packages/` → `project.yml` → `config/` contracts →
